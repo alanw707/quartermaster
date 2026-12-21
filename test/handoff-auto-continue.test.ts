@@ -171,7 +171,7 @@ test("an auto-continued session still asks permission, at the old session's leve
   );
 
   // "y" answers the permission prompt in the second session; nothing else is asked.
-  const result = await box.run(["run", "--provider", "anthropic", "--model", "claude-sonnet-4-5"], "one\ny\n", env);
+  const result = await box.run([...RUN.slice(0, -1), "ask"], "one\ny\n", env);
 
   expect(result.code).toBe(0);
   expect(result.stdout).toContain("Allow? [y]es · [n]o · [a]lways ");

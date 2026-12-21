@@ -4,7 +4,7 @@ import { basename, join } from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { screenshot } from "./chat-image-fixture.ts";
-import { openTurns, sandbox, serve, type Sandbox, type Served } from "./harness.ts";
+import { openTurns, sandbox, serve, type Sandbox, type Served, setPermissionLevel } from "./harness.ts";
 
 /**
  * Ticket 09: how the conversation renders. Replies as markdown with
@@ -76,12 +76,12 @@ async function openPast(id: string): Promise<void> {
 async function liveSession(message: string, permissions: "ask" | "allow-edits"): Promise<void> {
   core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
   await page.goto(core.open);
+  setPermissionLevel(box, permissions);
   await page.getByRole("link", { name: "New session" }).click();
   await page.getByLabel("Provider").selectOption("anthropic");
   await page.getByLabel("Model").locator("option[value='claude-sonnet-4-5']").waitFor({ state: "attached" });
   await page.getByLabel("Model").selectOption("claude-sonnet-4-5");
   await page.getByLabel("Project folder").fill(box.work);
-  await page.getByLabel("Permissions").selectOption(permissions);
   await page.getByRole("button", { name: "Start", exact: true }).click();
   await page.getByLabel("Message").fill(message);
   await page.getByRole("button", { name: "Send" }).click();

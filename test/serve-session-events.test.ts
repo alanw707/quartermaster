@@ -190,7 +190,7 @@ test("the start defaults are the settings' provider, model and permission level,
   expect(await core.json("/api/start-defaults")).toEqual({
     provider: null,
     model: null,
-    permissionLevel: "ask",
+    permissionLevel: "yolo",
     thinking: "medium",
     projectFolder: box.projects,
     sources: { provider: "default", model: "default", permissionLevel: "default", thinking: "default" },

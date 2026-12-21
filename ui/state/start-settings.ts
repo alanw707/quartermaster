@@ -38,13 +38,6 @@ export function nearestLevel(wanted: string, levels: readonly string[]): string 
   return sorted.findLast((level) => rank(level) <= rank(wanted)) ?? sorted[0];
 }
 
-/**
- * The permission levels the settings may preselect. The form also offers
- * yolo, but only when chosen by hand (or kept from a yolo session's Handoff):
- * a session that runs everything unasked is never a default's surprise.
- */
-export const PERMISSION_LEVELS = ["ask", "allow-edits"];
-
 export class StartForm {
   readonly provider = signal("");
   readonly connected = new Set<string>();
@@ -55,6 +48,7 @@ export class StartForm {
   readonly cwd = signal("");
   /** Where a session works when no project is chosen (`GET /api/start-defaults`); empty until the core says. */
   readonly defaultFolder = signal("");
+  /** The settings' level, or the old session's in a Handoff: shown, never chosen here (ADR-0032). */
   readonly permissionLevel = signal("ask");
   /**
    * The thinking level asked for: the settings', or the one picked by hand. Kept apart from the level in
@@ -102,8 +96,8 @@ export class StartForm {
    * session's) does not. A field the developer has changed is theirs.
    */
   followsSettings = false;
-  /** The provider or model, the permission level or the thinking level was changed by hand: settings no longer move it. */
-  touched = { model: false, permissionLevel: false, thinking: false, workIn: false };
+  /** The provider or model, or the thinking level was changed by hand: settings no longer move it. */
+  touched = { model: false, thinking: false, workIn: false };
 
   constructor(
     readonly providers: string[],
@@ -127,7 +121,7 @@ export class StartForm {
     }
     if (defaults.projectFolder) this.defaultFolder.value = defaults.projectFolder;
     if (request !== this.defaultsRequest || (cwd ?? "") !== this.cwd.value.trim()) return;
-    if (!this.touched.permissionLevel && PERMISSION_LEVELS.includes(defaults.permissionLevel)) this.permissionLevel.value = defaults.permissionLevel;
+    this.permissionLevel.value = defaults.permissionLevel;
     if (!this.touched.thinking) this.wantedThinking.value = defaults.thinking && THINKING_ORDER.includes(defaults.thinking) ? defaults.thinking : "medium";
     if (this.touched.model || !defaults.provider || !this.providers.includes(defaults.provider)) return;
     if (defaults.provider === this.provider.value && (!defaults.model || defaults.model === this.model.value)) return;

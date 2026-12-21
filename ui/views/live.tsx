@@ -123,12 +123,11 @@ export function shortFolder(path: string, max = 40): string {
 /**
  * The session's head, one line: `Session <id> · <model> · <folder>`, with Hand off and End
  * session at its right. The start's facts (project files, permission level, extensions) are
- * behind Session details; yolo stays said on the line, as it must be said loudly.
+ * behind Session details.
  */
 function SessionHead({ session, ended }: { session: LiveSession; ended: string | undefined }) {
   const s = session.session;
   const title = sessionName(s.id, s);
-  const yolo = session.start?.permissionLevel === "yolo";
   const folder = session.start?.chatOnly ? "Chat only · No project access" : s.cwd ?? "?";
   const worktree = session.start?.worktree;
   const status = ended === undefined ? (s.status === "running" ? undefined : s.status) : endStatus(ended);
@@ -143,7 +142,6 @@ function SessionHead({ session, ended }: { session: LiveSession; ended: string |
           {worktree && <span class="branch" title={`worktree of ${worktree.repo}`}>{` · ${worktree.branch}`}</span>}
           {status && ` · ${status}`}
         </span>
-        {yolo && <span class="yolo-badge" title="Actions can run without asking for permission">yolo</span>}
         {session.start && (
           <details class="head-details" onKeyDown={(event) => {
             // Escape closes Session details and gives the focus back to its summary (#111).

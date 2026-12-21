@@ -20,7 +20,7 @@ import { eventually, sandbox, type Sandbox } from "./harness.ts";
  */
 
 const KEY = "sk-ant-test-0000-not-a-real-key";
-const RUN = ["run", "--provider", "anthropic", "--model", "claude-sonnet-4-5"];
+const RUN = ["run", "--provider", "anthropic", "--model", "claude-sonnet-4-5", "--permissions", "ask"];
 const FIXTURES = join(import.meta.dir, "fixtures", "mcp");
 
 let fake: FakeProvider;
@@ -372,7 +372,7 @@ for (const provider of ["codex", "copilot"] as const) {
       );
       const login = provider === "codex" ? await loginToFakeCodex(box, remote as ReturnType<typeof startFakeCodex>) : await box.run(["login", "copilot"], "", remote.env);
       expect(login.code).toBe(0);
-      expect((await box.run(["run", "--provider", provider, "--model", provider === "codex" ? "gpt-5.4" : "gpt-4.1"], "echo and note\ny\nn\n", remote.env)).code).toBe(0);
+      expect((await box.run(["run", "--provider", provider, "--model", provider === "codex" ? "gpt-5.4" : "gpt-4.1", "--permissions", "ask"], "echo and note\ny\nn\n", remote.env)).code).toBe(0);
       expect(existsSync(notes)).toBe(false);
       const events = box.records()[0]!;
       expect(results(events).map(result => result.content[0].text)).toEqual(["echo: hi", expect.stringContaining("denied by user")]);

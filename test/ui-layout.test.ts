@@ -867,7 +867,7 @@ test("the composer splits the model menu: a thinking level to click or arrow thr
   await page.locator(".drawer-tabs").locator("#analysis-view:has(option[value=usage]:checked)").waitFor();
 }, 60_000);
 
-test("a session's header shows its project files and its permission level; yolo is offered, said loudly, and runs unasked", async () => {
+test("a session's header shows its project files and its permission level; yolo is the default, no level is offered, and calls run unasked", async () => {
   mkdirSync(join(box.work, ".quartermaster"), { recursive: true });
   writeFileSync(join(box.work, ".quartermaster", "config.json"), JSON.stringify({ model: "claude-sonnet-4-5" }));
   writeFileSync(join(box.work, ".quartermaster", "APPEND_SYSTEM.md"), "Project note.");
@@ -896,14 +896,13 @@ test("a session's header shows its project files and its permission level; yolo 
   await page.locator("#work-place", { hasText: `Runs in ${box.work}` }).waitFor();
   expect(await start.isEnabled()).toBe(true);
   expect(await page.locator("#start-missing").count()).toBe(0);
-  // Yolo is offered, never preselected.
-  expect(await page.getByLabel("Permissions").inputValue()).toBe("ask");
-  await page.getByLabel("Permissions").selectOption("yolo");
+  // The level is said, not chosen (ADR-0032).
+  expect(await page.locator("#start-permissions").textContent()).toBe("Edits and commands run without asking.");
+  expect(await page.locator("#new-session-form [name=permissionLevel]").count()).toBe(0);
   await page.getByRole("button", { name: "Start", exact: true }).click();
   await page.getByLabel("Message").waitFor();
 
   expect(await page.locator("#permission-level").textContent()).toBe("permission level yolo: every write, edit and command runs without asking.");
-  expect(await page.locator("#permission-level").getAttribute("class")).toContain("yolo");
   expect(await page.locator("#project-files").textContent()).toBe("project files applied: .quartermaster/config.json, .quartermaster/APPEND_SYSTEM.md");
 
   await page.getByLabel("Message").fill("run it");

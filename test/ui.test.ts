@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
-import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
+import { sandbox, serve, type Sandbox, type Served, setPermissionLevel } from "./harness.ts";
 
 /**
  * The page served by `qm serve`, driven in the installed Edge through
@@ -293,12 +293,12 @@ test("a session started from the form streams its reply and shows the turn's usa
   core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
   await page.goto(core.open);
 
+  setPermissionLevel(box, "allow-edits");
   await page.getByRole("link", { name: "New session" }).click();
   await page.getByLabel("Provider").selectOption("anthropic");
   await page.getByLabel("Model").locator("option[value='claude-sonnet-4-5']").waitFor({ state: "attached" });
   await page.getByLabel("Model").selectOption("claude-sonnet-4-5");
   await page.getByLabel("Project folder").fill(box.work);
-  await page.getByLabel("Permissions").selectOption("allow-edits");
   await page.getByRole("button", { name: "Start" }).click();
 
   await page.getByLabel("Message").fill("say hello");
@@ -342,12 +342,12 @@ test("a write asked about in a session from the app is allowed from the page, an
   core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
   await page.goto(core.open);
 
+  setPermissionLevel(box, "ask");
   await page.getByRole("link", { name: "New session" }).click();
   await page.getByLabel("Provider").selectOption("anthropic");
   await page.getByLabel("Model").locator("option[value='claude-sonnet-4-5']").waitFor({ state: "attached" });
   await page.getByLabel("Model").selectOption("claude-sonnet-4-5");
   await page.getByLabel("Project folder").fill(box.work);
-  await page.getByLabel("Permissions").selectOption("ask");
   await page.getByRole("button", { name: "Start" }).click();
   // No turn running: no Interrupt (live#6), rather than a faded one.
   await page.getByLabel("Message").waitFor();
@@ -489,12 +489,12 @@ const HANDOFF = [
 
 /** Start a session from the new-session form and send it one message. */
 async function liveSession(message: string, reply: string): Promise<void> {
+  setPermissionLevel(box, "allow-edits");
   await page.getByRole("link", { name: "New session" }).click();
   await page.getByLabel("Provider").selectOption("anthropic");
   await page.getByLabel("Model").locator("option[value='claude-sonnet-4-5']").waitFor({ state: "attached" });
   await page.getByLabel("Model").selectOption("claude-sonnet-4-5");
   await page.getByLabel("Project folder").fill(box.work);
-  await page.getByLabel("Permissions").selectOption("allow-edits");
   await page.getByRole("button", { name: "Start" }).click();
   await page.getByLabel("Message").fill(message);
   await page.getByRole("button", { name: "Send" }).click();
@@ -525,7 +525,7 @@ test("a Handoff drafted from the app is edited, started on another model, and th
   // The defaults are the old session's; another model is offered with its context limit.
   expect(await page.getByLabel("Model").inputValue()).toBe("claude-sonnet-4-5");
   expect(await page.getByLabel("Project folder").inputValue()).toBe(box.work);
-  expect(await page.getByLabel("Permissions").inputValue()).toBe("allow-edits");
+  expect(await page.locator("#start-permissions").textContent()).toStartWith("Edits go ahead; commands ask first");
   expect(await page.getByLabel("Model").locator("option[value='claude-haiku-4-5']").textContent()).toBe("claude-haiku-4-5 (200,000 tokens)");
 
   const edited = HANDOFF.replace("Rename it.", "Rename it to gadget.");

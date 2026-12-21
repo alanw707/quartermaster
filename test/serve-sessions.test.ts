@@ -133,7 +133,7 @@ test("a session's exchange has its messages, replies, tool calls and results and
     { chunks: ["Making it."], toolUse: { id: "toolu_w1", name: "write", input: { path: "new.txt", content: "fresh\n" } }, usage: { input: 1000, output: 200 } },
     { chunks: ["Written."], usage: { input: 1300, output: 20 } },
   );
-  const id = await session(SONNET, "make the file\ny\n");
+  const id = await session([...SONNET, "--permissions", "ask"], "make the file\ny\n");
 
   core = await serve(box);
   const body = await core.json(`/api/sessions/${id}`);

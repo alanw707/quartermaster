@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { chromium, type Browser, type Page, type Route } from "playwright-core";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
-import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
+import { sandbox, serve, type Sandbox, type Served, setPermissionLevel } from "./harness.ts";
 import { openSettingsPage } from "./settings-navigation.ts";
 
 /**
@@ -210,10 +210,10 @@ test("the folder typed, picked or chosen from Recent agrees with where the sessi
   }, plain);
   const drive = await slowFolderChecks(page);
   await page.goto(core.open);
+  setPermissionLevel(box, "allow-edits");
   await page.getByRole("link", { name: "New session" }).click();
   await page.getByLabel("Provider").selectOption("anthropic");
   await page.getByLabel("Model").selectOption("claude-sonnet-4-5");
-  await page.getByLabel("Permissions").selectOption("allow-edits");
   const field = page.getByLabel("Project folder", { exact: true });
   const place = page.locator("#work-place");
   const start = page.getByRole("button", { name: "Start", exact: true });
@@ -247,7 +247,7 @@ test("the folder typed, picked or chosen from Recent agrees with where the sessi
   await page.locator("#new-session-form [role=alert]", { hasText: missing }).waitFor();
   expect(box.records()).toHaveLength(0);
   expect(await field.inputValue()).toBe(missing);
-  expect(await page.getByLabel("Permissions").inputValue()).toBe("allow-edits");
+  expect(await page.locator("#start-permissions").textContent()).toStartWith("Edits go ahead; commands ask first");
 
   // Another folder typed while Start's recheck is held: Start stops, and nothing starts unchecked.
   drive.hold();
@@ -281,7 +281,7 @@ test("the folder typed, picked or chosen from Recent agrees with where the sessi
   await start.click();
   await page.locator(".problem, [role=alert]", { hasText: "does not exist" }).first().waitFor();
   expect(await field.inputValue()).toBe(doomed);
-  expect(await page.getByLabel("Permissions").inputValue()).toBe("allow-edits");
+  expect(await page.locator("#start-permissions").textContent()).toStartWith("Edits go ahead; commands ask first");
   expect(box.records()).toHaveLength(0);
 
   // A folder reported missing that comes back: Start checks again and starts there, no retyping.

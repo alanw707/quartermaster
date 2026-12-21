@@ -5,7 +5,7 @@ import { configHash } from "../src/mcp/config.ts";
 import { BUILTIN_PROMPTS } from "../src/prompts.ts";
 import { openCommand } from "../src/serve/settings-api.ts";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
-import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
+import { sandbox, serve, type Sandbox, type Served, setPermissionLevel } from "./harness.ts";
 
 /**
  * The Settings screen's routes (milestone four, ticket 12) over HTTP: config
@@ -394,6 +394,7 @@ test("a project cannot save a weaker hard budget, but can tighten or clear its o
 });
 
 test("a project value that loading would ignore for widening trust is refused on save", async () => {
+  setPermissionLevel(box, "ask");
   core = await serve(box);
   const project = { layer: "project", cwd: box.work };
   expect((await send("/api/config", "POST", { ...project, key: "permissionLevel", value: "allow-edits" })).status).toBe(400);

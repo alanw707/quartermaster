@@ -180,7 +180,7 @@ test("a real session: the job tool is sent after the built-ins and needs no perm
       { chunks: ["One finished, one left running."] },
     );
     // Allow-edits lets nothing but edits through unasked: the two commands are answered "y", the job call is not asked about.
-    const result = await box.run(["run", "--provider", "anthropic", "--model", "claude-sonnet-4-5"], "run them\ny\ny\n", { QM_ANTHROPIC_BASE_URL: fake.url });
+    const result = await box.run(["run", "--provider", "anthropic", "--model", "claude-sonnet-4-5", "--permissions", "ask"], "run them\ny\ny\n", { QM_ANTHROPIC_BASE_URL: fake.url });
     expect(result.code).toBe(0);
 
     const names = fake.requests[0]!.json.tools.map((tool: any) => tool.name);

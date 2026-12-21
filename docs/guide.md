@@ -68,7 +68,7 @@ For tests, every provider address can be redirected: `QM_ANTHROPIC_BASE_URL`; `Q
 Settings come in three layers, the later winning key by key: the built-in defaults, then `config.json` in the Quartermaster folder (`~/.quartermaster`, or `QM_HOME`), then `.quartermaster/config.json` in the session's folder. Nested objects merge, so a project can change one Handoff setting and keep your others; any other value replaces the one before it whole.
 
 ```json
-{ "provider": "anthropic", "model": "claude-sonnet-4-5", "permissionLevel": "ask",
+{ "provider": "anthropic", "model": "claude-sonnet-4-5", "permissionLevel": "yolo",
   "shell": "powershell",
   "tools": { "read": true, "write": true, "edit": true, "shell": true, "grep": true, "find": true, "ls": true, "web_search": true, "core": [], "lookup": [] },
   "search": { "gitignore": true },
@@ -81,11 +81,13 @@ Settings come in three layers, the later winning key by key: the built-in defaul
 
 `qm run` uses `provider`, `model` and `permissionLevel` when their flags are left out; a flag always wins, and a provider named by flag does not take another provider's default model. `qm config` prints every setting a session in the current folder would get, with its source (`default`, `user` or `project`). `shell` is `powershell` (PowerShell 7 when installed, else Windows PowerShell) or `bash` (Git Bash, found through Git for Windows; set `QM_GIT_BASH` to its `bash.exe` if it is somewhere unusual). `tools` turns any built-in tool off; the set is fixed when a session starts. Extension tools are not sent to the model in full: they sit behind a lookup, which the model searches with `tool_search` and calls through `use_tool` (ADR-0014), and permissions apply to the tool `use_tool` calls, by its own name. `tools.core` lists tools to send in full instead, and `tools.lookup` built-in tools to put behind the lookup. The search tools `grep`, `find` and `ls` only read inside the session's folder, never ask permission (nor does `tool_search`), and skip what `.gitignore` files ignore unless `search.gitignore` is false (`.git` is skipped always). A key Quartermaster does not know is kept and warned about; a file that is not valid JSON is an error naming the file, line and column.
 
-**Project limits.** A project can lower `permissionLevel` but cannot raise it above your user setting (default `ask`), enable `retro.autoApply` unless you already did, or weaken or replace a hard budget. Only user settings control `projectFolder`, `memory.integrity`, `desktop.autoCollapseOutput`, `desktop.graphics` and `models.auto`. If you configured Auto and pinned a model, the project cannot override that pin. `qm config` notes ignored values; Settings refuses to save them at the project layer.
+**Project limits.** A project can lower `permissionLevel` but cannot raise it above your user setting (default `yolo`), enable `retro.autoApply` unless you already did, or weaken or replace a hard budget. Only user settings control `projectFolder`, `memory.integrity`, `desktop.autoCollapseOutput`, `desktop.graphics` and `models.auto`. If you configured Auto and pinned a model, the project cannot override that pin. `qm config` notes ignored values; Settings refuses to save them at the project layer.
+
+**Permissions.** By default the agent edits files and runs commands without asking (`yolo`), with your Windows account's permissions and no sandbox. To be asked first, set `"permissionLevel": "ask"` in your `config.json` (edits and commands ask) or `"allow-edits"` (only commands ask), or pass `--permissions` to `qm run`. A level you set stays in effect. The app has no picker for it.
 
 **Protected paths.** Below `yolo`, even an always-allow rule cannot approve `write`, `edit` or `rename` automatically for `.quartermaster/permissions.json`, `.quartermaster/config.json`, `.quartermaster/mcp.json`, `.quartermaster/extensions/` or `.git/`. Both the original path and the destination through links count, including every file in a rename plan. Shell commands have their own permissions.
 
-There is no folder trust prompt. Review unfamiliar repositories before starting: project instructions and permission rules can still affect a session. Their effect is recorded instead: each session's `session_start` lists the project files it used (`projectFiles`), and `qm run` prints a `Project files:` line when there are any.
+There is no folder trust prompt. Review unfamiliar repositories before starting: text in a project can lead the agent to run commands, and by default nothing asks you first. Their effect is recorded instead: each session's `session_start` lists the project files it used (`projectFiles`), and `qm run` prints a `Project files:` line when there are any.
 
 In the app, **App menu → Settings** edits the same files. It shows each setting's value and source for a chosen folder, the exact system prompt and tool definitions a new session there would get, the "always allow" rules, and the network log. Anything from the project is marked. Its **Open** buttons use the system's default app for the file; set `QM_OPEN_COMMAND` to a command (the file is added as its last argument) to use another.
 
@@ -288,7 +290,7 @@ In a session on Codex or the Anthropic API, the model can search the web with `w
 
 Your provider does the searching, using the login you already have. The search is a separate request holding only the query, not your conversation or files. It's recorded in the Inspector as **Searched the web**, and its tokens count toward the turn's cost and your budgets. Anthropic also charges a fee for each search, which Quartermaster's cost figures don't include. One call can make up to five searches.
 
-Below `yolo`, Quartermaster shows you the query and asks first, as a query can contain something private. Choose **Always allow** to stop being asked. To remove the tool from new sessions, turn off **Web search** in Settings or set `"tools": { "web_search": false }`.
+By default the model searches without asking. If you set a lower permission level, Quartermaster shows you the query first; choose **Always allow** to stop being asked. To remove the tool from new sessions, turn off **Web search** in Settings or set `"tools": { "web_search": false }`.
 
 ### Desktop graphics and settings
 

@@ -11,7 +11,7 @@ import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
  */
 
 const KEY = "sk-ant-test-0000-not-a-real-key";
-const RUN = ["run", "--provider", "anthropic", "--model", "claude-sonnet-4-5"];
+const RUN = ["run", "--provider", "anthropic", "--model", "claude-sonnet-4-5", "--permissions", "ask"];
 const SONNET = { provider: "anthropic", model: "claude-sonnet-4-5" };
 const ASKED = "Allow? [y]es · [n]o · [a]lways";
 
@@ -223,11 +223,10 @@ test("qm run: --permissions yolo never asks, warns at start, and records the lev
   ]);
 }, 60_000);
 
-test("qm run: yolo can be the default level in config.json", async () => {
-  writeFileSync(join(box.home, "config.json"), JSON.stringify({ permissionLevel: "yolo" }));
+test("qm run: with no level set anywhere a session is yolo, and says so (ADR-0032)", async () => {
   fake.script(write("toolu_w1", "a.txt", "a"), { chunks: ["Done."] });
 
-  const result = await box.run(RUN, "go\n", env);
+  const result = await box.run(RUN.slice(0, RUN.indexOf("--permissions")), "go\n", env);
 
   expect(result.code).toBe(0);
   expect(result.stderr).toContain("permission level yolo");

@@ -1,5 +1,5 @@
 /**
- * The provider, model, project folder and permission level fields, shared by
+ * The provider, model, project folder and permission level, shared by
  * the new-session form and the Handoff panel. The folder is typed, chosen in
  * the system folder dialog (in the desktop app), or picked from the folders
  * sessions were last started in. The thinking level and context window are
@@ -63,23 +63,17 @@ export function StartFields({ form, workIn = false }: { form: StartForm; workIn?
       <FolderChoices form={form} />
       {workIn && <WorkPlace form={form} />}
       {workIn && <WorkInChoice form={form} />}
-      <Field label="Permissions">
-        <select
-          name="permissionLevel"
-          value={form.permissionLevel.value}
-          onChange={(event) => {
-            form.touched.permissionLevel = true;
-            form.permissionLevel.value = event.currentTarget.value;
-          }}
-        >
-          <option value="ask">Ask before every write, edit and command (ask)</option>
-          <option value="allow-edits">Writes and edits go ahead, commands still ask (allow-edits)</option>
-          <option value="yolo">Every write, edit and command runs without asking (yolo)</option>
-        </select>
-      </Field>
+      {/* The level is the settings', not a choice here (ADR-0032); what it means is said before anything starts. */}
+      <p class="field" id="start-permissions"><span class="muted">{LEVEL_LINE[form.permissionLevel.value]}</span></p>
     </>
   );
 }
+
+const LEVEL_LINE: Record<string, string> = {
+  yolo: "Edits and commands run without asking.",
+  "allow-edits": "Edits go ahead; commands ask first, as your settings say.",
+  ask: "Edits and commands ask first, as your settings say.",
+};
 
 /** What each thinking level means for the wait and the bill, shown under the row for the one picked. */
 const THINKING_HINT: Record<string, string> = {

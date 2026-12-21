@@ -212,6 +212,14 @@ export function checkRecords(files: readonly string[]): void {
   if (failed.length > 0) throw new Error(`the rebuild check failed (ADR-0013):\n${failed.join("\n")}`);
 }
 
+/** Set the user's permission level: the app offers no choice of one (ADR-0032), so a test that needs another sets it here, before its form opens. */
+export function setPermissionLevel(box: Pick<Sandbox, "home">, level: "ask" | "allow-edits" | "yolo"): void {
+  const file = join(box.home, "config.json");
+  mkdirSync(box.home, { recursive: true });
+  const config = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+  writeFileSync(file, JSON.stringify({ ...config, permissionLevel: level }));
+}
+
 export function sandbox(): Sandbox {
   const root = mkdtempSync(join(tmpdir(), "qm-test-"));
   const home = join(root, "home");
