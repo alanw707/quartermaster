@@ -17,9 +17,9 @@ const USAGE = `qm, the Quartermaster command line
   qm models [copilot | codex]              list a provider's models and their context limits (default copilot)
   qm run --provider <name> --model <id>    start a session in the current folder (${PROVIDERS.join(", ")});
                                            either flag may be left out when config.json sets "provider" and "model"
-      --permissions <level>                ask (default): ask before every write, edit and command;
+      --permissions <level>                ask: ask before every write, edit and command;
                                            allow-edits: writes and edits go ahead, commands still ask;
-                                           yolo: everything goes ahead, nothing is asked
+                                           yolo (default): everything goes ahead, nothing is asked
                                            At a prompt, [a]lways saves a rule in .quartermaster/permissions.json;
                                            rules in QM_HOME's permissions.json apply everywhere
       --goal <objective>                   pursue the objective as a goal first: rounds of work, the project checks
