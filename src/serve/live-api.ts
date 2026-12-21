@@ -1,8 +1,8 @@
 import { liveChannels } from "./live-channels.ts";
-import { ConfigError, loadSettings } from "../settings.ts";
-import { ensureDefaultFolder } from "../project-home.ts";
+import { loadSettings } from "../settings.ts";
+import { makesDefaultFolder } from "../project-home.ts";
 import { openRecord } from "./sessions-api.ts";
-import { existsSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { cliText } from "../cli-output.ts";
 import type { exchange } from "../exchange.ts";
@@ -155,7 +155,7 @@ export type Settings = { provider?: ProviderName; model?: string; cwd?: string; 
  * `required`, otherwise only those present are checked. 400 for any that
  * will not do; the folder must be named by its full path and exist.
  */
-export function checkSettings(fields: Record<string, unknown>, required: boolean): Settings {
+export function checkSettings(fields: Record<string, unknown>, required: boolean, makesFolder = false): Settings {
   const { provider, model, cwd, permissionLevel } = fields;
   const given = (value: unknown) => required || value !== undefined;
   if (given(provider) && (typeof provider !== "string" || !isProvider(provider))) throw new ApiError(400, `name a provider: ${PROVIDERS.join(", ")}`);
@@ -165,7 +165,7 @@ export function checkSettings(fields: Record<string, unknown>, required: boolean
   }
   if (given(cwd)) {
     if (typeof cwd !== "string" || !isAbsolute(cwd)) throw new ApiError(400, "name the project folder by its full path");
-    if (!existsSync(cwd) || !statSync(cwd).isDirectory()) throw new ApiError(400, `the folder ${cwd} does not exist`);
+    if (!makesFolder && (!existsSync(cwd) || !statSync(cwd).isDirectory())) throw new ApiError(400, `the folder ${cwd} does not exist`);
   }
   return {
     ...(provider !== undefined ? { provider: provider as ProviderName } : {}),
@@ -348,20 +348,21 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
       const source = await openRecord(fromChat, sessions, "history");
       if (source.session.id !== fromChat || !source.events[0]?.chatOnly) throw new ApiError(400, "Expected a chat source");
     }
-    if (typeof cwd === "string" && isAbsolute(cwd)) {
-      try {
-        ensureDefaultFolder(cwd, loadSettings().settings);
-      } catch (error) {
-        if (error instanceof ConfigError) throw error;
-        throw new ApiError(400, `the default project folder ${cwd} could not be made: ${(error as Error).message}`);
-      }
-    }
-    const settings = checkSettings({ provider, model, cwd, permissionLevel }, true);
+    const makesFolder = typeof cwd === "string" && isAbsolute(cwd) && makesDefaultFolder(cwd, loadSettings().settings);
+    const settings = checkSettings({ provider, model, cwd, permissionLevel }, true, makesFolder);
     const { thinking, contextWindow } = checkChoice(rest);
     if (workIn !== undefined && workIn !== "folder" && workIn !== "worktree") throw new ApiError(400, 'work in "folder" or "worktree"');
     const reached = await reachProvider(() => connect(settings.provider!, settings.model!));
     // A thinking level and context window chosen at start (ADR-0018), as a switch would choose them.
     const connection = refusedAs400(() => withStartChoice(reached, { thinking, contextWindow }));
+    // The default project folder too is made only now, so a start that is refused leaves none behind.
+    if (makesFolder) {
+      try {
+        mkdirSync(settings.cwd!, { recursive: true });
+      } catch (error) {
+        throw new ApiError(400, `the default project folder ${settings.cwd} could not be made: ${(error as Error).message}`);
+      }
+    }
     // The worktree (ticket 07) is made once the provider is reached, named by the session's id.
     const sessionId = newSessionId();
     // A writer may have appeared since the form was opened. Do not override an explicit choice.

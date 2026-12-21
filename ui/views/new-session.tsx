@@ -2,7 +2,7 @@
 import { SavedDraft } from "../components/saved-draft.tsx";
 import type { Projects } from "../../src/serve/projects-api.ts";
 import { api, post } from "../api.ts";
-import { openSession } from "../state/sessions.ts";
+import { keepFirstMessage, openSession } from "../state/sessions.ts";
 import { messageOf } from "../format.ts";
 import { go, route } from "../state/route.ts";
 import { startForm } from "../state/start-settings.ts";
@@ -16,17 +16,19 @@ const firstMessage = signal("");
 
 /**
  * Send the first message through the session's own composer, so a command or a goal means what it does there.
- * A session that cannot be opened here keeps the text on this form: it has started, and Start is not repeated.
+ * One that cannot be opened here has still started: the text waits in its composer, unsent, for when it opens.
  */
 async function sendFirst(id: string, text: string): Promise<void> {
+  if (firstMessage.peek().trim() === text) firstMessage.value = "";
+  let session;
   try {
-    const session = await openSession(id);
-    session.draft.value = text;
-    if (firstMessage.peek().trim() === text) firstMessage.value = "";
-    void session.submit();
+    session = await openSession(id);
   } catch {
-    // The live view, shown next, says why.
+    // The live view, shown next, opens it again.
+    return keepFirstMessage(id, text);
   }
+  session.draft.value = text;
+  void session.submit();
 }
 
 export function NewSessionView() {

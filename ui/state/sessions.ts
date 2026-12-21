@@ -1135,7 +1135,18 @@ async function advanceConversation(source: LiveSession, id: string) {
 }
 
 /** Only an automatic Handoff carries unsent text. Never overwrite a draft in the destination. */
+/** First messages whose session could not be opened yet, by session id: each waits for its composer. */
+const unsentFirst = new Map<string, string>();
+export function keepFirstMessage(id: string, text: string): void {
+  unsentFirst.set(id, text);
+}
+
 function recoverDraft(session: LiveSession): LiveSession {
+  const first = unsentFirst.get(session.id);
+  if (first !== undefined) {
+    unsentFirst.delete(session.id);
+    if (!session.draft.peek()) session.draft.value = first;
+  }
   if (session.running && !session.draft.peek()) {
     for (const source of openSessions.peek().values()) {
       const next = source.continuedIn.peek();

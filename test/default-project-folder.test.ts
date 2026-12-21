@@ -41,6 +41,18 @@ test("the default folder is made at the first start, and its session has the ful
   expect(box.records()[0]![0]).toMatchObject({ cwd: box.projects, permissionLevel: "ask" });
 });
 
+test("a start that is refused does not make the default folder", async () => {
+  const refused = [
+    { provider: "openai-codex", model: "gpt-5", cwd: box.projects, permissionLevel: "ask" },
+    { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.projects, permissionLevel: "ask", workIn: "elsewhere" },
+  ];
+  for (const body of refused) {
+    const response = await post("/api/sessions", body);
+    expect(response.ok).toBe(false);
+    expect(existsSync(box.projects)).toBe(false);
+  }
+});
+
 test("only the default folder is made: another missing folder is refused, and a chat-only start is no longer taken", async () => {
   const missing = join(box.work, "typo");
   expect((await workIn(missing)).exists).toBe(false);

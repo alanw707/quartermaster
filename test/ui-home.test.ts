@@ -5,6 +5,36 @@ import { startFakeProvider } from "./fake-provider.ts";
 import { openSettingsPage } from "./settings-navigation.ts";
 import { addOldChat, OLD_CHAT } from "./old-chat.ts";
 
+test("a first message whose session cannot be opened at once waits in that session's composer", async () => {
+  const box = sandbox();
+  const fake = startFakeProvider();
+  await box.run(["login", "anthropic"], "sk-ant-test-0000-not-a-real-key\n");
+  const core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  const browser = await chromium.launch({ channel: "msedge" });
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(7000);
+    await page.goto(core.open);
+    await page.getByRole("link", { name: "New session" }).click();
+    await page.getByLabel("Provider", { exact: true }).selectOption("anthropic");
+    await page.getByLabel("Model", { exact: true }).selectOption("claude-sonnet-4-5");
+    let failed = 0;
+    await page.route(/\/api\/sessions\/[\w-]+$/, route => failed++ ? route.continue() : route.abort());
+    const input = page.getByLabel("What would you like to work on?");
+    await input.fill("do not lose me");
+    await page.locator("button:enabled", { hasText: /^Send$/ }).click();
+    const message = page.locator("#field-message");
+    await message.waitFor();
+    expect(failed).toBeGreaterThan(1);
+    expect(await message.inputValue()).toBe("do not lose me");
+    expect(fake.requests).toHaveLength(0);
+    await page.getByRole("link", { name: "New session" }).click();
+    expect(await input.inputValue()).toBe("");
+  } finally {
+    await browser.close(); await core.stop(); await fake.stop(); box.cleanup();
+  }
+}, 30_000);
+
 test("a new session starts in the default folder with its first message; an old chat still opens and links to project work", async () => {
   const box = sandbox();
   const fake = startFakeProvider();
