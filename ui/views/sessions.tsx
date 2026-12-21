@@ -19,9 +19,11 @@ export function SessionsView() {
       <section class="session-welcome">
         <h2>Start a session</h2>
         <p>Ask a question without a folder, or choose a project to start working with files.</p>
-        {chat}
-        <button class="welcome-action" type="button" onClick={() => go({view:"new"})}>Choose a project</button>
-        <button class="welcome-connect" type="button" onClick={() => go({view:"providers"})}>Connect a provider</button>
+        <div class="start-modes">
+          {chat}
+          <button class="welcome-action" type="button" onClick={() => go({view:"new"})}>Choose a project</button>
+          <button type="button" onClick={() => go({view:"providers"})}>Connect a provider</button>
+        </div>
         <details><summary>Where sessions are stored</summary><code>{list.dir}</code></details>
       </section>
     );

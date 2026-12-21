@@ -1361,3 +1361,27 @@ test("a failed sidebar rename does not hide an overlapping successful pin", asyn
   await pinned.getByRole("link", { name: "Release checklist" }).waitFor();
   expect(await core.json("/api/sidebar")).toEqual({ pins: [id], sessions: { [id]: "Release checklist" }, folders: {} });
 }, 30000);
+
+test("the first-run buttons keep a gap and a common left edge at every width", async () => {
+  core = await serve(box);
+  await page.goto(core.open);
+  const buttons = page.locator(".session-welcome button");
+  await buttons.first().waitFor();
+  for (const width of [1280, 660, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    const boxes = await buttons.evaluateAll((all) => all.map((b) => {
+      const { left, right, top, bottom } = b.getBoundingClientRect();
+      return { left, right, top, bottom };
+    }));
+    expect(boxes).toHaveLength(3);
+    for (const [i, b] of boxes.entries()) {
+      const before = boxes[i - 1];
+      if (!before) continue;
+      if (b.top < before.bottom) expect(b.left - before.right).toBeGreaterThanOrEqual(8);
+      else {
+        expect(b.left).toBeCloseTo(boxes[0]!.left, 0);
+        expect(b.top - before.bottom).toBeGreaterThanOrEqual(8);
+      }
+    }
+  }
+});

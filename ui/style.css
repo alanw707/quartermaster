@@ -1597,8 +1597,7 @@ button[aria-busy="true"], .answer[aria-busy="true"] button { cursor: progress; }
 .session-item.current .when { color: color-mix(in srgb, var(--accent) 35%, var(--text)); }
 .welcome-action, .changed-value { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); font-weight: 600; }
 button:is(.welcome-action,.changed-value):hover:not(:disabled) { color: var(--accent-fg); background: var(--accent-hover); }
-.welcome-connect { margin-inline-start: var(--s-2); }
-.session-welcome button { margin-block: var(--s-1); min-height: 2.6rem; }
+.session-welcome button { min-height: 2.6rem; }
 .record-search { display: flex; gap: var(--s-3); align-items: center; flex-wrap: wrap; margin-bottom: var(--s-4); color: var(--muted); }
 .record-search input { box-sizing: border-box; width: min(26rem,100%); min-height: var(--control); }
 .record-table { overflow: auto; max-width: 100%; }
@@ -1668,7 +1667,6 @@ button:is(.welcome-action,.changed-value):hover:not(:disabled) { color: var(--ac
   .provider .login-actions input { box-sizing: border-box; max-width: 100%; }
   .session-start { margin-top: var(--s-3); }
   .session-start h3 { font-size: var(--text-xl); }
-  .welcome-connect { margin-inline-start: 0; }
 }
 @media (max-height: 38rem) {
   .session-start { margin-top: 0; }
