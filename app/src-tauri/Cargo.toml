@@ -1,6 +1,6 @@
 [package]
 name = "quartermaster"
-version = "0.5.28"
+version = "0.5.29"
 description = "Quartermaster desktop app: a window over qm serve"
 edition = "2021"
 license = "MIT"
