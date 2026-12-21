@@ -202,7 +202,7 @@ export function SessionView({ id }: { id: string }) {
 /**
  * A past session's head, one line, like the live view's: the id, model, folder, status and
  * what it cost; the provider, the start time and the start's facts (permission level, project
- * files, extensions) behind More. A yolo session says so on the line.
+ * files, extensions) behind More.
  */
 function PastHead({ session: s, start, total }: { session: any; start?: StartFactsBody; total: any }) {
   const folder = s.cwd ?? "?";
@@ -218,7 +218,6 @@ function PastHead({ session: s, start, total }: { session: any; start?: StartFac
           {` · ${status}`}
           {totalWords(total) ? ` · ${totalWords(total)}` : ""}
         </span>
-        {start?.permissionLevel === "yolo" && <span class="yolo-badge">yolo</span>}
         <details class="head-details">
           <summary>More</summary>
           <div class="head-details-body">

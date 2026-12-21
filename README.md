@@ -23,7 +23,7 @@ npx @alanw707/quartermaster@latest
 ```
 
 1. Open **App menu → Settings → Providers** and connect an Anthropic API key, GitHub Copilot or Codex. Review [provider access and costs](docs/guide.md#providers-and-login) first. The Copilot and Codex integrations are unofficial.
-2. Select **New session** and pick a model. It works in `Documents\Quartermaster` unless you choose another project you trust. Project configuration applies automatically. Keep the default **Ask** permission level while getting started.
+2. Select **New session** and pick a model. It works in `Documents\Quartermaster` unless you choose another project you trust. Project configuration applies automatically. The agent edits files and runs commands without asking, so open only folders you trust.
 3. Give the agent a small task. Try *“Trace how this project handles a failed request. Show the relevant files and suggest one test before editing.”*
 4. Open **Tools → Usage** to explore the token breakdown. Choose **Inspector** to see what a particular request contained.
 

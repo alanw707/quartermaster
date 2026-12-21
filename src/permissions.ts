@@ -10,11 +10,12 @@ import { DEFAULT_SHELL_TIMEOUT, MAX_SHELL_TIMEOUT } from "./tools/shell-limits.t
  * Permission levels. A level is chosen when the session starts and holds for
  * the whole session. "ask" asks before every write, edit and command;
  * "allow-edits" lets writes and edits through and still asks for commands;
- * "yolo" lets everything through, and `qm run` says so at start.
+ * "yolo", the default (ADR-0032), lets everything through, and `qm run` says so at start. The app offers no
+ * choice of level: the others are for whoever sets `permissionLevel` or passes `--permissions`.
  */
 export const PERMISSION_LEVELS = ["ask", "allow-edits", "yolo"] as const;
 export type PermissionLevel = (typeof PERMISSION_LEVELS)[number];
-export const DEFAULT_PERMISSION_LEVEL: PermissionLevel = "ask";
+export const DEFAULT_PERMISSION_LEVEL: PermissionLevel = "yolo";
 
 export function isPermissionLevel(name: string): name is PermissionLevel {
   return (PERMISSION_LEVELS as readonly string[]).includes(name);

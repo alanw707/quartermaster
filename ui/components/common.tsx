@@ -97,7 +97,7 @@ export type SessionWorktree = { path: string; branch: string; repo: string; star
 
 /**
  * The header lines from a session's start: the permission level, said
- * loudly when it is yolo (story 22), the project files that applied
+ * the project files that applied
  * (story 13), and the extensions loaded (milestone five). Nothing for a body without `start`.
  */
 export function StartFacts({ start }: { start?: StartFactsBody }) {
@@ -122,7 +122,7 @@ export function StartFacts({ start }: { start?: StartFactsBody }) {
         </p>
       )}
       {level === "yolo" ? (
-        <p class="start-facts yolo" id="permission-level">
+        <p class="start-facts" id="permission-level">
           permission level yolo: every write, edit and command runs without asking.
         </p>
       ) : (

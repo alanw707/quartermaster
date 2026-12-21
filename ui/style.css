@@ -235,7 +235,6 @@ th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
 p.totals { margin: var(--s-2) 0 0; }
 .facts { color: var(--muted); margin: 0 0 var(--s-1); font-size: var(--text-sm); }
 .start-facts { color: var(--muted); margin: 0 0 var(--s-1); font-size: var(--text-sm); }
-.start-facts.yolo { color: var(--warn); font-weight: 600; }
 .notice { color: var(--warn); }
 .error { color: var(--bad); }
 pre { white-space: pre-wrap; word-break: break-word; margin: var(--s-1) 0; font-size: var(--text-sm); }
@@ -266,14 +265,12 @@ pre { white-space: pre-wrap; word-break: break-word; margin: var(--s-1) 0; font-
 .session-head h2 { flex: none; font-size: var(--text-md); margin: 0; letter-spacing: -0.01em; }
 /* The facts: one line, cut short with the rest on hover. */
 .session-head .facts { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--text-xs); color: var(--muted); }
-.session-head .yolo-badge { flex: none; font-size: var(--text-xs); padding: 0 var(--s-2); border-radius: 999px; background: var(--warn-bg); border: 1px solid var(--warn-line); font-weight: 500; }
 .head-details { flex: none; position: relative; font-size: var(--text-xs); }
 .head-details > summary { cursor: pointer; color: var(--muted); list-style: none; }
 .head-details > summary::-webkit-details-marker { display: none; }
 .head-details > summary:hover { color: var(--text); }
 .head-details-body { position: absolute; z-index: 5; top: calc(100% + var(--s-1)); left: 0; width: max-content; max-width: min(36rem, 70vw); background: var(--bg-raised); border: 1px solid var(--raised-line); border-radius: var(--radius); box-shadow: var(--shadow-raised); padding: var(--s-2) var(--s-3); }
 .head-details-body .start-facts { display: block; margin: 0 0 var(--s-1); }
-.head-details-body .start-facts.yolo { color: var(--bad); font-weight: 500; }
 .session-actions { display: flex; gap: var(--s-1); flex: none; }
 .session-actions button { background: none; border-color: transparent; color: var(--muted); padding: var(--s-1) var(--s-2); }
 .session-actions button:hover:not(:disabled) { background: var(--surface); color: var(--text); }
