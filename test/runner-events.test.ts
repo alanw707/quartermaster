@@ -46,6 +46,7 @@ async function session(answers: (string | undefined)[] = []) {
   const s = new Session({
     connection: await connect("anthropic", "claude-sonnet-4-5"),
     cwd: root,
+    permissionLevel: "ask",
     onEvent: (event) => (event.type === "phase_changed" ? phases.push(event.phase) : events.push(event)),
     readAnswer: async () => answers.shift(),
     extensions: noExtensions(newSessionId()),

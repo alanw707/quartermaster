@@ -20,7 +20,7 @@ import { sandbox, type Sandbox } from "./harness.ts";
  */
 
 const KEY = "sk-ant-test-0000-not-a-real-key";
-const RUN = ["run", "--provider", "anthropic", "--model", "claude-sonnet-4-5"];
+const RUN = ["run", "--provider", "anthropic", "--model", "claude-sonnet-4-5", "--permissions", "ask"];
 const DEFAULT_NAMES = ["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "web_search", "delegate"];
 const STALE = (path: string) => `${path} changed since you last read it. Read it again before changing it.`;
 

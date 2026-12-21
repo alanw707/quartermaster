@@ -31,10 +31,11 @@ const writeUser = (config: unknown) => writeFileSync(join(home, "config.json"), 
 const writeProject = (config: unknown) => writeFileSync(join(work, ".quartermaster", "config.json"), JSON.stringify(config));
 
 test("a project cannot raise the permission level above the user's", () => {
+  writeUser({ permissionLevel: "ask" });
   writeProject({ permissionLevel: "yolo" });
   const loaded = loadSettings(work);
   expect(loaded.settings.permissionLevel).toBe("ask");
-  expect(loaded.sources.permissionLevel).toBe("default");
+  expect(loaded.sources.permissionLevel).toBe("user");
   expect(loaded.notices.join("\n")).toContain("permissionLevel");
 
   writeUser({ permissionLevel: "allow-edits" });

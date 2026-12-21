@@ -15,7 +15,7 @@ import { sandbox, type Sandbox } from "./harness.ts";
  */
 
 const KEY = "sk-ant-test-0000-not-a-real-key";
-const RUN = ["run", "--provider", "anthropic", "--model", "claude-sonnet-4-5"];
+const RUN = ["run", "--provider", "anthropic", "--model", "claude-sonnet-4-5", "--permissions", "ask"];
 const FIXTURES = join(import.meta.dir, "fixtures", "extensions");
 // The built-ins sent in full: ticket 09 added the two memory tools.
 const BUILTINS = ["read", "write", "edit", "shell", "grep", "find", "ls", "job"];

@@ -290,7 +290,7 @@ In a session on Codex or the Anthropic API, the model can search the web with `w
 
 Your provider does the searching, using the login you already have. The search is a separate request holding only the query, not your conversation or files. It's recorded in the Inspector as **Searched the web**, and its tokens count toward the turn's cost and your budgets. Anthropic also charges a fee for each search, which Quartermaster's cost figures don't include. One call can make up to five searches.
 
-Below `yolo`, Quartermaster shows you the query and asks first, as a query can contain something private. Choose **Always allow** to stop being asked. To remove the tool from new sessions, turn off **Web search** in Settings or set `"tools": { "web_search": false }`.
+By default the model searches without asking. If you set a lower permission level, Quartermaster shows you the query first; choose **Always allow** to stop being asked. To remove the tool from new sessions, turn off **Web search** in Settings or set `"tools": { "web_search": false }`.
 
 ### Desktop graphics and settings
 

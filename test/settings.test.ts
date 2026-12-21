@@ -63,7 +63,7 @@ test("with no config files every setting is its default, and says so", async () 
   expect(lines).toMatchObject({
     provider: "null (default)",
     model: "null (default)",
-    permissionLevel: `"ask" (default)`,
+    permissionLevel: `"yolo" (default)`,
     shell: `"powershell" (default)`,
     "tools.read": "true (default)",
     "tools.shell": "true (default)",
@@ -100,7 +100,7 @@ test("a user value overrides the default, and a project value the user's, key by
   expect(lines).toMatchObject({
     provider: `"anthropic" (user)`,
     model: `"claude-opus-4-1" (project)`,
-    permissionLevel: `"ask" (default)`,
+    permissionLevel: `"yolo" (default)`,
     shell: `"bash" (user)`,
     "tools.read": "true (default)",
     "tools.write": "false (project)",

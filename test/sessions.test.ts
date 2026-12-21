@@ -8,8 +8,8 @@ import { sandbox, type Sandbox } from "./harness.ts";
 const KEY = "sk-ant-test-0000-not-a-real-key";
 // claude-sonnet-4-5 in prices/anthropic.json: $3 input, $15 output, $0.30
 // cached-read and $3.75 cache-write per million tokens.
-const SONNET = ["run", "--provider", "anthropic", "--model", "claude-sonnet-4-5"];
-const UNPRICED = ["run", "--provider", "anthropic", "--model", "claude-not-in-the-table"];
+const SONNET = ["run", "--provider", "anthropic", "--model", "claude-sonnet-4-5", "--permissions", "ask"];
+const UNPRICED = ["run", "--provider", "anthropic", "--model", "claude-not-in-the-table", "--permissions", "ask"];
 
 let fake: FakeProvider;
 let box: Sandbox;
@@ -46,7 +46,7 @@ async function copilotSession(model: string, scripts: Script[], input: string): 
     await box.run(["login", "copilot"], "", copilot.env);
     copilot.chat.script(...scripts);
     const before = new Set(box.recordFiles());
-    const result = await box.run(["run", "--provider", "copilot", "--model", model], input, copilot.env);
+    const result = await box.run(["run", "--provider", "copilot", "--model", model, "--permissions", "ask"], input, copilot.env);
     expect(result.stderr).not.toContain("qm: ");
     expect(result.code).toBe(0);
     return basename(box.recordFiles().find((f) => !before.has(f))!, ".jsonl");

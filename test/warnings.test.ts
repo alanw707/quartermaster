@@ -7,7 +7,7 @@ import { sandbox, type Sandbox } from "./harness.ts";
 const KEY = "sk-ant-test-0000-not-a-real-key";
 // claude-sonnet-4-5 in prices/anthropic.json: $3 input, $15 output, $0.30
 // cached-read and $3.75 cache-write per million tokens; 200,000-token limit.
-const RUN = ["run", "--provider", "anthropic", "--model", "claude-sonnet-4-5"];
+const RUN = ["run", "--provider", "anthropic", "--model", "claude-sonnet-4-5", "--permissions", "ask"];
 
 let fake: FakeProvider;
 let box: Sandbox;

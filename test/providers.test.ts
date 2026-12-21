@@ -45,7 +45,7 @@ const VARIANTS: Variant[] = [
       await box.run(["login", "anthropic"], KEY + "\n");
       return { chat: fake, env: { QM_ANTHROPIC_BASE_URL: fake.url }, secrets: () => [KEY], stop: fake.stop };
     },
-    run: ["run", "--provider", "anthropic", "--model", "claude-sonnet-4-5"],
+    run: ["run", "--provider", "anthropic", "--model", "claude-sonnet-4-5", "--permissions", "ask"],
     limit: "200,000",
     path: "/v1/messages",
   },
@@ -64,7 +64,7 @@ const VARIANTS: Variant[] = [
         stop: fake.stop,
       };
     },
-    run: ["run", "--provider", "copilot", "--model", model],
+    run: ["run", "--provider", "copilot", "--model", model, "--permissions", "ask"],
     limit,
     path,
   })),
@@ -85,7 +85,7 @@ const VARIANTS: Variant[] = [
         },
       };
     },
-    run: ["run", "--provider", "codex", "--model", "gpt-5.4"],
+    run: ["run", "--provider", "codex", "--model", "gpt-5.4", "--permissions", "ask"],
     limit: "272,000",
     path: "/codex/responses",
   },

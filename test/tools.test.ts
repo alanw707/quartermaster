@@ -101,7 +101,7 @@ test("every request carries the same fixed tool set, before and after a tool is 
   );
 
   // The "y" answers the permission prompt for the write (ticket 04).
-  const result = await box.run(RUN, "write a file\ny\nand again\n", env);
+  const result = await box.run([...RUN, "--permissions", "ask"], "write a file\ny\nand again\n", env);
 
   expect(result.code).toBe(0);
   expect(fake.requests).toHaveLength(3);

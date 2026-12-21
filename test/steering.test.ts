@@ -52,6 +52,7 @@ async function session() {
   const s = new Session({
     connection: await connect("anthropic", "claude-sonnet-4-5"),
     cwd: root,
+    permissionLevel: "ask",
     extensions: noExtensions(newSessionId()),
     onEvent: (event) => events.push(event),
     readAnswer: (signal) =>

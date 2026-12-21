@@ -5,7 +5,7 @@ import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { eventually, sandbox, type Sandbox } from "./harness.ts";
 
 const KEY = "sk-ant-test-0000-not-a-real-key";
-const RUN = ["run", "--provider", "anthropic", "--model", "claude-sonnet-4-5"];
+const RUN = ["run", "--provider", "anthropic", "--model", "claude-sonnet-4-5", "--permissions", "ask"];
 
 let fake: FakeProvider;
 let box: Sandbox;
