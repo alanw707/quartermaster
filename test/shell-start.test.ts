@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
+import { discardSpareShells, shellInvocation, startShell } from "../src/shell-invocation.ts";
+import { chooseShell } from "../src/tools/shell.ts";
 import { eventually, sandbox, serve, type Sandbox, type Served } from "./harness.ts";
 
 /**
@@ -72,5 +74,22 @@ test("a shell is started with the turn, so its start is over by the first comman
   fake.script({ ...shellCall, chunks: ["Thinking", " it", " over."], chunkDelayMs: DELAY }, { chunks: ["Done."] });
   await post(`/api/sessions/${id}/messages`, { text: "run it" });
   await eventually("the turn", () => events().some((e) => e.type === "turn_usage"), { timeout: 25_000 });
-  expect(secondsOf()).toBeLessThan(DELAY / 2000);
+  // Less than one start, which it would take without: the system may hold a new qm.exe up for longer than the delay.
+  expect(secondsOf()).toBeLessThan(DELAY / 1000);
 });
+
+test("commands started at the same moment each end, with their own output", async () => {
+  const shell = chooseShell("powershell")!;
+  const one = async (tag: string) => {
+    const started = await startShell(shellInvocation(shell, `Write-Output ${tag}; cmd /c echo ${tag}-child`), box.work);
+    const all = Promise.all([new Response(started.stdout).text(), started.exited]);
+    const ended = await Promise.race([all, Bun.sleep(15_000).then(() => undefined)]);
+    return ended ? [ended[0].trim().split(/\r?\n/).join(" "), ended[1]] : "never ended";
+  };
+  core = await serve(box);
+  for (let round = 0; round < 4; round++) {
+    const tags = [0, 1, 2, 3].map((n) => `r${round}n${n}`);
+    expect(await Promise.all(tags.map(one))).toEqual(tags.map((tag) => [`${tag} ${tag}-child`, 0]));
+  }
+  await discardSpareShells();
+}, 90_000);

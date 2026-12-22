@@ -1,28 +1,69 @@
-import type { FromWorker, ToWorker } from "./shell-worker.ts";
+import { SHELL_HOST, type FromHost, type ToHost } from "./shell-host.ts";
+import { COMPILED } from "./version.ts";
 
 /** A running shell, as the tools use it. */
 export type ShellProcess = {
   readonly pid: number;
+  /** How long the system took to start it. */
+  readonly startMs: number;
   readonly stdout: ReadableStream<Uint8Array>;
   readonly stderr: ReadableStream<Uint8Array>;
   readonly exited: Promise<number>;
   /** Null until it has exited. */
   readonly exitCode: number | null;
   write(text: string, end: boolean): void;
-  /** Stop the process itself, at once and from this thread. */
+  /** Stop the process itself, at once and from here. */
   kill(): void;
   /** Whether qm stays running for it: on at the start. */
   hold(on: boolean): void;
 };
 
-/** Start `argv` in `cwd`, in a worker of its own, so this thread is never blocked by it. Rejects when it cannot be started. */
+type Entry = { held: boolean; hear(message: FromHost): void; fail(error: Error): void };
+type Host = { child: Bun.Subprocess; entries: Map<number, Entry> };
+let host: Host | undefined;
+let ids = 0;
+
+/** The host, started on first use and kept: it ends when qm does. */
+function theHost(): Host {
+  if (host) return host;
+  const entries = new Map<number, Entry>();
+  const argv = COMPILED ? [process.execPath, SHELL_HOST] : [process.execPath, `${import.meta.dir}/shell-host.ts`, SHELL_HOST];
+  const child = Bun.spawn(argv, {
+    env: { ...process.env },
+    stdin: "ignore", stdout: "ignore", stderr: "ignore",
+    windowsHide: true,
+    serialization: "advanced",
+    ipc: (message: FromHost) => entries.get(message.id)?.hear(message),
+  });
+  const made = { child, entries };
+  child.unref();
+  void child.exited.then(() => {
+    if (host === made) host = undefined;
+    // Its shells can no longer be heard: each has failed, and the next start makes a new host.
+    for (const entry of [...entries.values()]) entry.fail(new Error("the shell host ended"));
+  });
+  return (host = made);
+}
+
+/** Start `argv` in `cwd` without blocking qm. Rejects when it cannot be started. */
 export function startProcess(argv: string[], cwd: string, env: Record<string, string | undefined>): Promise<ShellProcess> {
-  const worker = new Worker(new URL("./shell-worker.ts", import.meta.url).href, { smol: true } as WorkerOptions) as Worker & Pick<Bun.Worker, "ref" | "unref">;
-  const send = (message: ToWorker) => worker.postMessage(message);
   const start = Promise.withResolvers<ShellProcess>();
   const exit = Promise.withResolvers<number>();
   // Heard by whoever holds the process; a start that failed has told its caller already.
   exit.promise.catch(() => {});
+  let own: Host;
+  try {
+    own = theHost();
+  } catch (error) {
+    return Promise.reject(error);
+  }
+  const { child, entries } = own;
+  const id = ++ids;
+  const send = (message: ToHost) => {
+    try { child.send(message); } catch { /* the host has gone: its end fails every entry */ }
+  };
+  /** qm stays running while a shell someone waits for runs. */
+  const settleHold = () => ([...entries.values()].some((entry) => entry.held) ? child.ref() : child.unref());
   let exitCode: number | null = null;
   const feeds: { [pipe: string]: ReadableStreamDefaultController<Uint8Array> | undefined } = {};
   const open = new Set(["stdout", "stderr"]);
@@ -30,7 +71,7 @@ export function startProcess(argv: string[], cwd: string, env: Record<string, st
     start: (controller) => void (feeds[name] = controller),
     cancel: () => {
       feeds[name] = undefined;
-      send({ do: "cancel", pipe: name });
+      send({ do: "cancel", id, pipe: name });
     },
   });
   const [stdout, stderr] = [pipe("stdout"), pipe("stderr")];
@@ -39,34 +80,41 @@ export function startProcess(argv: string[], cwd: string, env: Record<string, st
     feeds[name] = undefined;
     open.delete(name);
   };
-  const fail = (error: Error) => {
-    worker.terminate();
-    for (const name of [...open]) close(name);
-    start.reject(error);
-    exit.reject(error);
+  const over = () => {
+    entries.delete(id);
+    settleHold();
   };
-  worker.onerror = (event) => fail(new Error(`the shell's worker failed: ${event.message}`));
-  worker.onmessage = ({ data }: MessageEvent<FromWorker>) => {
-    if ("failed" in data) return fail(new Error(data.failed));
-    if ("started" in data) {
-      const pid = data.started;
-      return start.resolve({
-        pid, stdout, stderr, exited: exit.promise,
-        get exitCode() { return exitCode; },
-        write: (text, end) => send({ do: "write", text, end }),
-        kill: () => {
-          if (exitCode !== null) return;
-          try { process.kill(pid, "SIGKILL"); } catch { /* gone already */ }
-        },
-        hold: (on) => (on ? worker.ref() : worker.unref()),
-      });
-    }
-    if ("exited" in data) exit.resolve(exitCode = data.exited);
-    else if (data.chunk) feeds[data.pipe]?.enqueue(data.chunk);
-    else close(data.pipe);
-    // All it had to say has been said.
-    if (exitCode !== null && open.size === 0) worker.terminate();
+  const entry: Entry = {
+    held: true,
+    fail: (error) => {
+      over();
+      for (const name of [...open]) close(name);
+      start.reject(error);
+      exit.reject(error);
+    },
+    hear: (data) => {
+      if ("failed" in data) return entry.fail(new Error(data.failed));
+      if ("started" in data) {
+        const pid = data.started;
+        return start.resolve({
+          pid, startMs: data.ms, stdout, stderr, exited: exit.promise,
+          get exitCode() { return exitCode; },
+          write: (text, end) => send({ do: "write", id, text, end }),
+          kill: () => {
+            if (exitCode !== null) return;
+            try { process.kill(pid, "SIGKILL"); } catch { /* gone already */ }
+          },
+          hold: (on) => { entry.held = on; settleHold(); },
+        });
+      }
+      if ("exited" in data) exit.resolve(exitCode = data.exited);
+      else if (data.chunk) feeds[data.pipe]?.enqueue(data.chunk);
+      else close(data.pipe);
+      if (exitCode !== null && open.size === 0) over();
+    },
   };
-  send({ do: "start", argv, cwd, env });
+  entries.set(id, entry);
+  settleHold();
+  send({ do: "start", id, argv, cwd, env });
   return start.promise;
 }

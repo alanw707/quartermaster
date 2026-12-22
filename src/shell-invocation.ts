@@ -80,6 +80,12 @@ type Spare = { key: string; process: Promise<ShellProcess>; timer?: ReturnType<t
 let spare: Spare | undefined;
 /** How long a spare waits for a command before it is stopped. */
 const SPARE_IDLE_MS = 10 * 60 * 1000;
+/** A start longer than this was held up by the system. */
+const SLOW_START_MS = 1000;
+/** Time for a command's last output to be passed on after it exits. */
+const AFTER_EXIT_MS = 100;
+/** Commands started and not yet over. */
+let running = 0;
 /** The pids of spares waiting, stopped at once as qm exits. */
 const waitingPids = new Set<number>();
 let exitHooked = false;
@@ -104,12 +110,12 @@ async function stopSpare(stopped: Spare): Promise<void> {
   try {
     const process = await stopped.process;
     waitingPids.delete(process.pid);
-    // Its exit is waited for, so its worker must be heard until then.
+    // Its exit is waited for, so the host must be heard until then.
     process.hold(true);
     process.kill();
     await process.exited;
   } catch {
-    // It never started, or its worker has gone.
+    // It never started, or the host has gone.
   }
 }
 
@@ -165,7 +171,7 @@ export function warmShell(shell: Pick<ShellChoice, "name" | "program">): void {
 function startDirect(argv: string[], cwd: string, env: Record<string, string | undefined>): ShellProcess {
   const child = Bun.spawn(argv, { cwd, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
   return {
-    pid: child.pid, stdout: child.stdout, stderr: child.stderr, exited: child.exited,
+    pid: child.pid, startMs: 0, stdout: child.stdout, stderr: child.stderr, exited: child.exited,
     get exitCode() { return child.exitCode; },
     write: () => {}, kill: () => child.kill(), hold: (on) => (on ? child.ref() : child.unref()),
   };
@@ -180,6 +186,17 @@ function startDirect(argv: string[], cwd: string, env: Record<string, string | u
 export async function startShell(invocation: ShellInvocation, cwd: string): Promise<ShellProcess> {
   const env = { ...process.env };
   if (invocation.stdin === undefined) return startDirect(invocation.argv, cwd, env);
+  // Counted from here: one waiting for its shell is held up by another start as one running is.
+  running++;
+  try {
+    return await startPowerShell({ argv: invocation.argv, stdin: invocation.stdin }, cwd, env);
+  } catch (error) {
+    running--;
+    throw error;
+  }
+}
+
+async function startPowerShell(invocation: Required<ShellInvocation>, cwd: string, env: Record<string, string | undefined>): Promise<ShellProcess> {
   const key = spareKey(invocation.argv, env);
   let taken: ShellProcess | undefined;
   const waiting = spare;
@@ -200,6 +217,11 @@ export async function startShell(invocation: ShellInvocation, cwd: string): Prom
   const started = taken ?? (await startProcess(invocation.argv, cwd, env));
   // The spare has run the preamble already: only the move into the folder and the command follow it.
   started.write(taken ? moveInto(cwd) + invocation.stdin.slice(POWERSHELL_PREAMBLE.length + 1) : invocation.stdin, true);
-  prepareSpare(invocation.argv, env, key);
+  const over = started.exited.catch(() => {}).then(() => Bun.sleep(AFTER_EXIT_MS)).then(() => running--);
+  const next = () => prepareSpare(invocation.argv, env, key);
+  // The host starts one at a time and passes nothing on meanwhile. Where starts are held up, the next one
+  // waits until no command runs, so none has its output held up with it.
+  if (started.startMs < SLOW_START_MS) next();
+  else void over.then(() => { if (running === 0) next(); });
   return started;
 }

@@ -271,6 +271,12 @@ const COMMANDS = new Map<string, Command>([
 ]);
 
 const [command, ...rest] = process.argv.slice(2);
+// Not a command for people: qm starting its shells in a process of their own (shell-host.ts).
+if (command === "__shell-host") {
+  (await import("./shell-host.ts")).runShellHost();
+  // It serves until qm lets go of it.
+  await new Promise(() => {});
+}
 if (command === undefined) console.log(USAGE);
 else {
   const chosen = COMMANDS.get(command);
