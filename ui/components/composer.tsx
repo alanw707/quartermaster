@@ -21,6 +21,7 @@ import type { TargetedKeyboardEvent } from "preact";
 import { commandIn, commandChoices, completingAt, fileChoices, type Choice, type Completing } from "../state/composer.ts";
 import { displayedEffort } from "../state/model-menu.ts";
 import type { LiveSession, QueuedMessage } from "../state/sessions.ts";
+import { shellReady } from "../state/shell-ready.ts";
 import { Field, ProblemLine } from "./common.tsx";
 import { DELIVERY } from "./exchange.tsx";
 import { ContextControl, ModelMenu, ThinkingControl } from "./model-menu.tsx";
@@ -330,8 +331,10 @@ export function Composer({ session }: { session: LiveSession }) {
             aria-describedby="composer-hints"
             aria-controls={menu ? "completions" : undefined}
             aria-activedescendant={menu ? option(menu.selected) : undefined}
+            onFocus={() => { if (!session.start?.chatOnly) shellReady(session.session.cwd); }}
             onInput={(event) => {
               const target = event.currentTarget;
+              if (!session.start?.chatOnly) shellReady(session.session.cwd);
               session.draft.value = target.value;
               void complete(target.value, target.selectionStart);
             }}
