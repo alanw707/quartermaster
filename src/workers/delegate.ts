@@ -298,7 +298,7 @@ async function runJob(host: Chief, run: JobRun): Promise<JobReport> {
         if (event.type === "text_delta") progress({ action: "Writing", reply: ((activity.action === "Writing" ? activity.reply : "") + event.text).slice(-2000), output: "" }, activity.action === "Writing");
         if (event.type === "tool_call") {
           const args = event.arguments as Record<string, unknown> | undefined;
-          const subject = [args?.path, args?.pattern, args?.command, args?.query].find(v => typeof v === "string");
+          const subject = [event.inner === undefined && event.name === "shell" ? args?.summary : undefined, args?.path, args?.pattern, args?.command, args?.query].find(v => typeof v === "string");
           const name = event.inner ?? event.name;
           progress({ action: (actionWords[name] ?? name) + (subject ? " · " + String(subject).split("\n")[0]!.slice(0, 140) : ""), steps: activity.steps + 1, output: "" });
         }

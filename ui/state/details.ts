@@ -6,7 +6,8 @@
  */
 import { signal } from "@preact/signals";
 
-export const autoCollapseOutput = signal(false);
+/** A command's output shows only in its open card; off, it shows under the card as it comes and stays. */
+export const autoCollapseOutput = signal(true);
 export const details = signal({ shown: false, seq: 0 });
 
 /** Ctrl+O pressed: every card to the other state. */

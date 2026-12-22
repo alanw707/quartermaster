@@ -177,7 +177,7 @@ export const isThinkingSetting = (v: unknown): v is ThinkingSetting => typeof v 
 export type RetroSettings ={ auto: "end" | "off"; minTurns: number; autoApply: boolean };
 
 export const DEFAULT_SETTINGS: Settings = {
-  desktop: { graphics: "smooth", autoCollapseOutput: false, suggestions: true, appearance: DEFAULT_APPEARANCE },
+  desktop: { graphics: "smooth", autoCollapseOutput: true, suggestions: true, appearance: DEFAULT_APPEARANCE },
   provider: null,
   model: null,
   thinking: "medium",

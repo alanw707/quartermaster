@@ -45,8 +45,11 @@ import { sandbox } from "./harness.ts";
  *
  * Raised again for `web_search` (ADR-0031): 323 characters, about 81 tokens a request, so a session can look
  * up what its files cannot tell without the developer setting anything up. The set measures 5,823: 5,850.
+ *
+ * Raised again for the shell tool's `summary` (ADR-0034): 154 characters, about 38 tokens a request, so the
+ * app can say what a command does and not only show it. The set measures 5,977: 6,000.
  */
-const BUDGET = 5_850;
+const BUDGET = 6_000;
 
 const saved = {
   home: process.env.QM_HOME,
@@ -96,10 +99,10 @@ test("the default Resident Tools' definitions stay within their budget", async (
  * A TypeScript folder (milestone eleven; ADR-0025) adds the four code tools right before `delegate`:
  * definition, references, diagnostics and rename, short descriptions (183 to 202 characters) and
  * positions given as line and column or a symbol's name: 2,109 characters, about 527 tokens a request,
- * paid only where the folder holds TypeScript. The set measures 7,932: 8,000, with `web_search`. The default set's budget
+ * paid only where the folder holds TypeScript. The set measures 8,086: 8,150, with `web_search` and shell's `summary`. The default set's budget
  * above is unchanged: the default folder holds no TypeScript.
  */
-const TYPESCRIPT_BUDGET = 8_000;
+const TYPESCRIPT_BUDGET = 8_150;
 
 test("in a TypeScript folder the Resident Tools, the code tools with them, stay within their budget", async () => {
   const box = sandbox();
@@ -121,16 +124,16 @@ test("in a TypeScript folder the Resident Tools, the code tools with them, stay 
  * tools in a sentence or two (`prompts/tools/short/`), schemas unchanged; `file` sends one `file` tool in place of
  * read, write and edit. Measured when written, in a folder without memory or TypeScript:
  *
- *   default  5,823 characters (read, write and edit 1,283)
- *   short    5,216 (read, write and edit 1,179): 607 fewer, about 152 tokens a request
- *   file     5,618 (file 1,078): 205 fewer, about 51 tokens a request
+ *   default  5,977 characters (read, write and edit 1,283)
+ *   short    5,370 (read, write and edit 1,179): 607 fewer, about 152 tokens a request
+ *   file     5,772 (file 1,078): 205 fewer, about 51 tokens a request
  *
  * Pinned exactly, so a change to an arm's definitions is a change to the comparison, made on purpose.
  */
 const ARMS = {
-  default: { size: 5_823, names: ["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "web_search", "delegate"] },
-  short: { size: 5_216, names: ["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "web_search", "delegate"] },
-  file: { size: 5_618, names: ["file", "shell", "grep", "find", "ls", "job", "tasks", "web_search", "delegate"] },
+  default: { size: 5_977, names: ["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "web_search", "delegate"] },
+  short: { size: 5_370, names: ["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "web_search", "delegate"] },
+  file: { size: 5_772, names: ["file", "shell", "grep", "find", "ls", "job", "tasks", "web_search", "delegate"] },
 } as const;
 
 for (const [arm, { size, names }] of Object.entries(ARMS)) {

@@ -290,6 +290,12 @@ After a reply, the app shows a likely next message in the empty message box. Pre
 
 Each suggestion is a small extra request to your model, holding only the end of your last message and of the reply. It counts toward your usage and budgets, and the Inspector lists it as **Suggested a next message**. To turn it off, switch off **Suggest the next message** in Settings, or set `"desktop": { "suggestions": false }` in your `config.json`.
 
+### What a command does
+
+Each command is one line saying what it does, in the model's words, such as **Run the tests**. Click it to see the command and its output, or press **Ctrl+O** to open every one. When the model gives no summary, the line shows the command. A permission prompt always shows the command itself.
+
+To see output under each command as it runs, switch off **Keep command output closed** in Settings, or set `"desktop": { "autoCollapseOutput": false }`.
+
 ### Web search
 
 In a session on Codex or the Anthropic API, the model can search the web with `web_search`. It asks one question and gets an answer with links to its sources. Copilot sessions don't have this tool.

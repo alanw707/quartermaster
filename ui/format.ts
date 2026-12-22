@@ -91,6 +91,20 @@ export function describeCommand(command: string): { main: string; more: number }
   return { main: main || picked[0]!, more: picked.length - 1 };
 }
 
+/** The longest summary shown; the rest is cut. */
+const SUMMARY_CHARS = 100;
+
+/**
+ * What the model says a shell call does (its `summary`, ADR-0034), on one line; undefined when it gave none.
+ * Its word for it, so never shown in place of the command where the developer is asked to allow it.
+ */
+export function shellSummary(name: string, args: unknown): string | undefined {
+  const given = name === "shell" ? (args as { summary?: unknown } | undefined)?.summary : undefined;
+  if (typeof given !== "string") return undefined;
+  const line = given.replace(/\s+/g, " ").trim().replace(/\.$/, "");
+  return line.length > SUMMARY_CHARS ? line.slice(0, SUMMARY_CHARS).trimEnd() + "…" : line || undefined;
+}
+
 /** A token figure short enough for a table cell: 940, 12.3k, 142k, 1.2M. The exact figure goes in a title. */
 export function tokens(n: number): string {
   if (n < 1000) return String(n);

@@ -78,7 +78,7 @@ export function addSessionEventRoutes(router: Router, sessions: LiveSessions, up
       start(controller) {
         const send = (event: SessionListEvent) => controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
         const list = sessionList();
-        let autoCollapseOutput = false;
+        let autoCollapseOutput = true;
         try { autoCollapseOutput = loadSettings().settings.desktop.autoCollapseOutput; }
         catch { /* A broken config must not prevent access to session history. */ }
         send({ type: "snapshot", ...(autoCollapseOutput ? { autoCollapseOutput } : {}), sessions: list.sessions.map((entry) => withStatus(entry, sessions)) });

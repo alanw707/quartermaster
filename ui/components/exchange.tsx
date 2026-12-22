@@ -2,7 +2,7 @@ import { chatImageSrc } from "../../src/chat-image.ts";
 import { endStatus } from "../state/session-words.ts";
 import { BrowserEvidence } from "./evidence.tsx";
 /** One item of a session's exchange, as the record holds it. */
-import { count, describeCommand, shownCall } from "../format.ts";
+import { count, describeCommand, shellSummary, shownCall } from "../format.ts";
 import { chatLink } from "../state/preview.ts";
 import { Markdown } from "./markdown.tsx";
 import { ReplyText } from "./reply-text.tsx";
@@ -53,7 +53,7 @@ export class ChatCallIndex {
       this.results.set(item.toolCallId, result);
       const command = (call.args as { command?: unknown } | undefined)?.command;
       if (!result.isError && call.name === "shell" && result.name === "shell" && result.backgroundJob && typeof command === "string") {
-        this.origins.set(result.backgroundJob.id, { callId: item.toolCallId, subject: describeCommand(command).main });
+        this.origins.set(result.backgroundJob.id, { callId: item.toolCallId, subject: shellSummary(call.name, call.args) ?? describeCommand(command).main });
       }
     }
   }
