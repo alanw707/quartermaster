@@ -88,7 +88,8 @@ test("in a slow spell several shells are kept ready, so commands one after anoth
   const results = events().filter((e) => e.type === "tool_result");
   const waits = results.map((r) => Date.parse(r.time) - Date.parse(events().find((e) => e.type === "tool_call" && e.toolCallId === r.message.toolCallId).time));
   expect(results).toHaveLength(4);
-  for (const wait of waits.slice(1)) expect(wait).toBeLessThan(DELAY / 2);
+  // Less than one start each: the system may hold a new qm.exe up for longer than the delay.
+  for (const wait of waits.slice(1)) expect(wait).toBeLessThan(DELAY);
 }, 60_000);
 
 test("commands started at the same moment each end, with their own output", async () => {
