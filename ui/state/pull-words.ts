@@ -21,5 +21,5 @@ export function pullWords({ pull, waiting }: PullView): { words: string; next: s
     ...(pull.conflicts ? [`Conflicts with ${pull.base}`] : []),
     ...(failed ? [`${failed} ${failed === 1 ? "check" : "checks"} failing`] : count("running") ? ["Checks running"] : count("passed") ? ["Checks pass"] : []),
   ];
-  return { words: [...(pull.draft ? ["Draft"] : []), ...stands, ...push].join(" · "), next: push[0] ?? stands[0] ?? "", failing: failed > 0 };
+  return { words: [...(pull.draft ? ["Draft"] : []), ...stands, ...push].join(" · "), next: push[0] ?? stands[0] ?? "", failing: failed > 0 || pull.conflicts };
 }
