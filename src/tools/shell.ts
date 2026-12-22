@@ -173,7 +173,7 @@ export function shellTool(context: ToolContext, shell: ShellChoice, timing: Shel
     name: "shell",
     label: "Shell",
     parameters: parametersFor(shell),
-    async execute(_id, { command, timeout }, signal, onUpdate) {
+    async execute(_id, { command, summary, timeout }, signal, onUpdate) {
       if (signal?.aborted) throw new Error("The command was interrupted before it started.");
       retries.check(command);
       const invocation = shellInvocation(shell, command);
@@ -239,7 +239,7 @@ export function shellTool(context: ToolContext, shell: ShellChoice, timing: Shel
         const waiting = [exit, timeoutPassed, aborted];
         let reason = await Promise.race(point ? [...waiting, point.ready] : waiting);
         if ((reason === "timeout" || reason === "yield") && !signal?.aborted) {
-          job = jobs?.adopt({ command, startedAt, initialOutput: tail, lastOutputAt: tail ? lastChunk : undefined, exited: child.exited, onExit: code => retries.finished(command, code), kill: stop,
+          job = jobs?.adopt({ command, summary, startedAt, initialOutput: tail, lastOutputAt: tail ? lastChunk : undefined, exited: child.exited, onExit: code => retries.finished(command, code), kill: stop,
             ...(timing.stop ? {} : { killSync: () => { if (!killProcessTreeSync(pid)) throw new Error("Stop request failed."); } }) });
           if (job) {
             // The job manager now owns future output and applies its own 1 MiB bound.

@@ -23,6 +23,8 @@ type Job = {
   goalId?: string;
   id: number;
   command: string;
+  /** What the command does, in the model's words (ADR-0034). */
+  summary?: string;
   startedAt: number;
   lastOutputAt?: number;
   passed?: number;
@@ -47,6 +49,7 @@ export type Adopted = {
   initialOutput?: string;
   lastOutputAt?: number;
   command: string;
+  summary?: string | undefined;
   startedAt: number;
   /** Resolves with the shell's exit code. */
   exited: Promise<number>;
@@ -119,8 +122,8 @@ export class Jobs {
 
   snapshot(): JobStatus[] {
     return [...this.jobs.values()]
-      .map(({ id, command, startedAt, lastOutputAt, endedAt, exitCode, stopped, passed, failed }) =>
-        ({ id, lastOutputAt, passed, failed, output: this.previews.get(id), command: command.split("\n")[0]!.slice(0, 180), purpose: jobPurpose(command), startedAt, endedAt, exitCode, stopped }));
+      .map(({ id, command, summary, startedAt, lastOutputAt, endedAt, exitCode, stopped, passed, failed }) =>
+        ({ id, lastOutputAt, passed, failed, output: this.previews.get(id), command: command.split("\n")[0]!.slice(0, 180), purpose: summary ?? jobPurpose(command), startedAt, endedAt, exitCode, stopped }));
   }
 
   // An interrupt kills foreground processes. Steering only releases the wait.
@@ -168,6 +171,7 @@ export class Jobs {
       id: this.next++,
       goalId: this.foreground.get(run.exited) ?? this.owner?.id,
       command: run.command.length > JOB_COMMAND_CHARS ? run.command.slice(0, JOB_COMMAND_CHARS) + "\n… [script truncated in job status]" : run.command,
+      ...(run.summary?.trim() ? { summary: run.summary.replace(/\s+/g, " ").trim().slice(0, 100) } : {}),
       startedAt: run.startedAt,
       lastOutputAt: run.lastOutputAt,
       unread: "",
