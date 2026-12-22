@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
-import { discardSpareShells, shellInvocation, startShell } from "../src/shell-invocation.ts";
+import { discardSpareShells, shellInvocation, spareShell, startShell, warmShell } from "../src/shell-invocation.ts";
 import { chooseShell } from "../src/tools/shell.ts";
 import { eventually, sandbox, serve, type Sandbox, type Served } from "./harness.ts";
 
@@ -76,6 +76,35 @@ test("a shell is started with the turn, so its start is over by the first comman
   await eventually("the turn", () => events().some((e) => e.type === "turn_usage"), { timeout: 25_000 });
   // Less than one start, which it would take without: the system may hold a new qm.exe up for longer than the delay.
   expect(secondsOf()).toBeLessThan(DELAY / 1000);
+});
+
+test("in a slow spell several shells are kept ready, so commands one after another do not each wait for a start", async () => {
+  const id = await start({ QM_SHELL_WARMUP: "1" });
+  const call = (n: number) => ({ chunks: [], toolUse: { id: `s${n}`, name: "shell", input: { command: `Write-Output ran${n}` } } });
+  // The first command teaches it that starts are held up; the model then thinks for longer than one start.
+  fake.script({ ...shellCall, chunks: ["a", "b"], chunkDelayMs: DELAY + 1000 }, { ...call(1), chunks: ["a", "b"], chunkDelayMs: DELAY + 1500 }, call(2), call(3), { chunks: ["Done."] });
+  await post(`/api/sessions/${id}/messages`, { text: "run them" });
+  await eventually("the turn", () => events().some((e) => e.type === "turn_usage"), { timeout: 40_000 });
+  const results = events().filter((e) => e.type === "tool_result");
+  const waits = results.map((r) => Date.parse(r.time) - Date.parse(events().find((e) => e.type === "tool_call" && e.toolCallId === r.message.toolCallId).time));
+  expect(results).toHaveLength(4);
+  // Less than one start each: the system may hold a new qm.exe up for longer than the delay.
+  for (const wait of waits.slice(1)) expect(wait).toBeLessThan(DELAY);
+}, 60_000);
+
+test("shells stopped while their start is held up start no others", async () => {
+  process.env.QM_SHELL_START_DELAY_MS = "2500";
+  process.env.QM_SHELL_WARMUP = "1";
+  try {
+    core = await serve(box);
+    warmShell(chooseShell("powershell")!);
+    await discardSpareShells();
+    await Bun.sleep(1500);
+    expect(await spareShell()).toBeUndefined();
+  } finally {
+    delete process.env.QM_SHELL_START_DELAY_MS;
+    process.env.QM_SHELL_WARMUP = "0";
+  }
 });
 
 test("commands started at the same moment each end, with their own output", async () => {
