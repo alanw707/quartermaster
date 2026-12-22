@@ -202,8 +202,11 @@ test("a turn started outside the page's composer shows as working there too", as
   await page.locator(".working-line.last", { hasText: /^Last turn \d+s/ }).waitFor();
 });
 
-for (const auto of [false, true]) test(`a command preview scrolls and ${auto ? "auto-collapses when enabled" : "stays visible by default"}`, async () => {
-  if (auto) await Bun.write(box.home + "/config.json", JSON.stringify({ desktop: { autoCollapseOutput: true } }));
+/** Output under each command as it runs, for the tests of that preview. */
+const showOutput = () => Bun.write(box.home + "/config.json", JSON.stringify({ desktop: { autoCollapseOutput: false } }));
+
+for (const auto of [false, true]) test(`a command preview scrolls and ${auto ? "shows only in its open card by default" : "stays visible when output is kept open"}`, async () => {
+  if (!auto) await showOutput();
   core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
   await page.goto(core.open);
   const response = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "yolo" });
@@ -217,6 +220,12 @@ for (const auto of [false, true]) test(`a command preview scrolls and ${auto ? "
   await page.getByLabel("Message").press("Enter");
 
   const output = card.getByRole("region", { name: "Recent command output" });
+  if (auto) {
+    await card.locator(".status", { hasText: "running" }).waitFor();
+    await page.waitForTimeout(1000);
+    expect(await output.count()).toBe(0);
+    await card.locator("summary").first().click();
+  }
   await output.filter({ hasText: "10" }).waitFor();
   expect(await output.textContent()).toContain("first line");
   expect(await output.textContent()).not.toContain("[31m");
@@ -232,8 +241,11 @@ for (const auto of [false, true]) test(`a command preview scrolls and ${auto ? "
   expect(await card.locator("pre.output.live").textContent()).not.toContain("second line");
 
   await page.locator("#live").getByText("Done.").waitFor();
-  if (auto) expect(await card.locator("pre.output.live").count()).toBe(0);
-  else {
+  if (auto) {
+    // Opened while it ran, so its turn stays open; closed, it is one line again.
+    await card.locator("summary").first().click();
+    await card.locator("pre.output").first().waitFor({ state: "detached" });
+  } else {
     await output.filter({ hasText: "second line" }).waitFor({ timeout: 3000 });
     expect(await output.evaluate(el => el.clientHeight)).toBe(height);
     expect(await output.evaluate(el => el.scrollTop)).toBe(0);
@@ -243,6 +255,7 @@ for (const auto of [false, true]) test(`a command preview scrolls and ${auto ? "
 });
 
 test("a running command that sends its output to a file says so, since it shows nothing until it ends", async () => {
+  await showOutput();
   core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
   await page.goto(core.open);
   const response = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "yolo" });
@@ -309,7 +322,36 @@ test("while a command runs, its card says running and the turn's line says what 
   await page.locator(".working-line.last", { hasText: /^Last turn \d+s/ }).waitFor();
 });
 
-test("auto-collapse never flashes a full height preview for a brief burst of output", async () => {
+test("a command is one line in the model's words; its permission prompt and its open card show the command", async () => {
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  await page.goto(core.open);
+  const response = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "ask" });
+  const { id } = (await response.json()) as { id: string };
+  await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
+  await page.locator(`h2[data-conversation="${id}"]`).waitFor();
+  const card = page.locator("#live .card[data-tool='shell']");
+  const command = "Write-Output 'printed'; exit 3";
+  fake.script({ chunks: [], toolUse: { id: "toolu_said", name: "shell", input: { command, summary: "Print a\nword." } } }, { chunks: ["Done."] });
+  await page.getByLabel("Message").fill("go");
+  await page.getByLabel("Message").press("Enter");
+
+  await page.getByRole("button", { name: "Allow", exact: true }).waitFor();
+  const prompt = await page.locator(".item.prompt").textContent();
+  expect(prompt).toContain(command);
+  expect(prompt).not.toContain("Print a word");
+  expect(await card.locator("summary").first().textContent()).toBe("Print a wordwaiting for your answer");
+  await page.getByRole("button", { name: "Allow", exact: true }).click();
+  await page.locator("#live").getByText("Done.").waitFor();
+  await page.locator(".worked > summary").click();
+  expect(await card.locator("summary").first().textContent()).toBe("Print a wordexit 3");
+  expect(await card.getAttribute("class")).toContain("failed");
+  expect(await card.getByText("printed").count()).toBe(0);
+  await card.locator("summary").first().click();
+  expect(await card.locator("pre.command").textContent()).toBe(command);
+  expect(await card.locator("pre.output").first().textContent()).toContain("printed");
+});
+
+test("closed output never flashes a full height preview for a brief burst of output", async () => {
   await Bun.write(box.home + "/config.json", JSON.stringify({ desktop: { autoCollapseOutput: true } }));
   core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
   await page.clock.install();

@@ -88,6 +88,8 @@ const MAX_SETTLE_MS = 3000;
 function parametersFor(shell: ShellChoice) {
   return Type.Object({
     command: Type.String({ description: shell.name === "bash" ? "The bash command to run." : "The PowerShell command to run." }),
+    // For the developer, not read here (ADR-0034): the app shows it in place of the command, which is a click away.
+    summary: Type.Optional(Type.String({ description: "Always give this: what the command does, for the developer, in 3 to 8 plain words, such as \"Run the tests\"." })),
     timeout: Type.Optional(
       Type.Number({
         description: `Seconds the command may run before it is stopped. Default ${DEFAULT_SHELL_TIMEOUT}, at most ${MAX_SHELL_TIMEOUT}. Give more for a long build or test run.`,

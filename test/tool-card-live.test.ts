@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { approxTokens, describeCommand, thoughtLine, money, redirectsOutput, tokens, took } from "../ui/format.ts";
+import { approxTokens, describeCommand, shellSummary, thoughtLine, money, redirectsOutput, tokens, took } from "../ui/format.ts";
 
 /**
  * A running command's card says why it shows nothing when the command sends
@@ -59,4 +59,11 @@ test("a thought's line is its summary's first line, markdown marks taken off", (
   expect(thoughtLine("\n\n## Planning the `fix`\nmore")).toBe("Planning the fix");
   expect(thoughtLine("   ")).toBeUndefined();
   expect(thoughtLine("x".repeat(150))).toBe(`${"x".repeat(100)}…`);
+});
+
+test("a shell call's summary is one short line; without one, or for another tool, there is none", () => {
+  expect(shellSummary("shell", { command: "bun test", summary: " Run the\n tests. " })).toBe("Run the tests");
+  expect(shellSummary("shell", { command: "x", summary: "a".repeat(300) })).toBe("a".repeat(100) + "…");
+  for (const args of [{ command: "x" }, { command: "x", summary: "  " }, { command: "x", summary: 4 }, undefined]) expect(shellSummary("shell", args)).toBeUndefined();
+  expect(shellSummary("deploy", { summary: "Ship it" })).toBeUndefined();
 });

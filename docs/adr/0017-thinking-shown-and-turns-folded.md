@@ -22,7 +22,7 @@ Pi, Codex and Claude Code each time a turn and fold its work behind one line you
 - **Finished turns fold.**
   - A turn runs from a message the developer sent to the next one.
   - When it has finished, its thinking, tool calls and results, the replies between them, extension and recall notes, permission lines and usage all fold into one line: "Worked for 41s · 6 tool calls".
-  - A live command preview stays visible by default. Its containing turn stays open to preserve the reader’s scroll position and text selection. The developer can fold it manually or enable **Auto-collapse command output** to restore automatic folding. Reopening history never expands old turns just to show previews.
+  - A command's output shows only in its open card (ADR-0034). With **Keep command output closed** switched off, a live preview stays visible, and its containing turn stays open to preserve the reader’s scroll position and text selection. The developer can fold it manually. Reopening history never expands old turns just to show previews.
   - The developer's message and the last reply stay shown, as do warnings, failures, dialogs and interruptions.
   - The running turn shows everything as it comes, with a "Working 12s" timer.
 

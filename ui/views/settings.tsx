@@ -162,7 +162,7 @@ type SettingRow = {
 };
 
 const settingNames: Record<string, string> = {
-  "desktop.graphics": "Reply rendering", "desktop.autoCollapseOutput": "Auto-collapse command output", "desktop.suggestions": "Suggest the next message", "models.auto": "Automatic model selection",
+  "desktop.graphics": "Reply rendering", "desktop.autoCollapseOutput": "Keep command output closed", "desktop.suggestions": "Suggest the next message", "models.auto": "Automatic model selection",
   "contextPolicy": "Context savings", "contextCap": "Usable context",
   "handoff.autoContinue": "Continue automatically", "handoff.contextShare": "Handoff threshold",
   "handoff.autoContinueLimit": "Automatic handoff limit", "thinking": "Thinking level", "adaptiveThinking": "Boost thinking after a failed required check",
@@ -491,7 +491,7 @@ function Row({ row, cwd, onSaved, hidden, active }: {
         {row.key === "projectFolder" && <p class="setting-help">Where a new session works until you choose a project. Give a full path. The folder is made when a session first starts there.</p>}
         {row.key === "adaptiveThinking" && <p class="setting-help">Use one higher supported level for the turn receiving a new required check failure. May cost more. Off stays off.</p>}
         {row.key === "desktop.suggestions" && <p class="setting-help">After a reply, shows a likely next message in the empty message box. Tab uses it. Each one is a small extra request to your model.</p>}
-        {row.key === "desktop.autoCollapseOutput" && <p class="setting-help">Hide the scrolling preview when a command finishes. Open the command to see its result.</p>}
+        {row.key === "desktop.autoCollapseOutput" && <p class="setting-help">Click a command to see it and its output. Off, output shows under each command as it runs, and stays.</p>}
         {row.key === "desktop.graphics" && (
           <p id="graphics-hint" class="setting-help">
             {active === "external" ? "WebView2 launch options control this window." :

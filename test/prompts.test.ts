@@ -108,8 +108,9 @@ test("default requests include the persona, operating rules and current environm
   expect(tools.map((t: any) => t.name)).toEqual(["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "web_search", "delegate"]);
   const oldTools = tools.slice(0, 4).map(({ cache_control: _, ...tool }: any) => tool);
   oldTools[3].cache_control = { type: "ephemeral" };
-  // The shell tool has since gained a timeout, in its parameters and its description, and head and tail (milestone seven): taken out, it is the old one.
-  expect(Object.keys(oldTools[3].input_schema.properties)).toEqual(["command", "timeout", "head", "tail"]);
+  // The shell tool has since gained a timeout, in its parameters and its description, head and tail (milestone seven), and a summary (ADR-0034): taken out, it is the old one.
+  expect(Object.keys(oldTools[3].input_schema.properties)).toEqual(["command", "summary", "timeout", "head", "tail"]);
+  delete oldTools[3].input_schema.properties.summary;
   delete oldTools[3].input_schema.properties.head;
   delete oldTools[3].input_schema.properties.tail;
   // And read a range (milestone seven, ticket 06).

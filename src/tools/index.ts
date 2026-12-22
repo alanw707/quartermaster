@@ -105,7 +105,7 @@ const evidenceHints: Record<string, Record<string, string>> = {
   read: { path: "Workspace relative", offset: "First line (1-based)", limit: "Line count" },
   write: { path: "Workspace relative", content: "" },
   edit: { path: "Workspace relative", oldText: "Exact, unique match", newText: "" },
-  shell: { command: "", timeout: "Seconds, default 120, max 3600", head: "First N lines", tail: "Last N lines. Full log stored for grep." },
+  shell: { command: "", summary: "Always give: what it does, for the developer, in 3 to 8 plain words", timeout: "Seconds, default 120, max 3600", head: "First N lines", tail: "Last N lines. Full log stored for grep." },
   grep: { path: "File or directory (default cwd)", context: "Surrounding lines", glob: "" },
   find: { pattern: "Glob", path: "Default cwd" },
   ls: { path: "Default cwd" },

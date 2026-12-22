@@ -14,7 +14,7 @@
  */
 import type { BackgroundJob } from "../../src/job-display.ts";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { approxTokens, count, describeCommand, redirectsOutput } from "../format.ts";
+import { approxTokens, count, describeCommand, redirectsOutput, shellSummary } from "../format.ts";
 import { autoCollapseOutput, details, isDetailsKey, resetDetails, toggleDetails } from "../state/details.ts";
 import { failed as failedCall, foundNothing, shellOutput } from "../state/exploration.ts";
 import { changesNothing, noChangeWords } from "../state/no-change.ts";
@@ -185,7 +185,7 @@ function subject(name: string, args: Args): string | undefined {
 }
 
 /** What a call worked on, as its card's line says it (the Explored row lists these). */
-export const callSubject = (name: string, args: unknown) => subject(name, argsOf(args));
+export const callSubject = (name: string, args: unknown) => shellSummary(name, args) ?? subject(name, argsOf(args));
 
 /**
  * A finished call in a few words, as its card's line reads: "Read notes.txt",
@@ -279,19 +279,10 @@ export function FullOutput({ result }: { result: ToolResult }) {
 }
 
 /** A running command's latest lines, in a box that does not grow; or why there are none yet. */
-function LiveTail({ command, live, waitForOutput }: { command: string; live?: string; waitForOutput: boolean }) {
-  // Output arrives in batches. Do not mount a seven-line preview for a command
-  // that ends just after its first batch. Do not reset the grace period on each chunk.
-  const [ready, setReady] = useState(false);
-  const waiting = waitForOutput && !!live;
-  useEffect(() => {
-    if (!waiting || ready) return;
-    const timer = setTimeout(() => setReady(true), 450);
-    return () => clearTimeout(timer);
-  }, [waiting, ready]);
+function LiveTail({ command, live }: { command: string; live?: string }) {
   const output = useRef<HTMLPreElement>(null);
   const follow = useRef(true);
-  const text = !live || (waiting && !ready) ? undefined : previewText(live).replace(/\r?\n$/, "");
+  const text = !live ? undefined : previewText(live).replace(/\r?\n$/, "");
   useLayoutEffect(() => {
     const box = output.current;
     if (box && follow.current) box.scrollTop = box.scrollHeight;
@@ -305,7 +296,6 @@ function LiveTail({ command, live, waitForOutput }: { command: string; live?: st
     resize.observe(box);
     return () => resize.disconnect();
   }, [Boolean(text)]);
-  if (waitForOutput && !ready && !redirectsOutput(command)) return null;
   if (text) return (
     <pre class="output live" ref={output} tabIndex={0} role="region" aria-label="Recent command output"
       onScroll={({ currentTarget: box }) => {
@@ -350,7 +340,9 @@ export function ToolCard({
   // The task mark the user chose in Appearance (#121): a background command keeps its job number wherever it shows.
   const mark = name === "shell" && result?.backgroundJob && !result.isError ? result.backgroundJob.id : id;
   const command = name === "shell" ? str(a.command) : undefined;
-  const more = command !== undefined ? describeCommand(command).more : 0;
+  // In the model's words when it gave them; the command itself is on hover and inside.
+  const does = shellSummary(name, a);
+  const more = command !== undefined && !does ? describeCommand(command).more : 0;
   const state = status(name, a, previous, result, running, asking);
   const stage: Stage = result ? "done" : running ? "running" : "asked";
   const failed = failedCall(name, a, result) || (name === "job" && (result?.backgroundJob?.exitCode ?? 0) !== 0);
@@ -363,11 +355,12 @@ export function ToolCard({
   if (name === "shell" && live) streamed.current = true;
   const retained = result && streamed.current && !autoCollapseOutput.value && !open
     ? shellOutput(result.text).output : undefined;
-  const tail = name === "shell" && (result ? !!retained?.trim() : running || live !== undefined);
+  // Collapsed, a command's output shows only in an open card.
+  const tail = name === "shell" && (!autoCollapseOutput.value || open) && (result ? !!retained?.trim() : running || live !== undefined);
   const heading = <>
     {mark !== undefined && <TaskMark n={mark} />}
-    <span class="tool-name">{skillName ? skillVerb : name === "job" && a.stop === true ? stage === "running" ? "Stopping job" : "Stop job" : verb(name, previous, stage)}</span>
-    {(skillName || about !== undefined) && (
+    {does ? <span class="does" title={command}>{does}</span> : <span class="tool-name">{skillName ? skillVerb : name === "job" && a.stop === true ? stage === "running" ? "Stopping job" : "Stop job" : verb(name, previous, stage)}</span>}
+    {!does && (skillName || about !== undefined) && (
       <code class="subject" title={command ?? about}>
         {skillName ?? about}
       </code>
@@ -383,7 +376,7 @@ export function ToolCard({
         {open && name !== "job" && <Body name={name} args={a} previous={previous} result={result} />}
         {open && result && <FullOutput result={result} />}
       </details>}
-      {tail && <LiveTail command={str(a.command) ?? ""} live={retained ?? live} waitForOutput={autoCollapseOutput.value && !open} />}
+      {tail && <LiveTail command={str(a.command) ?? ""} live={retained ?? live} />}
       {name === "delegate" && callId && currentSessionId.value && <DelegateWorkers chief={currentSessionId.value} callId={callId} />}
     </div>
   );
