@@ -76,6 +76,7 @@ import type { CarriedWorkflow, GateFields, PendingGate, WorkflowState } from "./
 import { SessionBrowser } from "./browser/session-browser.ts";
 import { browserTool, browserWanted, type BrowserActionFields, type BrowserHost } from "./browser/tool.ts";
 import { DEFAULT_ORIGINS } from "./browser/origins.ts";
+import { askSuggestion, suggestionCharacters, suggestionIn, suggestionPrompt, SUGGESTION } from "./suggest.ts";
 import { askProvider, canSearch, searchPrompt, sourcesOf, webSearchTool, WEB_SEARCH, type SearchReply } from "./web/search.ts";
 
 /** The tool result for a call that Ctrl+C stopped before it ran. */
@@ -1304,6 +1305,60 @@ export class Session {
     }
   }
 
+  /** The turns done, as the developer counts them. */
+  get turnCount(): number {
+    return this.turns;
+  }
+
+  /** The suggestion being asked for, and what stops it: the next turn never waits for a guess. */
+  private suggesting: { stop: AbortController; done: Promise<unknown> } | undefined;
+
+  /**
+   * The message the developer is likely to send next (ADR-0033), between turns only; undefined when none is
+   * clear, a budget stops it or the session goes on meanwhile. Recorded, with its cost, as a `suggestion`.
+   */
+  async suggest(): Promise<string | undefined> {
+    if (this.current || this.ended || this.chatOnly || this.suggesting) return undefined;
+    const prompt = suggestionPrompt(this.messages);
+    if (!prompt) return undefined;
+    const stop = new AbortController();
+    const done = this.askForSuggestion(prompt, stop.signal);
+    this.suggesting = { stop, done: done.catch(() => {}) };
+    try {
+      return await done;
+    } finally {
+      this.suggesting = undefined;
+    }
+  }
+
+  private async askForSuggestion(prompt: string, signal: AbortSignal): Promise<string | undefined> {
+    this.admission.startTurn();
+    if (!(await this.admission.admitRequest(signal))) return undefined;
+    this.meter.startTurn(this.messages);
+    this.aside = SUGGESTION;
+    try {
+      const message = await this.responses.within(() => askSuggestion(this.connection, prompt, signal));
+      await this.responses.settled();
+      const sentCharacters = suggestionCharacters(prompt);
+      const charge = this.meter.observeAside(sentCharacters, message);
+      const text = suggestionIn(message);
+      this.record.append("suggestion", { ...(text ? { text } : {}), sentCharacters, message });
+      this.admission.replyRecorded(message);
+      if (charge) this.admission.charge(charge);
+      return signal.aborted ? undefined : text;
+    } finally {
+      this.aside = undefined;
+      const usage = this.meter.endTurn(SUGGESTION);
+      if (usage.requests > 0) this.record.append("turn_usage", { ...usage, logicalTurn: this.turns });
+    }
+  }
+
+  /** Stop a suggestion being asked for, and wait until it is recorded. */
+  private async dropSuggestion(): Promise<void> {
+    this.suggesting?.stop.abort();
+    await this.suggesting?.done;
+  }
+
   /**
    * `decide`, with a worker's prompt gate (ticket 03) around a decision that asks: one the level, a rule or a
    * read-only tool settles is made at once, so a worker never waits on another's prompt for a call nobody asks about.
@@ -1424,6 +1479,7 @@ export class Session {
    * reported an error. `marker`: a drafting turn, which Quartermaster writes.
    */
   private async run(prompts: { text: string; fields: Record<string, unknown>; images?: ChatImage[] }[], marker?: WrittenByQuartermaster): Promise<boolean> {
+    if (this.suggesting) await this.dropSuggestion();
     // The baseline (ticket 02): the required checks on the starting state, once, before the first turn.
     if (this.options.workerCancelled?.()) return false;
     // A new worktree's setup (`worktrees.setup`) first: a fresh worktree has no ignored files, such as `node_modules`.
@@ -2140,6 +2196,7 @@ export class Session {
     // A dialog still open answers undefined, recorded before the end (ticket 04).
     this.extensions.dialogs.end();
     this.endReason = reason;
+    this.suggesting?.stop.abort();
     // Commands still running as jobs end with the session, and so does the language server (ADR-0025).
     this.jobs.stopAll();
     void discardSpareShells();

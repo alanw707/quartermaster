@@ -595,6 +595,9 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
     return json({ workerId: params.workerId, outcome });
   });
 
+  // What the developer is likely to send next (ADR-0033): asked by a page that shows the session, after a turn.
+  router.post("/api/sessions/:id/suggestion", async ({ params }) => json({ text: (await running(params.id!).suggestion()) ?? null }));
+
   router.post("/api/sessions/:id/interrupt", ({ params }) => {
     const live = running(params.id!);
     return json({ outcome: live.interrupt(true) });

@@ -81,7 +81,7 @@ Settings come in three layers, the later winning key by key: the built-in defaul
 
 `qm run` uses `provider`, `model` and `permissionLevel` when their flags are left out; a flag always wins, and a provider named by flag does not take another provider's default model. `qm config` prints every setting a session in the current folder would get, with its source (`default`, `user` or `project`). `shell` is `powershell` (PowerShell 7 when installed, else Windows PowerShell) or `bash` (Git Bash, found through Git for Windows; set `QM_GIT_BASH` to its `bash.exe` if it is somewhere unusual). `tools` turns any built-in tool off; the set is fixed when a session starts. Extension tools are not sent to the model in full: they sit behind a lookup, which the model searches with `tool_search` and calls through `use_tool` (ADR-0014), and permissions apply to the tool `use_tool` calls, by its own name. `tools.core` lists tools to send in full instead, and `tools.lookup` built-in tools to put behind the lookup. The search tools `grep`, `find` and `ls` only read inside the session's folder, never ask permission (nor does `tool_search`), and skip what `.gitignore` files ignore unless `search.gitignore` is false (`.git` is skipped always). A key Quartermaster does not know is kept and warned about; a file that is not valid JSON is an error naming the file, line and column.
 
-**Project limits.** A project can lower `permissionLevel` but cannot raise it above your user setting (default `yolo`), enable `retro.autoApply` unless you already did, or weaken or replace a hard budget. Only user settings control `projectFolder`, `memory.integrity`, `desktop.autoCollapseOutput`, `desktop.graphics` and `models.auto`. If you configured Auto and pinned a model, the project cannot override that pin. `qm config` notes ignored values; Settings refuses to save them at the project layer.
+**Project limits.** A project can lower `permissionLevel` but cannot raise it above your user setting (default `yolo`), enable `retro.autoApply` unless you already did, or weaken or replace a hard budget. Only user settings control `projectFolder`, `memory.integrity`, `desktop.autoCollapseOutput`, `desktop.suggestions`, `desktop.graphics` and `models.auto`. If you configured Auto and pinned a model, the project cannot override that pin. `qm config` notes ignored values; Settings refuses to save them at the project layer.
 
 **Permissions.** By default the agent edits files and runs commands without asking (`yolo`), with your Windows account's permissions and no sandbox. To be asked first, set `"permissionLevel": "ask"` in your `config.json` (edits and commands ask) or `"allow-edits"` (only commands ask), or pass `--permissions` to `qm run`. A level you set stays in effect. The app has no picker for it.
 
@@ -283,6 +283,12 @@ Configuring origins or a visual check enables the browser tool in new sessions. 
 Use **Attach screenshot**, paste an image into the message box, or drop it onto the composer. You can send one PNG or JPEG up to 5 MiB, with or without text. Send it once the current turn ends; attachments aren't added to the steer or follow-up queue.
 
 The current model must accept images. Screenshot messages use that model even in Auto mode. Screenshots are sent to the provider and kept in the local session record and captured requests, so redact anything sensitive before sending.
+
+### Suggested messages
+
+After a reply, the app shows a likely next message in the empty message box. Press **Tab** to use it, then edit or send it. Press **Esc** to put it away, or just start typing. Nothing is sent until you send it.
+
+Each suggestion is a small extra request to your model, holding only the end of your last message and of the reply. It counts toward your usage and budgets, and the Inspector lists it as **Suggested a next message**. To turn it off, switch off **Suggest the next message** in Settings, or set `"desktop": { "suggestions": false }` in your `config.json`.
 
 ### Web search
 

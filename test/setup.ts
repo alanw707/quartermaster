@@ -13,3 +13,5 @@ setDefaultTimeout(30_000);
 // A session has a PowerShell ready before its first command (shell-invocation.ts `warmShell`). The tests
 // start hundreds of sessions, most of which run none: left out but where a test turns it on.
 process.env.QM_SHELL_WARMUP ??= "0";
+// Nor does the app ask for a suggested message, but in its own tests (suggestions.test.ts).
+process.env.QM_SUGGESTIONS ??= "0";

@@ -356,6 +356,8 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
         break;
       case "turn_usage": {
         const usage = event as unknown as TurnUsage;
+        // What a suggestion cost is in the totals; it is no turn of the conversation.
+        if (usage.aside) break;
         const row = costRow(usage);
         items.push({ time, kind: "turn_usage", turn: row.turn, tokens: row.tokens, costText: row.costText, context: usage.context });
         break;

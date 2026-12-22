@@ -149,6 +149,26 @@ export class LiveSession {
   readonly run = signal<import("../../src/studio.ts").Progress | undefined>();
   /** The message being written. */
   readonly draft = signal("");
+  /** What to send next, offered in the empty message box (ADR-0033). */
+  readonly suggestion = signal<string | undefined>(undefined);
+  private suggestionAsked = 0;
+
+  /** Ask what the developer is likely to send next: only for a page that is looked at, with nothing written yet. */
+  private async askSuggestion(): Promise<void> {
+    const asked = ++this.suggestionAsked;
+    if (document.hidden || this.start?.chatOnly || this.draft.peek()) return;
+    try {
+      const { text } = await post(this.base + "/suggestion", {}) as { text: string | null };
+      if (asked === this.suggestionAsked && text && !this.busy.peek()) this.suggestion.value = text;
+    } catch {
+      // A guess nobody asked for: without one the box is as it was.
+    }
+  }
+
+  dropSuggestion(): void {
+    this.suggestionAsked++;
+    this.suggestion.value = undefined;
+  }
   readonly draftImages = signal<ChatImage[]>([]);
   readonly readingImage = signal(false);
   /** The developer's messages in this session, oldest first, for ↑ in the composer (ticket 10). */
@@ -597,9 +617,13 @@ export class LiveSession {
       }
       // A changed file, a restore, a check's result or a moved HEAD arrives as `verdict_changed`,
       // pushed by the server: a tool result or a check needs no reload of its own.
+      case "turn_started":
+        return this.dropSuggestion();
       case "turn_ended":
         // A turn's end settles its claim.
         this.loadVerdict();
+        // The core says the turn has ended just before it can take another request.
+        if (event.ok && !event.interrupted) setTimeout(() => { if (!this.busy.peek()) void this.askSuggestion(); }, 300);
         return;
       case "browser_action":
         // Screenshots are visual evidence the server does not push for.

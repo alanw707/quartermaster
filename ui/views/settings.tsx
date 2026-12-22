@@ -162,7 +162,7 @@ type SettingRow = {
 };
 
 const settingNames: Record<string, string> = {
-  "desktop.graphics": "Reply rendering", "desktop.autoCollapseOutput": "Auto-collapse command output", "models.auto": "Automatic model selection",
+  "desktop.graphics": "Reply rendering", "desktop.autoCollapseOutput": "Auto-collapse command output", "desktop.suggestions": "Suggest the next message", "models.auto": "Automatic model selection",
   "contextPolicy": "Context savings", "contextCap": "Usable context",
   "handoff.autoContinue": "Continue automatically", "handoff.contextShare": "Handoff threshold",
   "handoff.autoContinueLimit": "Automatic handoff limit", "thinking": "Thinking level", "adaptiveThinking": "Boost thinking after a failed required check",
@@ -237,7 +237,7 @@ function SavingsControls({ policy, deep, cwd, onSaved, expand }: {
   </section>;
 }
 
-const everyday = new Set(["desktop.graphics", "provider", "model", "thinking", "permissionLevel", "projectFolder", "contextPolicy", "handoff.autoContinue", "updates.check"]);
+const everyday = new Set(["desktop.graphics", "desktop.suggestions", "provider", "model", "thinking", "permissionLevel", "projectFolder", "contextPolicy", "handoff.autoContinue", "updates.check"]);
 function settingGroup(key: string) {
   if (/^(provider$|model$|models\.|thinking$|adaptiveThinking$|desktop\.|permissionLevel$|projectFolder$|shell$|updates\.)/.test(key)) return "Defaults";
   if (/^(context|handoff\.|history\.|memory\.|masking\.|summarisers)/.test(key)) return "Context";
@@ -490,6 +490,7 @@ function Row({ row, cwd, onSaved, hidden, active }: {
         {row.key === "memory.integrity" && <p class="setting-help">Only automatically use locally verified, current memories without conflicts. Verify notes in Memory. Proposals require review, even with auto-apply on. Start a new session to apply.</p>}
         {row.key === "projectFolder" && <p class="setting-help">Where a new session works until you choose a project. Give a full path. The folder is made when a session first starts there.</p>}
         {row.key === "adaptiveThinking" && <p class="setting-help">Use one higher supported level for the turn receiving a new required check failure. May cost more. Off stays off.</p>}
+        {row.key === "desktop.suggestions" && <p class="setting-help">After a reply, shows a likely next message in the empty message box. Tab uses it. Each one is a small extra request to your model.</p>}
         {row.key === "desktop.autoCollapseOutput" && <p class="setting-help">Hide the scrolling preview when a command finishes. Open the command to see its result.</p>}
         {row.key === "desktop.graphics" && (
           <p id="graphics-hint" class="setting-help">
