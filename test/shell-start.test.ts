@@ -1,0 +1,76 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
+import { eventually, sandbox, serve, type Sandbox, type Served } from "./harness.ts";
+
+/**
+ * A PowerShell's start can be held up for seconds by the system's security software (10 s measured for the
+ * Store's PowerShell under a downloaded qm.exe). The core must answer meanwhile, an interrupt must not wait for
+ * it, and a turn has one starting while the model thinks.
+ */
+const DELAY = 3000;
+let box: Sandbox;
+let fake: FakeProvider;
+let core: Served;
+
+beforeEach(async () => {
+  box = sandbox();
+  fake = startFakeProvider();
+  await box.run(["login", "anthropic"], "sk-ant-test-0000-not-a-real-key\n");
+});
+afterEach(async () => { await core.stop(); await fake.stop(); box.cleanup(); });
+
+const post = (path: string, body: object) =>
+  core.api(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+async function start(env: Record<string, string>): Promise<string> {
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url, QM_SHELL_START_DELAY_MS: String(DELAY), ...env });
+  const response = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "yolo" });
+  return ((await response.json()) as { id: string }).id;
+}
+const events = () => box.records()[0]! as any[];
+const secondsOf = () => {
+  const at = (type: string) => Date.parse(events().find((e) => e.type === type).time);
+  return (at("tool_result") - at("tool_call")) / 1000;
+};
+const shellCall = { chunks: ["Running it."], toolUse: { name: "shell", input: { command: "Write-Output ran" } } };
+
+test("the core keeps answering while a shell's start is held up", async () => {
+  const id = await start({ QM_SHELL_WARMUP: "0" });
+  fake.script(shellCall, { chunks: ["Done."] });
+  let slowest = 0;
+  let done = false;
+  const asking = (async () => {
+    while (!done) {
+      const asked = performance.now();
+      await core.api("/api/folders/recent");
+      slowest = Math.max(slowest, performance.now() - asked);
+      await Bun.sleep(25);
+    }
+  })();
+  await post(`/api/sessions/${id}/messages`, { text: "run it" });
+  await eventually("the turn", () => events().some((e) => e.type === "turn_usage"));
+  done = true;
+  await asking;
+  expect(events().find((e) => e.type === "tool_result").message.content[0].text).toContain("ran");
+  expect(secondsOf()).toBeGreaterThanOrEqual(DELAY / 1000);
+  expect(slowest).toBeLessThan(DELAY / 2);
+});
+
+test("an interrupt ends the turn without waiting for the shell to start", async () => {
+  const id = await start({ QM_SHELL_WARMUP: "0" });
+  fake.script(shellCall);
+  await post(`/api/sessions/${id}/messages`, { text: "run it" });
+  await eventually("the call", () => events().some((e) => e.type === "tool_call"));
+  const asked = performance.now();
+  await post(`/api/sessions/${id}/interrupt`, {});
+  await eventually("the turn", () => events().some((e) => e.type === "turn_usage"));
+  expect(performance.now() - asked).toBeLessThan(DELAY / 2);
+});
+
+test("a shell is started with the turn, so its start is over by the first command", async () => {
+  const id = await start({ QM_SHELL_WARMUP: "1" });
+  fake.script({ ...shellCall, chunks: ["Thinking", " it", " over."], chunkDelayMs: DELAY }, { chunks: ["Done."] });
+  await post(`/api/sessions/${id}/messages`, { text: "run it" });
+  await eventually("the turn", () => events().some((e) => e.type === "turn_usage"), { timeout: 25_000 });
+  expect(secondsOf()).toBeLessThan(DELAY / 2000);
+});

@@ -105,6 +105,22 @@ export type ShellTiming = { defaultTimeoutMs?: number; settleMs?: number; maxSet
   stop?: (pid: number) => boolean | void | Promise<boolean | void>;
 };
 
+class Interrupted extends Error {}
+
+/** What `work` gives, or undefined as soon as `signal` aborts. */
+async function untilAborted<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T | undefined> {
+  if (!signal) return work;
+  const aborted = Promise.withResolvers<undefined>();
+  const stop = () => aborted.resolve(undefined);
+  signal.addEventListener("abort", stop, { once: true });
+  if (signal.aborted) stop();
+  try {
+    return await Promise.race([work, aborted.promise]);
+  } finally {
+    signal.removeEventListener("abort", stop);
+  }
+}
+
 /** One output pipe, read as it arrives, so the text so far is there whenever the tool stops waiting. */
 function collect(stream: ReadableStream<Uint8Array>, onChunk: (piece: string) => void) {
   const reader = stream.getReader();
@@ -166,9 +182,17 @@ export function shellTool(context: ToolContext, shell: ShellChoice, timing: Shel
         } else {
           // Never the session's own stdin: scripted PowerShell only receives the generated command source and then EOF,
           // written to a spare PowerShell already started when there is one.
-          child = startShell(invocation, context.cwd);
+          const starting = startShell(invocation, context.cwd);
+          // A start can take seconds; an interrupt does not wait for it, and what starts later is stopped.
+          const started = await untilAborted(starting, signal);
+          if (!started) {
+            void starting.then(({ pid }) => killProcessTree(pid), () => {});
+            throw new Interrupted("The command was interrupted before it started.");
+          }
+          child = started;
         }
       } catch (error) {
+        if (error instanceof Interrupted) throw error;
         throw new Error(`Could not start ${shell.program}: ${error instanceof Error ? error.message : String(error)}`);
       }
       jobs?.watchForeground(child.exited);

@@ -59,7 +59,7 @@ import { headMovedText, lastSeenHead, type HeadMoved } from "./checkpoints/head.
 import { SeenFiles } from "./checkpoints/seen.ts";
 import { shellJournal, reviewInterruptedShell } from "./checkpoints/shell-journal.ts";
 import { scanShellTools, ShellScan } from "./checkpoints/shell-scan.ts";
-import { discardSpareShells } from "./shell-invocation.ts";
+import { discardSpareShells, warmShell } from "./shell-invocation.ts";
 import { reconcileCall } from "./checkpoints/recover.ts";
 import type { CheckConfig } from "./checks/config.ts";
 import { CheckLedger } from "./checks/ledger.ts";
@@ -1470,6 +1470,7 @@ export class Session {
       this.recorder.begin(prompts.map(({ fields }) => fields), controller.signal);
       // Messages may be queued for this turn; not for a drafting turn, whose messages Quartermaster writes.
       if (!marker) this.queue.openForTurn();
+      if (this.tools.some((tool) => tool.name === "shell")) warmShell(this.shell);
 
       // Milestone twelve, ticket 03: every request the loop sends is checked against the tree's budgets first,
       // here at the request boundary; a stop ends the turn with no request sent. It reads `this.connection` at each

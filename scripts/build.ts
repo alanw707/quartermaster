@@ -45,7 +45,7 @@ export const unusedProviders: BunPlugin = {
 
 if (import.meta.main) {
   const result = await Bun.build({
-    entrypoints: [join(root, "src", "cli.ts"), join(root, "src", "serve", "history-worker.ts")],
+    entrypoints: [join(root, "src", "cli.ts"), join(root, "src", "serve", "history-worker.ts"), join(root, "src", "shell-worker.ts")],
     // The Windows CLI and desktop sidecar must trust enterprise roots even when Explorer lacks CA environment variables.
     compile: { outfile, execArgv: process.platform === "win32" ? ["--use-system-ca"] : [] },
     target: "bun",
