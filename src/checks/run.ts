@@ -83,7 +83,7 @@ export async function runCheck(check: Pick<CheckConfig, "command" | "timeoutSeco
   try {
     // The environment as it is now (Bun on Windows otherwise starts children with the one the process started with),
     // in a spare PowerShell already started when there is one.
-    child = startShell(invocation, cwd);
+    child = await startShell(invocation, cwd);
   } catch (error) {
     // The shell itself could not be started.
     return finish({ missing: true }, `Could not start ${options.shell.program}: ${error instanceof Error ? error.message : String(error)}`);
@@ -112,6 +112,8 @@ export async function runCheck(check: Pick<CheckConfig, "command" | "timeoutSeco
     void killProcessTree(pid);
   };
   options.signal?.addEventListener("abort", onAbort, { once: true });
+  // Stopped while its shell was starting.
+  if (options.signal?.aborted) onAbort();
   const timer = setTimeout(() => {
     timedOut = true;
     void killProcessTree(pid);

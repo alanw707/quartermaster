@@ -1,5 +1,6 @@
 import { statSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { startProcess, type ShellProcess } from "./shell-process.ts";
 import type { ShellChoice } from "./tools/shell-types.ts";
 
 // Progress bars otherwise arrive as CLIXML noise on stderr, and console output uses the system code page.
@@ -62,7 +63,7 @@ const POWERSHELL_TRAILER = [
 
 /**
  * A spare PowerShell. PowerShell takes about 400 ms to start (Git Bash about
- * 50), so after each PowerShell command one more is started with the same argv
+ * 50), so as a turn starts and after each PowerShell command one more is started with the same argv
  * and environment, has run the preamble, and is left waiting on its stdin; the
  * next command is written to it instead of waiting for a start. It waits in the
  * temporary folder, not a session's, so it never holds a folder someone may
@@ -75,12 +76,19 @@ const POWERSHELL_TRAILER = [
  * (`discardSpareShells`) and when the process exits; one left behind by a crash
  * reads the end of its stdin once the pipe closes and exits without running anything.
  */
-type Spare = { key: string; child: Bun.Subprocess<"pipe", "pipe", "pipe">; timer?: ReturnType<typeof setTimeout> };
+type Spare = { key: string; process: Promise<ShellProcess>; timer?: ReturnType<typeof setTimeout> };
 let spare: Spare | undefined;
 /** How long a spare waits for a command before it is stopped. */
 const SPARE_IDLE_MS = 10 * 60 * 1000;
+/** A start longer than this was held up by the system. */
+const SLOW_START_MS = 1000;
+/** Time for a command's last output to be passed on after it exits. */
+const AFTER_EXIT_MS = 100;
+/** Commands started and not yet over. */
+let running = 0;
+/** The pids of spares waiting, stopped at once as qm exits. */
+const waitingPids = new Set<number>();
 let exitHooked = false;
-
 const spareKey = (argv: readonly string[], env: Record<string, string | undefined>) => JSON.stringify([argv, env]);
 
 /**
@@ -97,40 +105,41 @@ const moveInto = (cwd: string) =>
   `try { Set-Location -LiteralPath ${singleQuoted(cwd)} -ErrorAction Stop; [Environment]::CurrentDirectory = (Get-Location).ProviderPath } ` +
   `catch { [Console]::Error.WriteLine('Could not start in ' + ${singleQuoted(cwd)} + ': ' + $_); exit 1 }\n`;
 
-function stopSpare(stopped: Spare): Promise<unknown> {
+async function stopSpare(stopped: Spare): Promise<void> {
   clearTimeout(stopped.timer);
   try {
-    stopped.child.kill();
+    const process = await stopped.process;
+    waitingPids.delete(process.pid);
+    // Its exit is waited for, so the host must be heard until then.
+    process.hold(true);
+    process.kill();
+    await process.exited;
   } catch {
-    // Already gone.
+    // It never started, or the host has gone.
   }
-  return stopped.child.exited.catch(() => {});
 }
 
 function prepareSpare(argv: string[], env: Record<string, string | undefined>, key: string): void {
   if (spare) return;
-  let child;
-  try {
-    child = Bun.spawn(argv, { cwd: tmpdir(), env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
-  } catch {
-    return;
-  }
-  const made: Spare = { key, child };
-  try {
-    child.stdin.write(SPARE_WARMUP);
-    void child.stdin.flush();
-  } catch {
-    void stopSpare(made);
-    return;
-  }
-  // A spare never keeps the process alive.
-  child.unref();
+  const started = startProcess(argv, tmpdir(), env).then((process) => {
+    process.write(SPARE_WARMUP, false);
+    waitingPids.add(process.pid);
+    void process.exited.catch(() => {}).then(() => waitingPids.delete(process.pid));
+    // A spare never keeps the process alive.
+    process.hold(false);
+    return process;
+  });
+  const made: Spare = { key, process: started };
+  spare = made;
+  // One that cannot start is forgotten: the next command starts its own, and says why it cannot.
+  started.catch(() => { if (spare === made) spare = undefined; });
   made.timer = setTimeout(() => void discardSpareShells(), SPARE_IDLE_MS);
   (made.timer as { unref?: () => void }).unref?.();
-  spare = made;
   if (!exitHooked) {
     exitHooked = true;
-    process.once("exit", () => void discardSpareShells());
+    process.once("exit", () => {
+      for (const pid of waitingPids) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
+    });
   }
 }
 
@@ -142,40 +151,77 @@ export async function discardSpareShells(): Promise<void> {
 }
 
 /** The spare shell waiting, if any (for tests). */
-export function spareShell(): { pid: number; exited: Promise<number> } | undefined {
-  return spare && { pid: spare.child.pid, exited: spare.child.exited };
+export async function spareShell(): Promise<{ pid: number; exited: Promise<number> } | undefined> {
+  return spare?.process.catch(() => undefined);
+}
+
+/**
+ * Have a PowerShell ready before the first command: called as a turn starts, so what its start costs is
+ * spent while the model thinks. `QM_SHELL_WARMUP=0` leaves it out (the tests, which start hundreds of sessions).
+ */
+export function warmShell(shell: Pick<ShellChoice, "name" | "program">): void {
+  if (process.env.QM_SHELL_WARMUP === "0") return;
+  const { argv, stdin } = shellInvocation(shell, "");
+  if (stdin === undefined) return;
+  const env = { ...process.env };
+  prepareSpare(argv, env, spareKey(argv, env));
+}
+
+/** Git Bash, started here: it takes no source on its stdin, and its start is not one that is held up. */
+function startDirect(argv: string[], cwd: string, env: Record<string, string | undefined>): ShellProcess {
+  const child = Bun.spawn(argv, { cwd, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  return {
+    pid: child.pid, startMs: 0, stdout: child.stdout, stderr: child.stderr, exited: child.exited,
+    get exitCode() { return child.exitCode; },
+    write: () => {}, kill: () => child.kill(), hold: (on) => (on ? child.ref() : child.unref()),
+  };
 }
 
 /**
  * Start `invocation` in `cwd` with the environment as it is now, its source (if any) written to stdin
- * and stdin then closed. A PowerShell invocation uses the spare when it fits, and leaves another
- * starting for the next command. Throws when the process cannot be started.
+ * and stdin then closed. A PowerShell invocation uses the spare when it fits (waiting for one still
+ * starting), and leaves another starting for the next command. Rejects when the process cannot be
+ * started. This thread is never blocked by a PowerShell's start (`shell-process.ts`).
  */
-export function startShell(invocation: ShellInvocation, cwd: string): Bun.Subprocess<"pipe" | "ignore", "pipe", "pipe"> {
+export async function startShell(invocation: ShellInvocation, cwd: string): Promise<ShellProcess> {
   const env = { ...process.env };
-  if (invocation.stdin === undefined) return Bun.spawn(invocation.argv, { cwd, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
-  const key = spareKey(invocation.argv, env);
-  let child: Bun.Subprocess<"pipe", "pipe", "pipe"> | undefined;
-  const taken = spare;
-  spare = undefined;
-  if (taken) {
-    // A folder that is not there fails as a fresh start fails: it cannot be started there.
-    const fits = taken.key === key && taken.child.exitCode === null && !taken.child.killed &&
-      invocation.stdin.startsWith(POWERSHELL_PREAMBLE + "\n") && statSync(cwd, { throwIfNoEntry: false })?.isDirectory();
-    if (fits) {
-      clearTimeout(taken.timer);
-      child = taken.child;
-      child.ref();
-    } else void stopSpare(taken);
+  if (invocation.stdin === undefined) return startDirect(invocation.argv, cwd, env);
+  // Counted from here: one waiting for its shell is held up by another start as one running is.
+  running++;
+  try {
+    return await startPowerShell({ argv: invocation.argv, stdin: invocation.stdin }, cwd, env);
+  } catch (error) {
+    running--;
+    throw error;
   }
+}
+
+async function startPowerShell(invocation: Required<ShellInvocation>, cwd: string, env: Record<string, string | undefined>): Promise<ShellProcess> {
+  const key = spareKey(invocation.argv, env);
+  let taken: ShellProcess | undefined;
+  const waiting = spare;
+  spare = undefined;
+  if (waiting) {
+    // A folder that is not there fails as a fresh start fails: it cannot be started there.
+    const fits = waiting.key === key && invocation.stdin.startsWith(POWERSHELL_PREAMBLE + "\n") && statSync(cwd, { throwIfNoEntry: false })?.isDirectory();
+    if (fits) {
+      clearTimeout(waiting.timer);
+      const ready = await waiting.process.catch(() => undefined);
+      if (ready) waitingPids.delete(ready.pid);
+      if (ready?.exitCode === null) {
+        ready.hold(true);
+        taken = ready;
+      }
+    } else void stopSpare(waiting);
+  }
+  const started = taken ?? (await startProcess(invocation.argv, cwd, env));
   // The spare has run the preamble already: only the move into the folder and the command follow it.
-  const source = child ? moveInto(cwd) + invocation.stdin.slice(POWERSHELL_PREAMBLE.length + 1) : invocation.stdin;
-  child ??= Bun.spawn(invocation.argv, { cwd, env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
-  const stdin = child.stdin;
-  if (!stdin) throw new Error("PowerShell stdin is unavailable");
-  stdin.write(source);
-  stdin.end();
-  // The next one starts once this call is under way, not before it.
-  setImmediate(() => prepareSpare(invocation.argv, env, key));
-  return child;
+  started.write(taken ? moveInto(cwd) + invocation.stdin.slice(POWERSHELL_PREAMBLE.length + 1) : invocation.stdin, true);
+  const over = started.exited.catch(() => {}).then(() => Bun.sleep(AFTER_EXIT_MS)).then(() => running--);
+  const next = () => prepareSpare(invocation.argv, env, key);
+  // The host starts one at a time and passes nothing on meanwhile. Where starts are held up, the next one
+  // waits until no command runs, so none has its output held up with it.
+  if (started.startMs < SLOW_START_MS) next();
+  else void over.then(() => { if (running === 0) next(); });
+  return started;
 }

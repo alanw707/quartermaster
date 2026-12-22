@@ -23,12 +23,12 @@ afterEach(async () => {
 
 /** The spare once it has been started (it starts just after a command does). */
 async function spare() {
-  for (let i = 0; i < 100 && !spareShell(); i++) await Bun.sleep(10);
+  for (let i = 0; i < 100 && !(await spareShell()); i++) await Bun.sleep(10);
   return spareShell();
 }
 
 const run = async (cwd: string, command: string) => {
-  const child = startShell(shellInvocation(shell, command), cwd);
+  const child = await startShell(shellInvocation(shell, command), cwd);
   const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
   return { pid: child.pid, out: out.trim().replaceAll("\r\n", "\n"), err, code };
 };
@@ -68,7 +68,7 @@ test.skipIf(!hasPowerShell)("a spare holds no session folder, and a folder that 
   const waiting = (await spare())!;
   // Removable while the spare waits.
   rmSync(sub, { recursive: true });
-  expect(() => startShell(shellInvocation(shell, "Write-Output x"), sub)).toThrow();
+  expect(await startShell(shellInvocation(shell, "Write-Output x"), sub).then(() => "started", () => "refused")).toBe("refused");
   // Not used for it: stopped.
   expect(await Promise.race([waiting.exited.then(() => "exited"), Bun.sleep(5000).then(() => "running")])).toBe("exited");
 });
@@ -92,7 +92,7 @@ test.skipIf(!hasPowerShell)("discarding stops the spare", async () => {
   await run(folder(), "Write-Output one");
   const waiting = (await spare())!;
   await discardSpareShells();
-  expect(spareShell()).toBeUndefined();
+  expect(await spareShell()).toBeUndefined();
   expect(await Promise.race([waiting.exited.then(() => "exited"), Bun.sleep(5000).then(() => "running")])).toBe("exited");
 });
 
