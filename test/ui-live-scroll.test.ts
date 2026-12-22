@@ -384,3 +384,41 @@ test("closed output never flashes a full height preview for a brief burst of out
   await page.keyboard.press("Control+o");
   expect(await page.locator("#live pre.output").first().textContent()).toContain("10");
 });
+
+test("work shows as motion, not words: the running line shimmers and the message box breathes; with reduced motion the words show", async () => {
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto(core.open);
+  const response = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "ask" });
+  const { id } = (await response.json()) as { id: string };
+  await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
+  await page.locator(`h2[data-conversation="${id}"]`).waitFor();
+  fake.script({ chunks: [], toolUse: { id: "toolu_moves", name: "shell", input: { command: "Start-Sleep 6", summary: "Wait a little" } } }, { chunks: ["Done."] });
+  await page.getByLabel("Message").fill("go");
+  await page.getByLabel("Message").press("Enter");
+  // The words that say it is at work, each at most a pixel wide when motion says it instead.
+  const words = () => page.evaluate(`[".card[data-running] .status", ".working-line .work-word", ".working-line .work-detail", ".tab .state-word"]
+    .map(selector => (document.querySelector(selector)?.getBoundingClientRect().width ?? 0) > 1)`);
+  const motion = () => page.evaluate(`[[".card .does", null], [".composer-box", "::before"]]
+    .map(([selector, part]) => getComputedStyle(document.querySelector(selector), part).animationName)`);
+
+  // Waiting for an answer is not work: nothing moves, and it says so.
+  await page.getByRole("button", { name: "Allow", exact: true }).waitFor();
+  expect(await motion()).toEqual(["none", "none"]);
+  expect(await page.locator(".working-line .work-detail").evaluate((el) => el.getBoundingClientRect().width > 1)).toBe(true);
+  expect(await page.locator(".working-line").textContent()).toMatch(/^Waiting for your answer \d+s/);
+
+  await page.getByRole("button", { name: "Allow", exact: true }).click();
+  await page.locator(".card[data-running]").waitFor();
+  await page.locator(".tab .state-word").waitFor({ state: "attached" });
+  expect(await motion()).toEqual(["activity-sweep", "qm-breathe"]);
+  expect(await words()).toEqual([false, false, false, false]);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  expect(await motion()).toEqual(["none", "none"]);
+  expect(await words()).toEqual([true, true, true, true]);
+
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.locator("#live").getByText("Done.").waitFor();
+  await page.locator(".working-line.last").waitFor();
+  expect(await motion()).toEqual(["none", "none"]);
+}, 30_000);

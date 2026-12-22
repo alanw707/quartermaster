@@ -1504,14 +1504,28 @@ button.activity-card:hover, button.team-member:hover { background: var(--surface
 @keyframes activity-sweep { from { background-position: 100% 0; } to { background-position: -100% 0; } }
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
   @supports (background-clip: text) {
-    .live-layout[data-executing] .card[data-running]:not([data-tool="job"]) .tool-name,
+    .live-layout[data-executing] .card[data-running]:not([data-tool="job"]) :is(.tool-name, .does),
     .activity-task[data-executing] .activity-label {
       background-image: linear-gradient(100deg,var(--running) 40%,var(--text) 50%,var(--running) 60%);
       background-size: 200% 100%; background-clip: text; color: transparent;
       animation: activity-sweep 4s linear infinite;
     }
   }
+  /* Motion says it: the line at work shimmers and the message box breathes, so the words are kept for a screen
+     reader only. With reduced motion, forced colours or an answer waited for, they show. */
+  .live-layout[data-executing] :is(.card[data-running]:not([data-tool="job"]) .status, .working-line :is(.work-word, .work-detail)),
+  .tab .state-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .live-layout[data-executing] .working-line .activity svg { display: none; }
+  .live-layout[data-executing] .working-line .work-time { margin-inline-start: 0; white-space: normal; font-size: var(--text-xs); }
+  /* Opacity alone, so it costs the page no painting. */
+  .live-layout[data-executing] .composer-box::before {
+    content: ""; position: absolute; inset: -1px; border-radius: inherit; pointer-events: none;
+    box-shadow: 0 0 0 1px var(--running), 0 0 14px -2px var(--running); animation: qm-breathe 2.4s ease-in-out infinite;
+  }
+  /* Outside the focus ring, which would cover it: the box has the focus most of the time work runs. */
+  .live-layout[data-executing] .composer-box:focus-within::before { inset: -4px; border-radius: 17px; }
 }
+@keyframes qm-breathe { 0%, 100% { opacity: .15; } 50% { opacity: .9; } }
 @container live-chat (max-width: 47.999rem) {
   .activity-lane { block-size: 6.75rem; }
   button.activity-card { width: calc(100% - 2 * var(--s-4)); grid-template-columns: minmax(0,1fr) auto; column-gap: .25rem; }
@@ -1762,7 +1776,7 @@ button:is(.welcome-action,.changed-value):hover:not(:disabled) { color: var(--ac
 
 /* Keep the activity row aligned with the composer as controls appear. */
 .live-foot .foot-line { container: turn-status / inline-size; align-items: center; gap: var(--s-1) var(--s-3); padding: var(--s-2) var(--s-1); }
-.live-foot .foot-line:has(.working-line) { padding-block: var(--s-1); }
+.live-foot .foot-line:has(.working-line) { padding-block: var(--s-1) 0; }
 .working-line:not(.last) { display: flex; align-items: center; gap: .5rem; }
 .working-line .activity { color: var(--text); font-weight: 500; flex: none; }
 .working-line .activity svg { color: var(--running); width: 1rem; height: 1rem; }
@@ -1781,7 +1795,7 @@ button:is(.welcome-action,.changed-value):hover:not(:disabled) { color: var(--ac
 .live-foot .foot-line :is(.working-line, .foot-hint, .verification-line, button.verify) { padding-top: 0; }
 .live-foot .foot-line .working-line { flex: 1 1 15rem; line-height: 1.6; }
 .live-foot .foot-line .verification-group { align-items: center; }
-.live-foot .foot-line .jump-latest { padding-block: var(--s-1); line-height: 1.25; color: var(--accent); }
+.live-foot .foot-line .jump-latest { padding-block: 0; min-height: 1.5rem; line-height: 1.25; color: var(--accent); }
 .live-foot .foot-hint { align-self: center; }
 .tab.current { background: var(--surface-hover); }
 .tab [aria-pressed] { padding-block: .45rem; padding-right: var(--s-1); }

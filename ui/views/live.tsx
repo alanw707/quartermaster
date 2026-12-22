@@ -521,6 +521,8 @@ function indexCalls(session: LiveSession, entries: readonly LiveEntry[]): CallsI
   return index;
 }
 
+const ANSWER = "waiting for your answer";
+
 // A streamed delta only changes signals inside the same entries. Do not scan
 // the whole transcript for each token or timer tick. Prompts remain reactive.
 function useCalls(session: LiveSession) {
@@ -536,7 +538,7 @@ function useCalls(session: LiveSession) {
   };
   const pending = (entry: LiveEntry, n: number): string | undefined => {
     if (runs(entry, n)) return `running ${callOf(entry)!.name}`;
-    if (busy && entry.kind === "prompt" && entry.waiting.value) return "waiting for your answer";
+    if (busy && entry.kind === "prompt" && entry.waiting.value) return ANSWER;
     return undefined;
   };
   return { calls, runs, pending, asking, turnStart };
@@ -604,14 +606,21 @@ function WorkingLine({ session }: { session: LiveSession }) {
     const what = pending(entries[n]!, n);
     if (what) waits = { what, since: timeOf(entries[n]) };
   }
+  // Nothing works while the developer is waited for, so it says that alone.
+  if (waits?.what === ANSWER) return (
+    <div class="working-line" aria-live="off">
+      <span class="work-detail">{`Waiting for your answer${waits.since === undefined ? "" : ` ${elapsed(now - waits.since)}`}`}</span>
+      {figures}
+    </div>
+  );
   const doing = waits ? ` · ${waits.what}${waits.since === undefined ? "" : ` for ${elapsed(now - waits.since)}`}` : "";
   return (
     <div class="working-line" aria-live="off">
-      <strong class="activity">
+      <strong class="activity" title={`Working${doing}`}>
         <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true">
           <circle cx="10" cy="10" r="7.5" opacity=".22" />
           <path d="M10 2.5a7.5 7.5 0 0 1 7.5 7.5" stroke-linecap="round" />
-        </svg>Working{start !== undefined && <span class="work-time">{` ${elapsed(now - start)}`}</span>}</strong>
+        </svg><span class="work-word">Working</span>{start !== undefined && <span class="work-time">{` ${elapsed(now - start)}`}</span>}</strong>
       {doing && <span class="work-detail" title={doing.slice(3)}>{doing}</span>}
       {figures}
     </div>

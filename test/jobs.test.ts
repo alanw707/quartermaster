@@ -41,6 +41,14 @@ test("activity summaries use the purpose of a whole script, even when its first 
   expect(jobPurpose("echo arbitrary")).toBe("Shell task");
 });
 
+test("a background command is named by the summary its call gave, else by what the script looks like", async () => {
+  const jobs = new Jobs();
+  const run = { startedAt: Date.now(), exited: Promise.resolve(0), kill: () => {} };
+  jobs.adopt({ ...run, command: "bun test", summary: " Run the\n tests " });
+  jobs.adopt({ ...run, command: "bun test", summary: " " });
+  expect(jobs.snapshot().map((job) => job.purpose)).toEqual(["Run the tests", "Test run"]);
+});
+
 test("a command past its timeout keeps running as a job; job with wait returns its exit code and the output since", async () => {
   const jobs = new Jobs();
   const run = shellTool({ cwd: process.cwd() }, shell, {}, jobs);
