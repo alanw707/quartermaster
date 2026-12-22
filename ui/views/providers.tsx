@@ -10,10 +10,7 @@ import { go, route } from "../state/route.ts";
 import { useSignal } from "@preact/signals";
 import { useEffect } from "preact/hooks";
 import { Field, useLoad } from "../components/common.tsx";
-import { ProvidersState, type LoginView, type ProviderEntry } from "../state/providers.ts";
-
-const TITLES: Record<string, string> = { anthropic: "Anthropic", copilot: "GitHub Copilot", codex: "Codex (ChatGPT sign-in)" };
-const titleOf = (name: string) => TITLES[name] ?? name;
+import { providerTitle, ProvidersState, type LoginView, type ProviderEntry } from "../state/providers.ts";
 
 export function ProvidersView({ provider }: { provider?: string }) {
   const current = route.value.route;
@@ -50,7 +47,7 @@ function ProviderPanel({ state, entry, focused }: { state: ProvidersState; entry
   const name = entry.name;
   return (
     <section class={`provider${focused ? " focused" : ""}`} data-provider={name} aria-labelledby={`login-${name}`}>
-      <h3 id={`login-${name}`}>{titleOf(name)}</h3>
+      <h3 id={`login-${name}`}>{providerTitle(name)}</h3>
       <p role="status" class={`login-state ${entry.loggedIn ? "in" : "out"}`}>
         {entry.loggedIn ? "Logged in" : "Not logged in"}
         {entry.enterpriseDomain && ` (GitHub Enterprise: ${entry.enterpriseDomain})`}
@@ -73,8 +70,8 @@ function ProviderPanel({ state, entry, focused }: { state: ProvidersState; entry
           )}
           {entry.loggedIn &&
             (confirmingLogOut.value ? (
-              <span onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); confirmingLogOut.value = false; } }} class="log-out-confirm" role="group" aria-label={`Log out of ${titleOf(name)}?`}>
-                {`Log out of ${titleOf(name)}?`}{" "}
+              <span onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); confirmingLogOut.value = false; } }} class="log-out-confirm" role="group" aria-label={`Log out of ${providerTitle(name)}?`}>
+                {`Log out of ${providerTitle(name)}?`}{" "}
                 <button
                   type="button"
                   class="danger"
@@ -112,7 +109,7 @@ function ProviderPanel({ state, entry, focused }: { state: ProvidersState; entry
 
 function FlowPanel({ state, entry, flow }: { state: ProvidersState; entry: ProviderEntry; flow: LoginView }) {
   const name = entry.name;
-  if (flow.state === "done") return entry.loggedIn ? <p class="login-done">Logged in to {titleOf(name)}.</p> : null;
+  if (flow.state === "done") return entry.loggedIn ? <p class="login-done">Logged in to {providerTitle(name)}.</p> : null;
   if (flow.state === "cancelled") return <p class="muted login-cancelled">The login was cancelled.</p>;
   if (flow.state === "failed")
     return (
@@ -161,7 +158,7 @@ function KeyForm({ state, name, cancel }: { state: ProvidersState; name: string;
         await state.paste(name, text);
       }}
     >
-      <Field label={`${titleOf(name)} API key`}>
+      <Field label={`${providerTitle(name)} API key`}>
         <input type="password" autoComplete="off" spellcheck={false} value={key.value} onInput={(e) => (key.value = e.currentTarget.value)} />
       </Field>
       <p>

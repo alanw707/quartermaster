@@ -354,7 +354,7 @@ export function Composer({ session }: { session: LiveSession }) {
             <ThinkingControl session={session} />
             <ContextControl session={session} />
             <button class="draft-toggle" type="button" ref={draftButton} aria-expanded={draftOpen}
-              onClick={() => setDraftFor(draftOpen ? undefined : session.id)}>Saved draft</button>
+              onClick={() => setDraftFor(draftOpen ? undefined : session.id)}>Drafts</button>
           </span>
           {/* The keys, for a screen reader; the placeholder says the short of it. */}
           <span class="hints" id="composer-hints">

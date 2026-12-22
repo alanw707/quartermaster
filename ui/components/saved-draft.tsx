@@ -11,7 +11,7 @@ type Props = { id: string; draft: Signal<string> };
 export function SavedDraft(props: Props) {
   const [open, setOpen] = useState(false);
   return <details class="saved-draft" onToggle={e => setOpen(e.currentTarget.open)}>
-    <summary>Saved draft</summary>
+    <summary>Drafts</summary>
     {open && <DraftPanel {...props} />}
   </details>;
 }
