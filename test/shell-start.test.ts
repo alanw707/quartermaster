@@ -78,6 +78,19 @@ test("a shell is started with the turn, so its start is over by the first comman
   expect(secondsOf()).toBeLessThan(DELAY / 1000);
 });
 
+test("in a slow spell several shells are kept ready, so commands one after another do not each wait for a start", async () => {
+  const id = await start({ QM_SHELL_WARMUP: "1" });
+  const call = (n: number) => ({ chunks: [], toolUse: { id: `s${n}`, name: "shell", input: { command: `Write-Output ran${n}` } } });
+  // The first command teaches it that starts are held up; the model then thinks for longer than one start.
+  fake.script({ ...shellCall, chunks: ["a", "b"], chunkDelayMs: DELAY + 1000 }, { ...call(1), chunks: ["a", "b"], chunkDelayMs: DELAY + 1500 }, call(2), call(3), { chunks: ["Done."] });
+  await post(`/api/sessions/${id}/messages`, { text: "run them" });
+  await eventually("the turn", () => events().some((e) => e.type === "turn_usage"), { timeout: 40_000 });
+  const results = events().filter((e) => e.type === "tool_result");
+  const waits = results.map((r) => Date.parse(r.time) - Date.parse(events().find((e) => e.type === "tool_call" && e.toolCallId === r.message.toolCallId).time));
+  expect(results).toHaveLength(4);
+  for (const wait of waits.slice(1)) expect(wait).toBeLessThan(DELAY / 2);
+}, 60_000);
+
 test("commands started at the same moment each end, with their own output", async () => {
   const shell = chooseShell("powershell")!;
   const one = async (tag: string) => {

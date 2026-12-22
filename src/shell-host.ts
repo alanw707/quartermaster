@@ -5,8 +5,8 @@
  * downloaded `qm.exe`. Here only this process waits.
  *
  * A process, not a thread: on Windows, processes started at the same moment by two threads of one process
- * inherit each other's pipes, so a finished command's output never ends while the other runs. This one starts
- * them one at a time, on its only thread, and shares no handles with qm.
+ * inherit each other's pipes, so a finished command's output never ends while the other runs. This one runs a
+ * single shell at a time, and shares no handles with qm or with another host.
  */
 type Pipe = "stdout" | "stderr";
 export type ToHost =

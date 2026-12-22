@@ -20,12 +20,16 @@ export type ShellProcess = {
 
 type Entry = { held: boolean; hear(message: FromHost): void; fail(error: Error): void };
 type Host = { child: Bun.Subprocess; entries: Map<number, Entry> };
-let host: Host | undefined;
+/** Hosts with no shell of their own just now, kept for the next: they end when qm does. */
+const idle: Host[] = [];
+/** The idle hosts kept: more were needed only for a burst. */
+const IDLE_HOSTS = 3;
 let ids = 0;
 
-/** The host, started on first use and kept: it ends when qm does. */
-function theHost(): Host {
-  if (host) return host;
+/** A host for one shell. Each has its own, so a start the system holds up delays no other's start or output. */
+function freeHost(): Host {
+  const kept = idle.pop();
+  if (kept) return kept;
   const entries = new Map<number, Entry>();
   const argv = COMPILED ? [process.execPath, SHELL_HOST] : [process.execPath, `${import.meta.dir}/shell-host.ts`, SHELL_HOST];
   const child = Bun.spawn(argv, {
@@ -38,11 +42,12 @@ function theHost(): Host {
   const made = { child, entries };
   child.unref();
   void child.exited.then(() => {
-    if (host === made) host = undefined;
-    // Its shells can no longer be heard: each has failed, and the next start makes a new host.
+    const at = idle.indexOf(made);
+    if (at >= 0) idle.splice(at, 1);
+    // Its shell can no longer be heard: it has failed.
     for (const entry of [...entries.values()]) entry.fail(new Error("the shell host ended"));
   });
-  return (host = made);
+  return made;
 }
 
 /** Start `argv` in `cwd` without blocking qm. Rejects when it cannot be started. */
@@ -53,7 +58,7 @@ export function startProcess(argv: string[], cwd: string, env: Record<string, st
   exit.promise.catch(() => {});
   let own: Host;
   try {
-    own = theHost();
+    own = freeHost();
   } catch (error) {
     return Promise.reject(error);
   }
@@ -81,8 +86,11 @@ export function startProcess(argv: string[], cwd: string, env: Record<string, st
     open.delete(name);
   };
   const over = () => {
-    entries.delete(id);
+    if (!entries.delete(id)) return;
     settleHold();
+    if (child.exitCode !== null || child.killed) return;
+    if (idle.length < IDLE_HOSTS) idle.push(own);
+    else child.kill();
   };
   const entry: Entry = {
     held: true,
