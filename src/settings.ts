@@ -44,7 +44,7 @@ export type ToolInterface = (typeof TOOL_INTERFACES)[number];
 
 export type Settings = {
   /** User preference for the next desktop launch. */
-  desktop: { graphics: "smooth" | "system"; autoCollapseOutput: boolean; appearance: Appearance };
+  desktop: { graphics: "smooth" | "system"; autoCollapseOutput: boolean; suggestions: boolean; appearance: Appearance };
   /** The provider `qm run` uses when `--provider` is left out; null for none. */
   provider: ProviderName | null;
   /** The model `qm run` uses when `--model` is left out; null for none. */
@@ -177,7 +177,7 @@ export const isThinkingSetting = (v: unknown): v is ThinkingSetting => typeof v 
 export type RetroSettings ={ auto: "end" | "off"; minTurns: number; autoApply: boolean };
 
 export const DEFAULT_SETTINGS: Settings = {
-  desktop: { graphics: "smooth", autoCollapseOutput: false, appearance: DEFAULT_APPEARANCE },
+  desktop: { graphics: "smooth", autoCollapseOutput: false, suggestions: true, appearance: DEFAULT_APPEARANCE },
   provider: null,
   model: null,
   thinking: "medium",
@@ -234,7 +234,7 @@ const nameOrNull = (what: string): Check => (v) =>
   v === null || (typeof v === "string" && v.length > 0) ? undefined : `is not ${what}, or null for none`;
 
 const SCHEMA = {
-  desktop: { autoCollapseOutput: boolean, graphics: (v) => v === "smooth" || v === "system" ? undefined : "must be smooth or system", appearance: APPEARANCE_SCHEMA },
+  desktop: { autoCollapseOutput: boolean, suggestions: boolean, graphics: (v) => v === "smooth" || v === "system" ? undefined : "must be smooth or system", appearance: APPEARANCE_SCHEMA },
   provider: (v) => (v === null || (typeof v === "string" && isProvider(v)) ? undefined : `is not a provider (${PROVIDERS.join(", ")}), or null for none`),
   model: nameOrNull("a model id"),
   adaptiveThinking: boolean,
@@ -438,6 +438,7 @@ const USER_ONLY = new Map([
   ["memory.integrity", "Choose Memory Integrity"],
   ["desktop.autoCollapseOutput", "Choose command output behavior"],
   ["desktop.graphics", "Choose graphics"],
+  ["desktop.suggestions", "Choose suggested messages"],
   ...Object.keys(APPEARANCE_SCHEMA).map((key) => [`desktop.appearance.${key}`, "Choose your appearance"] as [string, string]),
   ["models.auto", "Approve automatic routing"],
   ["projectFolder", "Choose the default project folder"],

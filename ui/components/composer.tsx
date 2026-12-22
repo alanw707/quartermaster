@@ -206,6 +206,14 @@ export function Composer({ session }: { session: LiveSession }) {
           return;
       }
     }
+    // Tab takes the suggestion, only while one shows; Escape puts it away, and Tab moves on again.
+    const suggested = !session.draft.peek() && !session.busy.peek() ? session.suggestion.peek() : undefined;
+    if (suggested && plain && (event.key === "Tab" || event.key === "Escape")) {
+      event.preventDefault();
+      if (event.key === "Tab") setDraft(suggested, suggested.length);
+      session.dropSuggestion();
+      return;
+    }
     // A held Escape that dismissed completions must not also interrupt the turn.
     // Dialogs handle Escape themselves, even before focus reaches the dialog.
     if (event.key === "Escape" && plain && !event.repeat && !event.defaultPrevented &&
@@ -317,7 +325,7 @@ export function Composer({ session }: { session: LiveSession }) {
             style={{ "--composer-lines": composerLines.value }}
             cols={80}
             value={draft}
-            placeholder={session.budgetWaiting.value ? "Budget paused · Enter to review" : asking ? "Permission requested · Enter to review" : busy ? "Steer now · Ctrl+Enter to queue" : session.start?.chatOnly ? "Message · Chat only" : "Message · @ file · / command"}
+            placeholder={session.budgetWaiting.value ? "Budget paused · Enter to review" : asking ? "Permission requested · Enter to review" : busy ? "Steer now · Ctrl+Enter to queue" : session.suggestion.value ? `${session.suggestion.value} · Tab` : session.start?.chatOnly ? "Message · Chat only" : "Message · @ file · / command"}
             aria-autocomplete="list"
             aria-describedby="composer-hints"
             aria-controls={menu ? "completions" : undefined}
@@ -360,6 +368,7 @@ export function Composer({ session }: { session: LiveSession }) {
               </>
             ) : (
               <>
+                {session.suggestion.value && !draft && <>Suggested message: {session.suggestion.value}. <kbd>Tab</kbd> uses it, <kbd>Esc</kbd> puts it away · </>}
                 {answering ? <><kbd>Enter</kbd> answers and resumes · <kbd>Ctrl+Enter</kbd> chat only</> : <><kbd>Enter</kbd> sends</>} · <kbd>Shift</kbd>+<kbd>Enter</kbd> new line{!session.start?.chatOnly && <> · <kbd>@</kbd> file · <kbd>/</kbd> command</>}
               </>
             )}

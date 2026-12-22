@@ -74,7 +74,7 @@ function readAt(fd: number, offset: number, size: number) {
   return data;
 }
 
-const listTypes = new Set(["session_start", "model_changed", "turn_usage", "user_message", "assistant_message", "web_search", "request_retry", "request_failed"]);
+const listTypes = new Set(["session_start", "model_changed", "turn_usage", "user_message", "assistant_message", "web_search", "suggestion", "request_retry", "request_failed"]);
 const chunk = 2 ** 20;
 
 // A live writer can prove that the only changes since a scan were its own
