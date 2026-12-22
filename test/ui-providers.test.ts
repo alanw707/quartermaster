@@ -185,7 +185,7 @@ test("Home keeps the unsent chat through provider login and returns without send
   const draft = page.getByLabel("What would you like to work on?");
   await draft.fill("Help me outline the proposal");
   await page.getByLabel("Provider", {exact:true}).selectOption("anthropic");
-  await page.getByRole("button", {name: "Connect anthropic", exact:true}).click();
+  await page.getByRole("button", {name: "Connect Anthropic", exact:true}).click();
   await panel("anthropic").getByRole("button", {name: "Log in"}).click();
   await panel("anthropic").getByLabel("Anthropic API key").fill(KEY);
   await panel("anthropic").getByRole("button", {name: "Save key"}).click();
@@ -204,7 +204,7 @@ test("failed login returns to an unsent Home question without creating a session
   const draft = page.getByLabel("What would you like to work on?");
   await draft.fill("Keep this question");
   await page.getByLabel("Provider", {exact:true}).selectOption("anthropic");
-  await page.getByRole("button", {name:"Connect anthropic"}).click();
+  await page.getByRole("button", {name:"Connect Anthropic"}).click();
   await page.route("**/anthropic/login", r => r.fulfill({status:503,json:{error:"Provider offline"}}));
   await panel("anthropic").getByRole("button", {name:"Log in"}).click();
   await panel("anthropic").getByText(/Provider offline/).waitFor();

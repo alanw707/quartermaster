@@ -6,6 +6,7 @@ import { keepFirstMessage, openSession } from "../state/sessions.ts";
 import { messageOf } from "../format.ts";
 import { go, route } from "../state/route.ts";
 import { shellReady } from "../state/shell-ready.ts";
+import { providerTitle } from "../state/providers.ts";
 import { startForm } from "../state/start-settings.ts";
 import { signal, useSignal } from "@preact/signals";
 import { useEffect } from "preact/hooks";
@@ -113,7 +114,9 @@ export function NewSessionView() {
   // Start waits for the folder in the field to be checked, so what it starts is what the form says.
   // A missing folder leaves Start on: it checks again, as a drive that was offline may be back.
   const place = form.place.value?.state;
-  const waiting = missing.length > 0 ? `Choose ${missing.join(" and ")} to start.`
+  const connect = form.provider.value !== "" && !form.connected.has(form.provider.value) ? providerTitle(form.provider.value) : undefined;
+  const waiting = connect && !form.model.value ? `Connect ${connect} to start.`
+    : missing.length > 0 ? `Choose ${missing.join(" and ")} to start.`
     : place === "checking" ? "Checking the folder…" : "";
   return (
     <>
@@ -156,7 +159,7 @@ export function NewSessionView() {
           onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }} />}
         {!project?.story && <SavedDraft id="home" draft={firstMessage} />}
         <StartFields form={form} workIn />
-        {form.provider.value && !form.connected.has(form.provider.value) && <button type="button" onClick={() => { go({ view: "providers", provider: form.provider.value, returnTo: { ...project, view: "new", folder: form.cwd.peek().trim() || undefined } }); }}>Connect {form.provider.value}</button>}
+        {connect && <button type="button" onClick={() => { go({ view: "providers", provider: form.provider.value, returnTo: { ...project, view: "new", folder: form.cwd.peek().trim() || undefined } }); }}>Connect {connect}</button>}
         <p class="start-row">
           <button type="submit" aria-busy={starting.value} disabled={starting.value || !!waiting} aria-describedby={waiting ? "start-missing" : undefined}>
             {starting.value ? "Starting…" : !project?.story && firstMessage.value.trim() ? "Send" : "Start"}

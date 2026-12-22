@@ -24,6 +24,24 @@ import {
  */
 export type ListedModel = { id: string; name: string; contextLimit: ContextLimit | null; contextWindows: ContextLimit[]; thinkingLevels: string[] };
 
+/** Claude's families, the one to start with first: Sonnet is the everyday one. */
+const FAMILIES = ["sonnet", "opus", "haiku"];
+
+/**
+ * Anthropic's models with the one to start with first, as Codex lists its own: a form with nothing chosen takes
+ * the first. By family, newest first, a name that follows the newest release before a dated one.
+ */
+export function anthropicOrder<T extends { id: string }>(models: readonly T[]): T[] {
+  const rank = ({ id }: T) => {
+    const family = FAMILIES.findIndex((name) => id.includes(name));
+    const [major = 0, minor = 0] = (id.replace(/-(\d{8}|latest)$/, "").match(/\d+/g) ?? []).map(Number);
+    return [family < 0 ? FAMILIES.length : family, -major, -minor, /\d{8}$/.test(id) ? 1 : 0];
+  };
+  return models.map((model) => ({ model, by: rank(model) }))
+    .sort((a, b) => a.by.map((value, i) => value - b.by[i]!).find((difference) => difference !== 0) ?? a.model.id.localeCompare(b.model.id))
+    .map(({ model }) => model);
+}
+
 /**
  * A provider's models, from the same sources as `qm models`: Copilot's and
  * Codex's listings for the account (hidden Codex models left out), and Pi's
@@ -58,7 +76,7 @@ export async function listModels(provider: ProviderName): Promise<ListedModel[]>
       }));
   }
   if (!apiKeyFor(provider)) throw new GatewayError(`no credentials for ${provider}. Run: qm login ${provider}`);
-  return getModels(provider).map((m) => ({
+  return anthropicOrder(getModels(provider)).map((m) => ({
     id: m.id,
     name: m.name,
     contextLimit: { tokens: m.contextWindow, source: `Pi's ${provider} model table` },

@@ -147,7 +147,7 @@ export function callRow(call: { name: string; skillName?: string; inner?: string
 export const DELIVERY = { steer: "steer", followUp: "queued", nextTurn: "next turn" } as const;
 
 /** One item. `results` (or the item's own `result`) are those shown in their call's card (`indexChatCalls`); such a result renders nothing of its own. */
-export function ExchangeItem({ item, results, result = results?.get(item.toolCallId), live, running, jobSubject }: { item: any; results?: ReadonlyMap<string, ToolResult>; result?: ToolResult; live?: string; running?: boolean; jobSubject?: string }) {
+export function ExchangeItem({ item, results, result = results?.get(item.toolCallId), live, running, asking, jobSubject }: { item: any; results?: ReadonlyMap<string, ToolResult>; result?: ToolResult; live?: string; running?: boolean; asking?: boolean; jobSubject?: string }) {
   switch (item.kind) {
     case "user":
       // A message Quartermaster wrote (the Handoff drafting instruction) carries its own label.
@@ -188,7 +188,7 @@ export function ExchangeItem({ item, results, result = results?.get(item.toolCal
         </div>
       );
     case "tool_call":
-      return <ToolCard {...shownCall(item)} skillName={item.skillName} previous={item.previous} result={result} live={live} running={running} callId={item.toolCallId} jobSubject={jobSubject} />;
+      return <ToolCard {...shownCall(item)} skillName={item.skillName} previous={item.previous} result={result} live={live} running={running} asking={asking} callId={item.toolCallId} jobSubject={jobSubject} />;
     case "permission":
       if (quietDecision(item.how)) return null;
       return (

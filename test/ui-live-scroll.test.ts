@@ -295,7 +295,8 @@ test("while a command runs, its card says running and the turn's line says what 
 
   // Asked first: the call has not run, and the turn waits for the developer.
   await page.getByRole("button", { name: "Allow", exact: true }).waitFor();
-  expect(await card.locator(".status").textContent()).toBe("not run yet");
+  expect(await card.locator(".status").textContent()).toBe("waiting for your answer");
+  expect(await card.locator(".tool-name").textContent()).toBe("Run");
   await page.locator(".working-line", { hasText: "waiting for your answer" }).waitFor();
 
   // Allowed: it is running, and the line names it with its own time.
