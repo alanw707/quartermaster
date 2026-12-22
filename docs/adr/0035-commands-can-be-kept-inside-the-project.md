@@ -15,6 +15,6 @@ Sessions run commands without asking (ADR-0032), so one mistaken command can del
 ## Consequences
 
 - It guards against mistakes, not malice. Reads and the network stay open, and a command can change a script or Git setting in the project that later runs outside.
-- Git Bash cannot run at low integrity, so a session with `"shell": "bash"` is refused, and Git hooks fail.
+- Git Bash shares memory between its processes, which Windows refuses at low integrity on some computers (a developer's PC, not GitHub's runners). So a session with `"shell": "bash"` is refused, and Git hooks may fail.
 - A folder labelled low can be written by other low-integrity programs too.
 - MCP servers, extensions, the language server and the app's Terminal are outside it.

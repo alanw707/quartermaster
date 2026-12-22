@@ -34,7 +34,7 @@ export type ShellInvocation = {
  * On Windows PowerShell 5.1 a top-level `Write-Error` also prints the script text.
  */
 export function shellInvocation(shell: Pick<ShellChoice, "name" | "program" | "sandbox">, command: string): ShellInvocation {
-  // Git Bash shares memory between its processes in a way the sandbox refuses: sessions with both never start (session-facts.ts).
+  // Git Bash shares memory between its processes in a way the sandbox refuses on many computers: sessions with both never start (session-facts.ts).
   if (shell.name === "bash" && shell.sandbox) throw new Error("Git Bash cannot run in the sandbox.");
   if (shell.name === "bash") return { argv: [shell.program, "-c", command] };
   const lines = (command + "\n\n").split(/\r\n|\r|\n/).map(singleQuoted).join(",");

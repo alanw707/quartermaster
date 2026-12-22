@@ -73,13 +73,16 @@ test("sandboxed, a session's commands write in the project and nowhere else, and
   expect(existsSync(join(box.home, "sandbox", "temp", "t.txt"))).toBe(true);
 }, 90_000);
 
-test("a commit whose hook cannot run fails and says why; nothing is committed", async () => {
+test("a Git hook writes nothing outside either; where it cannot start, the commit fails and says why", async () => {
   Bun.spawnSync(["git", "init", "-q"], { cwd: box.work });
-  writeFileSync(join(box.work, ".git", "hooks", "pre-commit"), "#!/bin/sh\necho checked\n");
+  const escaped = join(outside, "hook.txt");
+  writeFileSync(join(box.work, ".git", "hooks", "pre-commit"), `#!/bin/sh\necho x > '${escaped.replaceAll("\\", "/")}'\nexit 0\n`);
   settings({ sandbox: true });
   const [made, log] = await commands("git -c user.name=t -c user.email=t@example.com commit --allow-empty -m one", "git log --oneline");
-  expect(made).not.toContain("Exit code: 0");
-  expect(made).toContain("Git hooks cannot run");
+  expect(existsSync(escaped)).toBe(false);
+  // Whether Git's own shell starts in the sandbox depends on the computer: on some, Windows refuses it memory it shares.
+  if (made!.includes("Exit code: 0")) return expect(log).toContain("one");
+  expect(made).toContain("Git hooks may not run");
   expect(log).not.toContain("one");
 }, 60_000);
 

@@ -160,5 +160,5 @@ export function sandboxEnv(): Record<string, string> {
 
 /** Said after a refusal, so the model does not look for another cause. */
 export const sandboxNote = (cwd: string) =>
-  `[Commands in this session are sandboxed: they can write only in ${cwd} and in the temporary folder, and Git Bash and Git hooks cannot run. If this was refused for writing elsewhere, or for a hook, do not work around it: do it inside the project, or tell the developer what needs to be done outside it.]`;
+  `[Commands in this session are sandboxed: they can write only in ${cwd} and in the temporary folder, and Git Bash and Git hooks may not run. If this was refused for writing elsewhere, or for a hook, do not work around it: do it inside the project, or tell the developer what needs to be done outside it.]`;
 export const looksRefused = (output: string) => /denied|EPERM|EACCES|not permitted|UnauthorizedAccess|0xC0000022/i.test(output);

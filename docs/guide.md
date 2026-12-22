@@ -310,7 +310,7 @@ What to expect:
 
 - The first command in a project waits while its folder is set up: about 10 seconds for 30,000 files. This changes the folder's Windows permissions, not its files. `qm sandbox` lists the folders set up, and `qm sandbox close <folder>` or `qm sandbox close --all` undoes it.
 - Package managers use caches of their own in `.quartermaster\sandbox`, so the first install downloads again.
-- Git Bash can't run in it, so neither can Git hooks: a commit in a repository with hooks fails. Commit it yourself, or leave the sandbox off there.
+- Git Bash can't be the shell with it. Git hooks run through Git Bash too, and on some computers they can't start: a commit in a repository with hooks then fails. Commit it yourself, or leave the sandbox off there.
 - It won't work in a whole drive or a folder that holds your user folder, Windows or your programs. The command is then refused, never run without the sandbox.
 
 ### Web search
