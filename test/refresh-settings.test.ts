@@ -34,9 +34,12 @@ test("Settings refresh removes disabled commands and model listings from open ch
     expect(await commands()).toContain("to-remove");
     await openSettingsPage(page, "Settings");
     await page.locator(".settings-sections").getByRole("button", { name: "Skills", exact: true }).click();
+    // The page has read its settings before the file is written over: a half-written one is an error it stays on.
+    const refresh = page.getByRole("button", { name: "Refresh skills" });
+    await refresh.waitFor({ timeout: 20_000 });
     await Bun.write(`${box.home}/config.json`, JSON.stringify({ skills: { off: ["to-remove"] } }));
     await Bun.write(`${box.home}/skills/manual-only/SKILL.md`, "---\nname: manual-only\ndescription: A manual command\ndisable-model-invocation: true\n---\nBody");
-    await page.getByRole("button", { name: "Refresh skills" }).click();
+    await refresh.click();
     await page.locator('[aria-label="Skill to-remove"][aria-checked="false"]').waitFor();
     await link.click();
     await input.waitFor();
