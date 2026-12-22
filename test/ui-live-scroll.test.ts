@@ -406,6 +406,7 @@ test("work shows as motion, not words: the running line shimmers and the message
   await page.getByRole("button", { name: "Allow", exact: true }).waitFor();
   expect(await motion()).toEqual(["none", "none"]);
   expect(await page.locator(".working-line .work-detail").evaluate((el) => el.getBoundingClientRect().width > 1)).toBe(true);
+  expect(await page.locator(".working-line").textContent()).toMatch(/^Waiting for your answer \d+s/);
 
   await page.getByRole("button", { name: "Allow", exact: true }).click();
   await page.locator(".card[data-running]").waitFor();
