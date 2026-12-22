@@ -607,11 +607,11 @@ function WorkingLine({ session }: { session: LiveSession }) {
   const doing = waits ? ` · ${waits.what}${waits.since === undefined ? "" : ` for ${elapsed(now - waits.since)}`}` : "";
   return (
     <div class="working-line" aria-live="off">
-      <strong class="activity">
+      <strong class="activity" title={`Working${doing}`}>
         <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true">
           <circle cx="10" cy="10" r="7.5" opacity=".22" />
           <path d="M10 2.5a7.5 7.5 0 0 1 7.5 7.5" stroke-linecap="round" />
-        </svg>Working{start !== undefined && <span class="work-time">{` ${elapsed(now - start)}`}</span>}</strong>
+        </svg><span class="work-word">Working</span>{start !== undefined && <span class="work-time">{` ${elapsed(now - start)}`}</span>}</strong>
       {doing && <span class="work-detail" title={doing.slice(3)}>{doing}</span>}
       {figures}
     </div>
