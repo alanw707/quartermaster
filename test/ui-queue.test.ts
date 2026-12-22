@@ -192,6 +192,8 @@ for (const accepted of [true, false]) {
 }
 
 test("Queue waits but Steer reaches the model while the original shell is still running", async () => {
+  // Output under the command as it runs: what this waits for.
+  await Bun.write(box.home + "/config.json", JSON.stringify({ desktop: { autoCollapseOutput: false } }));
   fake.script(
     { chunks: [], toolUse: { id: "watch", name: "shell", input: { command: "echo watching; Start-Sleep 20", timeout: 60 } } },
     { chunks: ["Changed direction."] },
