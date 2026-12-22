@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
-import { discardSpareShells, shellInvocation, startShell } from "../src/shell-invocation.ts";
+import { discardSpareShells, shellInvocation, spareShell, startShell, warmShell } from "../src/shell-invocation.ts";
 import { chooseShell } from "../src/tools/shell.ts";
 import { eventually, sandbox, serve, type Sandbox, type Served } from "./harness.ts";
 
@@ -91,6 +91,21 @@ test("in a slow spell several shells are kept ready, so commands one after anoth
   // Less than one start each: the system may hold a new qm.exe up for longer than the delay.
   for (const wait of waits.slice(1)) expect(wait).toBeLessThan(DELAY);
 }, 60_000);
+
+test("shells stopped while their start is held up start no others", async () => {
+  process.env.QM_SHELL_START_DELAY_MS = "2500";
+  process.env.QM_SHELL_WARMUP = "1";
+  try {
+    core = await serve(box);
+    warmShell(chooseShell("powershell")!);
+    await discardSpareShells();
+    await Bun.sleep(1500);
+    expect(await spareShell()).toBeUndefined();
+  } finally {
+    delete process.env.QM_SHELL_START_DELAY_MS;
+    process.env.QM_SHELL_WARMUP = "0";
+  }
+});
 
 test("commands started at the same moment each end, with their own output", async () => {
   const shell = chooseShell("powershell")!;

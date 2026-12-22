@@ -76,7 +76,7 @@ const POWERSHELL_TRAILER = [
  * (`discardSpareShells`) and when the process exits; one left behind by a crash
  * reads the end of its stdin once the pipe closes and exits without running anything.
  */
-type Spare = { key: string; process: Promise<ShellProcess>; timer?: ReturnType<typeof setTimeout> };
+type Spare = { key: string; process: Promise<ShellProcess>; timer?: ReturnType<typeof setTimeout>; late?: ReturnType<typeof setTimeout> };
 /** The PowerShells waiting, oldest first. */
 let spares: Spare[] = [];
 /** How long a spare waits for a command before it is stopped. */
@@ -110,6 +110,8 @@ const moveInto = (cwd: string) =>
 
 async function stopSpare(stopped: Spare): Promise<void> {
   clearTimeout(stopped.timer);
+  // Not wanted any more: its slow start asks for no others.
+  clearTimeout(stopped.late);
   try {
     const process = await stopped.process;
     waitingPids.delete(process.pid);
@@ -141,12 +143,17 @@ function prepareSpare(argv: string[], env: Record<string, string | undefined>, k
     // A spare never keeps the process alive.
     process.hold(false);
     noteStart(process.startMs);
-    // Held up: more are started at once, not only when the first command comes.
-    if (spares.includes(made)) prepareSpares(argv, env, key);
     return process;
   });
   const made: Spare = { key, process: started };
   spares.push(made);
+  // Still starting after a second: it is held up, and more are started now, not once it is ready, which may be too late.
+  made.late = setTimeout(() => {
+    noteStart(SLOW_START_MS);
+    prepareSpares(argv, env, key);
+  }, SLOW_START_MS);
+  (made.late as { unref?: () => void }).unref?.();
+  void started.catch(() => {}).then(() => clearTimeout(made.late));
   // One that cannot start is forgotten: the next command starts its own, and says why it cannot.
   started.catch(() => { spares = spares.filter((each) => each !== made); });
   made.timer = setTimeout(() => discard(made), SPARE_IDLE_MS);
