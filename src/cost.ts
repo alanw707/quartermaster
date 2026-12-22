@@ -179,6 +179,8 @@ export type TurnUsage = {
   price: AppliedPrice | null;
   /** Null when the price is unknown. Never zero as a stand-in. */
   cost: Cost | null;
+  /** Set when it is no turn but a request made after one for its own purpose (`suggestion`, ADR-0033): `turn` is the turn it followed. */
+  aside?: string;
   /** Present, and true, when the turn's cost is notional (the provider's table says so). */
   notional?: true;
   /** Context in use after the turn's last request, and the model's limit when known. */
@@ -290,7 +292,7 @@ export function sessionTotal(turns: readonly TurnUsage[]): SessionTotal {
   const unknownTurns: UnknownTurns = {};
   for (const turn of responding) if (!turn.cost) unknownTurns[turn.provider] = (unknownTurns[turn.provider] ?? 0) + 1;
   return {
-    turns: turns.length,
+    turns: turns.filter((turn) => !turn.aside).length,
     responded: responding.length,
     tokens,
     cost,
@@ -554,11 +556,11 @@ export class UsageMeter {
     };
   }
 
-  /** Close the turn and return its figures, ready to be recorded and printed. */
-  endTurn(): TurnUsage {
+  /** Close the turn and return its figures, ready to be recorded and printed. `aside`: it was no turn, but a request after one. */
+  endTurn(aside?: string): TurnUsage {
     const turn = this.current ?? { tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, requests: 0, countedLocally: false, cacheUnreported: false };
     this.current = undefined;
-    const usage = this.usageOf(turn);
+    const usage = aside ? { ...this.usageOf(turn), turn: this.turnsDone, aside } : this.usageOf(turn);
     this.turns.push(usage);
     return usage;
   }
@@ -573,9 +575,14 @@ export class UsageMeter {
     return this.usageOf({ ...turn, tokens: { ...turn.tokens } });
   }
 
+  /** Turns closed, not counting requests made after one. */
+  private get turnsDone(): number {
+    return this.turns.filter((turn) => !turn.aside).length;
+  }
+
   private usageOf(turn: { tokens: Tokens; requests: number; countedLocally: boolean; cacheUnreported: boolean }): TurnUsage {
     return {
-      turn: this.turns.length + 1,
+      turn: this.turnsDone + 1,
       provider: this.options.provider,
       model: this.options.model,
       requests: turn.requests,

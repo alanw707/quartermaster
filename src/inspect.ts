@@ -69,14 +69,15 @@ function placements(events: readonly SessionEvent[]): Placement[] {
       if (event.cacheReported === false) cacheUnreported.add(usageTurn(event, done));
       current = undefined;
     } else if (event.type === "request") {
-      current = { event, index: Number(event.index), turn, failed: false, retry: false, response: undefined, responseTime: undefined, cacheReported: true };
+      // A suggestion follows the turn it is about: it starts no new one.
+      current = { event, index: Number(event.index), turn: event.purpose === "suggestion" ? Math.max(1, done) : turn, failed: false, retry: false, response: undefined, responseTime: undefined, cacheReported: true };
       placed.push(current);
     } else if (event.type === "request_failed") {
       failed.add(Number(event.request));
     } else if (event.type === "request_retry" && event.waitFrom !== "renewed-token") {
       retried.add(Number(event.request));
-    } else if (event.type === "web_search" && current?.event.purpose === "web_search") {
-      // A search's own reply, which is no message of the conversation (ADR-0031).
+    } else if ((event.type === "web_search" || event.type === "suggestion") && current?.event.purpose === event.type) {
+      // A search's or a suggestion's own reply, which is no message of the conversation (ADR-0031).
       current.response = event.message as Record<string, any>;
       current.responseTime = event.time;
       if (current.response?.stopReason === "aborted") current.interruption = "interrupted";
