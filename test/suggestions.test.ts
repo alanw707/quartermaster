@@ -28,7 +28,7 @@ const of = (type: string) => record().filter((e) => e.type === type) as any[];
 const SUGGESTS = "Developer's last message";
 
 async function start(): Promise<string> {
-  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url, QM_SUGGESTIONS: "1" });
   return ((await (await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "yolo" })).json()) as { id: string }).id;
 }
 async function turn(id: string, text: string, turns: number): Promise<void> {

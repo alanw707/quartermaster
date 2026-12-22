@@ -868,7 +868,8 @@ export class LiveSession {
   /** What the developer is likely to send next (ADR-0033); undefined while anything runs or waits, or when it is off. */
   suggestion(): Promise<string | undefined> {
     const idle = !this.running && !this.ended && !this.handoff && !this.session.handoffDue && !this.session.pendingGate && !this.studio.stageWaiting;
-    if (!idle || !loadSettings().settings.desktop.suggestions) return Promise.resolve(undefined);
+    // `QM_SUGGESTIONS=0` leaves them out, as the tests do: most count a session's requests.
+    if (!idle || process.env.QM_SUGGESTIONS === "0" || !loadSettings().settings.desktop.suggestions) return Promise.resolve(undefined);
     const turn = this.session.turnCount;
     if (this.suggested?.turn !== turn) this.suggested = { turn, text: this.session.suggest().catch(() => undefined) };
     return this.suggested.text;
