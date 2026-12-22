@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { chromium } from "playwright-core";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
-import { discardSpareShells, shellInvocation, spareShell, startShell, warmShell } from "../src/shell-invocation.ts";
+import { discardSpareShells, releaseShells, shellInvocation, spareShell, startShell, warmShell } from "../src/shell-invocation.ts";
 import { chooseShell } from "../src/tools/shell.ts";
 import { eventually, sandbox, serve, type Sandbox, type Served } from "./harness.ts";
 
@@ -78,6 +79,55 @@ test("a shell is started with the turn, so its start is over by the first comman
   expect(secondsOf()).toBeLessThan(DELAY / 1000);
 });
 
+test("a shell is started while the message is written, so the first command is quick even when the model answers at once", async () => {
+  const id = await start({ QM_SHELL_WARMUP: "1" });
+  fake.script(shellCall, { chunks: ["Done."] });
+  expect((await post("/api/shell/ready", { cwd: box.work })).status).toBe(202);
+  // The developer types. The system may hold a new qm.exe up for longer than the delay.
+  await Bun.sleep(DELAY * 3);
+  await post(`/api/sessions/${id}/messages`, { text: "run it" });
+  await eventually("the turn", () => events().some((e) => e.type === "turn_usage"), { timeout: 25_000 });
+  expect(secondsOf()).toBeLessThan(DELAY / 2000);
+}, 40_000);
+
+test("typing in the app asks for the shell", async () => {
+  const id = await start({ QM_SHELL_WARMUP: "0" });
+  const browser = await chromium.launch({ channel: "msedge" });
+  try {
+    const page = await browser.newPage();
+    const asked: unknown[] = [];
+    page.on("request", (request) => { if (request.url().endsWith("/api/shell/ready")) asked.push(request.postDataJSON()); });
+    await page.goto(core.open);
+    await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
+    await page.locator("#field-message").pressSequentially("run the tests");
+    await eventually("the shell is asked for", () => asked.length > 0);
+    // Once, not at every key.
+    expect(asked.length).toBe(1);
+  } finally {
+    await browser.close();
+  }
+}, 30_000);
+
+test("a session that ends leaves the shells to the others; the last one stops them", async () => {
+  process.env.QM_SHELL_WARMUP = "1";
+  try {
+    core = await serve(box);
+    const [one, other] = [{}, {}];
+    const shell = chooseShell("powershell")!;
+    warmShell(shell, one);
+    warmShell(shell, other);
+    const waiting = (await spareShell())!;
+    releaseShells(one);
+    expect((await spareShell())?.pid).toBe(waiting.pid);
+    releaseShells(other);
+    expect(await spareShell()).toBeUndefined();
+    await waiting.exited;
+  } finally {
+    process.env.QM_SHELL_WARMUP = "0";
+    await discardSpareShells();
+  }
+}, 30_000);
+
 test("in a slow spell several shells are kept ready, so commands one after another do not each wait for a start", async () => {
   const id = await start({ QM_SHELL_WARMUP: "1" });
   const call = (n: number) => ({ chunks: [], toolUse: { id: `s${n}`, name: "shell", input: { command: `Write-Output ran${n}` } } });
@@ -97,7 +147,7 @@ test("shells stopped while their start is held up start no others", async () => 
   process.env.QM_SHELL_WARMUP = "1";
   try {
     core = await serve(box);
-    warmShell(chooseShell("powershell")!);
+    warmShell(chooseShell("powershell")!, {});
     await discardSpareShells();
     await Bun.sleep(1500);
     expect(await spareShell()).toBeUndefined();

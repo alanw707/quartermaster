@@ -8,6 +8,10 @@ import { ApiError, json, type Router } from "./router.ts";
 import type { SlashCommand } from "./slash-command.ts";
 export type { SlashCommand } from "./slash-command.ts";
 import { WorkflowError } from "../runner.ts";
+import { loadSettings } from "../settings.ts";
+import { warmShell } from "../shell-invocation.ts";
+import { chooseShell } from "../tools/index.ts";
+import { folderProblem } from "./start-api.ts";
 
 /**
  * What the app's composer asks of the core (milestone four, ticket 10):
@@ -22,6 +26,8 @@ import { WorkflowError } from "../runner.ts";
  *                                               404 for an unknown command or a session not running, 409 while a turn
  *                                               runs for a command that waits for it, 400 for an argument to a command
  *                                               that takes none.
+ *   POST /api/shell/ready { cwd? }              a message is being written, so the shell its session will use is started
+ *                                               now, to be ready by the first command (`warmShell`) → 202. Runs nothing.
  *
  * The commands are one list per session (`commandsOf`): the built-in
  * ones, its extensions' (ticket 01), then its skills (ticket 06). The page renders and runs
@@ -201,7 +207,18 @@ export async function matchingFiles(root: string, prefix: string, limit = FILES_
   return ordered.slice(0, limit).map((match) => match.path);
 }
 
+/** The app itself, as a user of the shells kept ready: it stays one until the process exits. */
+const APP = {};
+
 export function addComposerRoutes(router: Router, sessions: LiveSessions): void {
+  router.post("/api/shell/ready", async ({ request }) => {
+    const { cwd } = await body(request);
+    const { settings } = loadSettings(typeof cwd === "string" && !folderProblem(cwd) ? cwd : undefined);
+    const shell = settings.tools.shell ? chooseShell(settings.shell) : undefined;
+    if (shell) warmShell(shell, APP);
+    return json({}, 202);
+  });
+
   router.get("/api/sessions/:id/files", async ({ params, url }) => {
     const live = runningSession(sessions, params.id!);
     return json({ files: live.chatOnly ? [] : await matchingFiles(live.cwd, url.searchParams.get("prefix") ?? "") });

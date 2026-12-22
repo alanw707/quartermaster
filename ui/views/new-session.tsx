@@ -5,6 +5,7 @@ import { api, post } from "../api.ts";
 import { keepFirstMessage, openSession } from "../state/sessions.ts";
 import { messageOf } from "../format.ts";
 import { go, route } from "../state/route.ts";
+import { shellReady } from "../state/shell-ready.ts";
 import { providerTitle } from "../state/providers.ts";
 import { startForm } from "../state/start-settings.ts";
 import { signal, useSignal } from "@preact/signals";
@@ -153,7 +154,8 @@ export function NewSessionView() {
         }}
       >
         {!project?.story && <textarea class="home-question" name="firstMessage" aria-label="What would you like to work on?" placeholder="What would you like to work on?" rows={4} value={firstMessage.value} disabled={starting.value}
-          onInput={e => firstMessage.value = e.currentTarget.value}
+          onFocus={() => shellReady(form.cwd.peek().trim())}
+          onInput={e => { firstMessage.value = e.currentTarget.value; shellReady(form.cwd.peek().trim()); }}
           onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }} />}
         {!project?.story && <SavedDraft id="home" draft={firstMessage} />}
         <StartFields form={form} workIn />

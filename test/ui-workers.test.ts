@@ -105,6 +105,8 @@ test("a worker's prompt is asked in the chief's Exchange, labelled, and answered
   const rows = page.locator(".delegate-workers .worker");
   await page.locator(".delegate-workers .worker.reported", { hasText: "Job 1" }).waitFor();
   const second = page.locator(".delegate-workers .worker", { hasText: "Job 2" });
+  // Worker 1 can report before worker 2, whose worktree is made after it, has a row.
+  await second.waitFor();
   expect(await rows.count()).toBe(2);
   await second.getByRole("button", { name: "Cancel" }).click();
   // Once the delegate call returns, its turn folds away: the row is in the page, if not shown.

@@ -72,8 +72,8 @@ const POWERSHELL_TRAILER = [
  * the command can run anywhere else if it fails. A spare runs one command at
  * most: it is taken out before it is written to. One whose argv or environment
  * differs from the command's is stopped, not used, as is one that has exited.
- * It is stopped after `SPARE_IDLE_MS` unused, when a session ends
- * (`discardSpareShells`) and when the process exits; one left behind by a crash
+ * It is stopped after `SPARE_IDLE_MS` unused, when the last session using them ends
+ * (`releaseShells`) and when the process exits; one left behind by a crash
  * reads the end of its stdin once the pipe closes and exits without running anything.
  */
 type Spare = { key: string; process: Promise<ShellProcess>; timer?: ReturnType<typeof setTimeout>; late?: ReturnType<typeof setTimeout> };
@@ -130,6 +130,13 @@ function prepareSpares(argv: string[], env: Record<string, string | undefined>, 
   while (spares.length < wanted) prepareSpare(argv, env, key);
 }
 
+/** Its idle time starts over. */
+function keepWaiting(one: Spare): void {
+  clearTimeout(one.timer);
+  one.timer = setTimeout(() => discard(one), SPARE_IDLE_MS);
+  (one.timer as { unref?: () => void }).unref?.();
+}
+
 function discard(one: Spare): void {
   spares = spares.filter((each) => each !== one);
   void stopSpare(one);
@@ -156,8 +163,7 @@ function prepareSpare(argv: string[], env: Record<string, string | undefined>, k
   void started.catch(() => {}).then(() => clearTimeout(made.late));
   // One that cannot start is forgotten: the next command starts its own, and says why it cannot.
   started.catch(() => { spares = spares.filter((each) => each !== made); });
-  made.timer = setTimeout(() => discard(made), SPARE_IDLE_MS);
-  (made.timer as { unref?: () => void }).unref?.();
+  keepWaiting(made);
   if (!exitHooked) {
     exitHooked = true;
     process.once("exit", () => {
@@ -183,16 +189,29 @@ export async function spareShell(): Promise<{ pid: number; exited: Promise<numbe
   return spares[0]?.process.catch(() => undefined);
 }
 
+/** Who has asked for a shell to be ready: the spares are shared by every session in this process, so one that ends leaves them to the others. */
+const users = new Set<object>();
+
+/** `user` needs no shell any more. The last one to say so stops those that wait. */
+export function releaseShells(user: object): void {
+  users.delete(user);
+  if (users.size === 0) void discardSpareShells();
+}
+
 /**
- * Have a PowerShell ready before the first command: called as a turn starts, so what its start costs is
- * spent while the model thinks. `QM_SHELL_WARMUP=0` leaves it out (the tests, which start hundreds of sessions).
+ * Have a PowerShell ready before the first command, for `user` until `releaseShells`: called as a turn starts, so
+ * what its start costs is spent while the model thinks, and by the app as soon as a message is being written
+ * (`POST /api/shell/ready`), so it is spent while the developer types. `QM_SHELL_WARMUP=0` leaves it out (the
+ * tests, which start hundreds of sessions).
  */
-export function warmShell(shell: Pick<ShellChoice, "name" | "program">): void {
+export function warmShell(shell: Pick<ShellChoice, "name" | "program">, user: object): void {
+  users.add(user);
   if (process.env.QM_SHELL_WARMUP === "0") return;
   const { argv, stdin } = shellInvocation(shell, "");
   if (stdin === undefined) return;
   const env = { ...process.env };
   prepareSpares(argv, env, spareKey(argv, env));
+  for (const waiting of spares) keepWaiting(waiting);
 }
 
 /** Git Bash, started here: it takes no source on its stdin, and its start is not one that is held up. */
