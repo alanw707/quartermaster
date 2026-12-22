@@ -9,7 +9,7 @@ import { endStatus } from "../state/session-words.ts";
 import { activeShells } from "./terminal.tsx";
 import { drawerOpen } from "../state/drawer.ts";
 import { currentSessionId, go, route } from "../state/route.ts";
-import { sessionName, entryOf, statusWords } from "../state/session-list.ts";
+import { sessionName, shortName, entryOf, statusWords } from "../state/session-list.ts";
 import { closeTab, openSessions, type LiveSession } from "../state/sessions.ts";
 
 export function TabBar() {
@@ -70,7 +70,7 @@ export function TabBar() {
             <option value="" disabled>Open sessions</option>
             {sessions.map(session => (
               <option key={session.id} value={session.id}>
-                {sessionName(session.id, session.session)} · {session.session.model ?? "?"}
+                {sessionName(session.id, session.session)}
               </option>
             ))}
           </select>
@@ -111,7 +111,7 @@ function Tab({ session, selected, focusable, close }: { session: LiveSession; se
   const s = session.session;
   const entry = entryOf(session.id);
   const ended = session.endReason;
-  const title = sessionName(session.id, s);
+  const title = entry ? shortName(entry) : sessionName(session.id, s);
   const state = ended !== undefined ? endStatus(ended) : entry ? statusWords(entry) : session.busy.value ? "running" : "idle";
   // The status dot's colour, as the sidebar shows it.
   const dot = ended !== undefined ? "ended" : entry?.live?.status === "waiting" ? "waiting" : entry?.live?.busy || entry?.live?.background || session.busy.value ? "busy" : "idle";
@@ -125,7 +125,8 @@ function Tab({ session, selected, focusable, close }: { session: LiveSession; se
         onClick={() => { if (!selected) go({ view: "live", id: session.id }); }}
       >
         <span class="tab-title">{title}</span>{" "}
-        <span class="status">{state === "running" ? <><span class="state-word">running · </span>{s.model ?? "?"}</> : <>{state} <span class="model">· {s.model ?? "?"}</span></>}</span>
+        {/* Its dot says idle or running; the words show when there is more to say. */}
+        <span class={`status${state === "running" || state === "idle" ? ` ${state}` : ""}`}>{state}</span>
       </button>
       <button type="button" class="close" tabIndex={focusable ? 0 : -1} aria-label={`Close tab ${title}`} title="Close this tab (the session keeps running)" onClick={() => {
         if (session.draft.peek().length || session.draftImages.peek().length) discard.current?.showModal();

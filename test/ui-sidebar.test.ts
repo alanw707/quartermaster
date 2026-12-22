@@ -395,7 +395,7 @@ test("a session's row is titled by its first message, with its model and its sta
   await page.locator("#app-menu").waitFor();
   await page.keyboard.press("Escape");
   await page.locator("#app-menu").waitFor({ state: "hidden" });
-  expect(await item(past).locator(".item-model").textContent()).toContain("claude-sonnet-4-5");
+  expect(await item(past).textContent()).not.toContain("claude-sonnet-4-5");
   expect(await item(past).locator(".status").textContent()).toBe("ended");
   const started = ((await core!.json("/api/sessions")) as any).sessions.find((s: any) => s.id === past).started as string;
   const local = new Intl.DateTimeFormat("sv-SE", { timeZone: "Pacific/Auckland", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).format(new Date(started));
@@ -403,12 +403,15 @@ test("a session's row is titled by its first message, with its model and its sta
   // Nothing says UTC.
   expect(await page.locator("#sidebar").innerHTML()).not.toContain("UTC");
 
-  // A new session is titled by its model until its first message, then by that message.
+  // A new session is untitled until its first message, then by that message.
   const id = await startByApi();
-  expect(await item(id).locator(".title").textContent()).toBe("claude-sonnet-4-5");
-  fake.script({ chunks: ["Done."] });
+  expect(await item(id).locator(".title").textContent()).toBe("Untitled");
+  // While its first turn still runs, not once that has ended.
+  fake.script({ chunks: ["Do", "ne."], holdLast: true });
   await post(`/api/sessions/${id}/messages`, { text: "tidy the readme\nand the changelog" });
   await item(id).locator(".title", { hasText: "tidy the readme" }).waitFor();
+  expect(await item(id).getAttribute("class")).toContain("busy");
+  fake.release();
   expect(await item(id).locator(".title").textContent()).toBe("tidy the readme");
 }, 30_000);
 

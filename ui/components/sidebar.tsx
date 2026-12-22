@@ -25,7 +25,7 @@ import {
   listKnown,
   statusWords,
   conversationList,
-  sessionName,
+  sessionName, shortName,
   treeByFolder,
   workersWords,
   type ListEntry,
@@ -253,7 +253,7 @@ function Node({ node, current, reveal }: { node: ListNode; current: string | und
 function Item({ entry, current, worker = false }: { entry: ListEntry; current: boolean; worker?: boolean }) {
   const words = statusWords(entry);
   const key = conversationKey(entry);
-  const label = sidebar.value.sessions[key] ?? entry.title ?? entry.model ?? "?";
+  const label = shortName(entry);
   const stamp = localTime(entry.started);
   const compact = stamp.startsWith(localTime(new Date().toISOString()).slice(0, 10))
     ? stamp.slice(11) : stamp.slice(0, 4) === String(new Date().getFullYear()) ? stamp.slice(5, 10) : stamp.split(" ")[0];
@@ -273,11 +273,9 @@ function Item({ entry, current, worker = false }: { entry: ListEntry; current: b
           openListed(entry);
         }}
       >
-        {/* Titled by its first message; until one is sent, by its model. */}
         <span class="status" title={words}>{words}</span>
         <span class="title">{label}</span>
         {entry.live?.writing && <span class="stamp-full">changed files this turn</span>}
-        {entry.title && entry.model && <span class="item-model stamp-full">{` · ${entry.model}`}</span>}
         <span class="when" title={stamp}><span class="stamp-full">{stamp}</span><span aria-hidden="true">{compact}</span></span>
       </a>
       <div class="item-foot">
@@ -288,7 +286,7 @@ function Item({ entry, current, worker = false }: { entry: ListEntry; current: b
             title="Stop and move this session to Trash" onClick={() => askTrash({ chief: entry.id }, sessionName(entry.id))}><TrashIcon /></button>
           : !(entry.status === "interrupted" && !entry.recoverable) && <DeleteControl id={entry.id} onProblem={setProblem} />}
       </div>
-      {current && <span class="touch-meta" aria-hidden="true">{words} · {entry.model} · {stamp}{entry.live?.writing && " · changed files"}</span>}
+      {current && <span class="touch-meta" aria-hidden="true">{words} · {stamp}{entry.live?.writing && " · changed files"}</span>}
       {problem && (
         <p class="error delete-problem" role="alert">
           {problem}

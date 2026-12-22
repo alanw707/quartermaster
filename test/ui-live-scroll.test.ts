@@ -397,7 +397,7 @@ test("work shows as motion, not words: the running line shimmers and the message
   await page.getByLabel("Message").fill("go");
   await page.getByLabel("Message").press("Enter");
   // The words that say it is at work, each at most a pixel wide when motion says it instead.
-  const words = () => page.evaluate(`[".card[data-running] .status", ".working-line .work-word", ".working-line .work-detail", ".tab .state-word"]
+  const words = () => page.evaluate(`[".card[data-running] .status", ".working-line .work-word", ".working-line .work-detail", ".tab .status.running"]
     .map(selector => (document.querySelector(selector)?.getBoundingClientRect().width ?? 0) > 1)`);
   const motion = () => page.evaluate(`[[".card .does", null], [".composer-box", "::before"]]
     .map(([selector, part]) => getComputedStyle(document.querySelector(selector), part).animationName)`);
@@ -410,7 +410,7 @@ test("work shows as motion, not words: the running line shimmers and the message
 
   await page.getByRole("button", { name: "Allow", exact: true }).click();
   await page.locator(".card[data-running]").waitFor();
-  await page.locator(".tab .state-word").waitFor({ state: "attached" });
+  await page.locator(".tab .status.running").waitFor({ state: "attached" });
   expect(await motion()).toEqual(["activity-sweep", "qm-breathe"]);
   expect(await words()).toEqual([false, false, false, false]);
   await page.emulateMedia({ reducedMotion: "reduce" });
