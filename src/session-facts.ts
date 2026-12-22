@@ -190,6 +190,15 @@ export function resolveSessionFacts(
     const source = loaded.sources.shell;
     throw new ConfigError((source === "project" && loaded.files.project) || loaded.files.user, `has a "shell" that ${GIT_BASH_NOT_FOUND}`);
   }
+  // Today's setting, for a continued session too: it is the user's word on what commands may do now (ADR-0035).
+  if (settings.sandbox && shellOn && !chat) {
+    if (shell.name === "bash") {
+      const problem = "that Git Bash cannot run in. Set \"shell\" to \"powershell\", or switch the sandbox off";
+      if (recorded) throw new UnusableRecord(`the session runs its commands in Git Bash, and "sandbox" is on, ${problem}`);
+      throw new ConfigError(loaded.files.user, `has a "sandbox" ${problem}`);
+    }
+    shell = { ...shell, sandbox: true };
+  }
   const toolOutputCap = recorded?.toolOutputCap ?? options.toolOutputCap ?? DEFAULT_TOOL_OUTPUT_CAP;
   // Continuations always keep the recorded choices. Explicit knobs override
   // Maximum defaults. Full is the literal capped baseline, including on replay.

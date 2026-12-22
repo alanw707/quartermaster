@@ -8,6 +8,8 @@
  * inherit each other's pipes, so a finished command's output never ends while the other runs. This one runs a
  * single shell at a time, and shares no handles with qm or with another host.
  */
+import { dlopen, FFIType, ptr } from "bun:ffi";
+
 type Pipe = "stdout" | "stderr";
 export type ToHost =
   | { do: "start"; id: number; argv: string[]; cwd: string; env: Record<string, string | undefined> }
@@ -21,10 +23,36 @@ export type FromHost =
 
 /** The argument that makes `qm` this process. */
 export const SHELL_HOST = "__shell-host";
+/** Its argument for a host whose shells are sandboxed (ADR-0035). */
+export const SANDBOXED = "sandboxed";
+
+/**
+ * Put this process at Windows' low integrity level, for good: every process it starts from then on is at it too,
+ * and can write only where a folder is labelled low (sandbox.ts). Throws when Windows refuses.
+ */
+function lowerIntegrity(): void {
+  const { symbols: kernel } = dlopen("kernel32.dll", { GetCurrentProcess: { args: [], returns: FFIType.ptr }, GetLastError: { args: [], returns: FFIType.u32 } });
+  const { symbols: advapi } = dlopen("advapi32.dll", {
+    OpenProcessToken: { args: [FFIType.ptr, FFIType.u32, FFIType.ptr], returns: FFIType.i32 },
+    SetTokenInformation: { args: [FFIType.u64, FFIType.i32, FFIType.ptr, FFIType.u32], returns: FFIType.i32 },
+  });
+  const [TOKEN_QUERY, TOKEN_ADJUST_DEFAULT, TokenIntegrityLevel, SE_GROUP_INTEGRITY] = [0x8, 0x80, 25, 0x20n];
+  const token = new BigUint64Array(1);
+  if (!advapi.OpenProcessToken(kernel.GetCurrentProcess(), TOKEN_QUERY | TOKEN_ADJUST_DEFAULT, ptr(token))) throw new Error(`Windows error ${kernel.GetLastError()}`);
+  // S-1-16-4096, the low mandatory level.
+  const low = new Uint8Array([1, 1, 0, 0, 0, 0, 0, 16, 0, 0x10, 0, 0]);
+  const label = new BigUint64Array([BigInt(ptr(low)), SE_GROUP_INTEGRITY]);
+  if (!advapi.SetTokenInformation(token[0]!, TokenIntegrityLevel, ptr(label), label.byteLength + low.byteLength)) throw new Error(`Windows error ${kernel.GetLastError()}`);
+}
 
 type Running = { child: Bun.Subprocess<"pipe", "pipe", "pipe">; cancels: Partial<Record<Pipe, () => void>> };
 
-export function runShellHost(): void {
+export function runShellHost(sandboxed: boolean): void {
+  // Unable to be sandboxed, it starts nothing: a command never runs with more rights than it was to have.
+  let refused: string | undefined;
+  if (sandboxed) {
+    try { lowerIntegrity(); } catch (error) { refused = `the sandbox could not be set up (${error instanceof Error ? error.message : String(error)})`; }
+  }
   const running = new Map<number, Running>();
   const tell = (message: FromHost) => void process.send?.(message);
 
@@ -48,6 +76,7 @@ export function runShellHost(): void {
     if (data.do === "start") {
       const { id, argv, cwd, env } = data;
       const asked = performance.now();
+      if (refused) return tell({ id, failed: refused });
       try {
         // Stands in for a start the system holds up (test/shell-start.test.ts).
         const delay = Number(env.QM_SHELL_START_DELAY_MS);
@@ -81,4 +110,4 @@ export function runShellHost(): void {
   process.on("disconnect", () => process.exit(0));
 }
 
-if (import.meta.main && process.argv[2] === SHELL_HOST) runShellHost();
+if (import.meta.main && process.argv[2] === SHELL_HOST) runShellHost(process.argv[3] === SANDBOXED);

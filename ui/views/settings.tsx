@@ -171,7 +171,7 @@ const settingNames: Record<string, string> = {
   "history.summarise": "Deep context compression", "record.requestDeltas": "Smaller session records",
   "budgets.session": "Session budget", "budgets.tree": "Team budget", "budgets.day": "Daily budget", "budgets.month": "Monthly budget",
   "permissionLevel": "Default permissions", "provider": "Default provider", "model": "Default model",
-  "projectFolder": "Default project folder", "tools.web_search": "Web search",
+  "projectFolder": "Default project folder", "sandbox": "Keep commands inside the project", "tools.web_search": "Web search",
 };
 function settingName(key: string) {
   if (settingNames[key]) return settingNames[key]!;
@@ -237,9 +237,9 @@ function SavingsControls({ policy, deep, cwd, onSaved, expand }: {
   </section>;
 }
 
-const everyday = new Set(["desktop.graphics", "desktop.suggestions", "provider", "model", "thinking", "permissionLevel", "projectFolder", "contextPolicy", "handoff.autoContinue", "updates.check"]);
+const everyday = new Set(["desktop.suggestions", "provider", "model", "thinking", "permissionLevel", "projectFolder", "sandbox", "contextPolicy", "handoff.autoContinue", "updates.check"]);
 function settingGroup(key: string) {
-  if (/^(provider$|model$|models\.|thinking$|adaptiveThinking$|desktop\.|permissionLevel$|projectFolder$|shell$|updates\.)/.test(key)) return "Defaults";
+  if (/^(provider$|model$|models\.|thinking$|adaptiveThinking$|desktop\.|permissionLevel$|projectFolder$|sandbox$|shell$|updates\.)/.test(key)) return "Defaults";
   if (/^(context|handoff\.|history\.|memory\.|masking\.|summarisers)/.test(key)) return "Context";
   if (/^(tools\.|code\.|browser\.|search\.|extensions\.|skills\.|mcp\.)/.test(key)) return "Tools";
   if (/^(budgets\.|warnings\.)/.test(key)) return "Limits";
@@ -393,7 +393,7 @@ function General({ cwd, search, setSearch, jump }: { cwd: string; search: string
 }
 
 function optionName(key: string, value: unknown): string {
-  if (key === "desktop.autoCollapseOutput") return value ? "On" : "Off";
+  if (key === "desktop.autoCollapseOutput" || key === "sandbox") return value ? "On" : "Off";
   if (key === "projectFolder" && value === null) return "Quartermaster in your Documents";
   if (key === "desktop.graphics") return value === "smooth" ? "Smooth streaming" : "System default";
   return shown(value);
@@ -407,7 +407,7 @@ function draftOf(row: SettingRow) {
 function Row({ row, cwd, onSaved, hidden, active }: {
   row: SettingRow; cwd: string; onSaved: (view: any) => void; hidden: boolean; active?: string;
 }) {
-  const personal = row.key === "memory.integrity" || row.key === "models.auto" || row.key === "projectFolder" || row.key.startsWith("desktop.");
+  const personal = row.key === "memory.integrity" || row.key === "models.auto" || row.key === "projectFolder" || row.key === "sandbox" || row.key.startsWith("desktop.");
   const [draft, setDraft] = useState(() => draftOf(row));
   const [layer, setLayer] = useState<"user" | "project">(row.source === "project" && cwd ? "project" : "user");
   const [problem, setProblem] = useState<string>();
@@ -489,6 +489,7 @@ function Row({ row, cwd, onSaved, hidden, active }: {
         </div>
         {row.key === "memory.integrity" && <p class="setting-help">Only automatically use locally verified, current memories without conflicts. Verify notes in Memory. Proposals require review, even with auto-apply on. Start a new session to apply.</p>}
         {row.key === "projectFolder" && <p class="setting-help">Where a new session works until you choose a project. Give a full path. The folder is made when a session first starts there.</p>}
+        {row.key === "sandbox" && <p class="setting-help">Windows refuses a command that tries to change files outside the project. It can still read them and go online. The first command in a large project waits some seconds while its folder is set up. Git Bash, and Git hooks, can’t run in it. Applies to sessions you start or continue from now on.</p>}
         {row.key === "adaptiveThinking" && <p class="setting-help">Use one higher supported level for the turn receiving a new required check failure. May cost more. Off stays off.</p>}
         {row.key === "desktop.suggestions" && <p class="setting-help">After a reply, shows a likely next message in the empty message box. Tab uses it. Each one is a small extra request to your model.</p>}
         {row.key === "desktop.autoCollapseOutput" && <p class="setting-help">Click a command to see it and its output. Off, output shows under each command as it runs, and stays.</p>}

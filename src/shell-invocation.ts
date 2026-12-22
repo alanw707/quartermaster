@@ -1,5 +1,6 @@
 import { statSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { openFor, sandboxEnv } from "./sandbox.ts";
 import { startProcess, type ShellProcess } from "./shell-process.ts";
 import type { ShellChoice } from "./tools/shell-types.ts";
 
@@ -10,6 +11,8 @@ export type ShellInvocation = {
   argv: string[];
   /** Source to write to the shell's stdin; undefined for normal inherited/ignored stdin. */
   stdin?: string;
+  /** Run in the sandbox (ADR-0035). */
+  sandbox?: true;
 };
 
 /**
@@ -30,7 +33,9 @@ export type ShellInvocation = {
  * it. Leave a blank line for trailing backticks. Explicit `exit N` still wins.
  * On Windows PowerShell 5.1 a top-level `Write-Error` also prints the script text.
  */
-export function shellInvocation(shell: Pick<ShellChoice, "name" | "program">, command: string): ShellInvocation {
+export function shellInvocation(shell: Pick<ShellChoice, "name" | "program" | "sandbox">, command: string): ShellInvocation {
+  // Git Bash shares memory between its processes in a way the sandbox refuses: sessions with both never start (session-facts.ts).
+  if (shell.name === "bash" && shell.sandbox) throw new Error("Git Bash cannot run in the sandbox.");
   if (shell.name === "bash") return { argv: [shell.program, "-c", command] };
   const lines = (command + "\n\n").split(/\r\n|\r|\n/).map(singleQuoted).join(",");
   // Named blocks allow no loose statements after them. Insert the check just inside the last closing brace.
@@ -44,6 +49,7 @@ export function shellInvocation(shell: Pick<ShellChoice, "name" | "program">, co
   return {
     argv: [shell.program, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "-"],
     stdin: POWERSHELL_PREAMBLE + "\n" + script + "\n",
+    ...(shell.sandbox ? { sandbox: true as const } : {}),
   };
 }
 
@@ -92,7 +98,9 @@ let wanted = 1;
 /** The pids of spares waiting, stopped at once as qm exits. */
 const waitingPids = new Set<number>();
 let exitHooked = false;
-const spareKey = (argv: readonly string[], env: Record<string, string | undefined>) => JSON.stringify([argv, env]);
+const spareKey = (argv: readonly string[], env: Record<string, string | undefined>, sandbox: boolean) => JSON.stringify([argv, env, sandbox]);
+/** The environment as it is now, with the sandbox's own folders in it when it is for that. */
+const environment = (sandbox: boolean): Record<string, string | undefined> => ({ ...process.env, ...(sandbox ? sandboxEnv() : {}) });
 
 /**
  * What a spare runs while it waits: the preamble every invocation starts with, then a parse and a script block
@@ -125,9 +133,9 @@ async function stopSpare(stopped: Spare): Promise<void> {
 }
 
 /** Start PowerShells until as many wait as are wanted, all of one kind. */
-function prepareSpares(argv: string[], env: Record<string, string | undefined>, key: string): void {
+function prepareSpares(argv: string[], env: Record<string, string | undefined>, key: string, sandbox: boolean): void {
   for (const other of spares.filter((each) => each.key !== key)) discard(other);
-  while (spares.length < wanted) prepareSpare(argv, env, key);
+  while (spares.length < wanted) prepareSpare(argv, env, key, sandbox);
 }
 
 /** Its idle time starts over. */
@@ -142,8 +150,8 @@ function discard(one: Spare): void {
   void stopSpare(one);
 }
 
-function prepareSpare(argv: string[], env: Record<string, string | undefined>, key: string): void {
-  const started: Promise<ShellProcess> = startProcess(argv, tmpdir(), env).then((process) => {
+function prepareSpare(argv: string[], env: Record<string, string | undefined>, key: string, sandbox: boolean): void {
+  const started: Promise<ShellProcess> = startProcess(argv, tmpdir(), env, sandbox).then((process) => {
     process.write(SPARE_WARMUP, false);
     waitingPids.add(process.pid);
     void process.exited.catch(() => {}).then(() => waitingPids.delete(process.pid));
@@ -157,7 +165,7 @@ function prepareSpare(argv: string[], env: Record<string, string | undefined>, k
   // Still starting after a second: it is held up, and more are started now, not once it is ready, which may be too late.
   made.late = setTimeout(() => {
     noteStart(SLOW_START_MS);
-    prepareSpares(argv, env, key);
+    prepareSpares(argv, env, key, sandbox);
   }, SLOW_START_MS);
   (made.late as { unref?: () => void }).unref?.();
   void started.catch(() => {}).then(() => clearTimeout(made.late));
@@ -204,13 +212,13 @@ export function releaseShells(user: object): void {
  * (`POST /api/shell/ready`), so it is spent while the developer types. `QM_SHELL_WARMUP=0` leaves it out (the
  * tests, which start hundreds of sessions).
  */
-export function warmShell(shell: Pick<ShellChoice, "name" | "program">, user: object): void {
+export function warmShell(shell: Pick<ShellChoice, "name" | "program" | "sandbox">, user: object): void {
   users.add(user);
   if (process.env.QM_SHELL_WARMUP === "0") return;
-  const { argv, stdin } = shellInvocation(shell, "");
+  const { argv, stdin, sandbox = false } = shellInvocation(shell, "");
   if (stdin === undefined) return;
-  const env = { ...process.env };
-  prepareSpares(argv, env, spareKey(argv, env));
+  const env = environment(sandbox);
+  prepareSpares(argv, env, spareKey(argv, env, sandbox), sandbox);
   for (const waiting of spares) keepWaiting(waiting);
 }
 
@@ -231,13 +239,16 @@ function startDirect(argv: string[], cwd: string, env: Record<string, string | u
  * started. This thread is never blocked by a PowerShell's start (`shell-process.ts`).
  */
 export async function startShell(invocation: ShellInvocation, cwd: string): Promise<ShellProcess> {
-  const env = { ...process.env };
-  if (invocation.stdin === undefined) return startDirect(invocation.argv, cwd, env);
-  return startPowerShell({ argv: invocation.argv, stdin: invocation.stdin }, cwd, env);
+  const { argv, stdin, sandbox = false } = invocation;
+  // The folder is opened first: a command that would find it closed is not started.
+  if (sandbox) await openFor(cwd);
+  const env = environment(sandbox);
+  if (stdin === undefined) return startDirect(argv, cwd, env);
+  return startPowerShell({ argv, stdin }, cwd, env, sandbox);
 }
 
-async function startPowerShell(invocation: Required<ShellInvocation>, cwd: string, env: Record<string, string | undefined>): Promise<ShellProcess> {
-  const key = spareKey(invocation.argv, env);
+async function startPowerShell(invocation: { argv: string[]; stdin: string }, cwd: string, env: Record<string, string | undefined>, sandbox: boolean): Promise<ShellProcess> {
+  const key = spareKey(invocation.argv, env, sandbox);
   let taken: ShellProcess | undefined;
   // A folder that is not there fails as a fresh start fails: it cannot be started there.
   const usable = invocation.stdin.startsWith(POWERSHELL_PREAMBLE + "\n") && statSync(cwd, { throwIfNoEntry: false })?.isDirectory();
@@ -256,10 +267,10 @@ async function startPowerShell(invocation: Required<ShellInvocation>, cwd: strin
       taken = ready;
     }
   }
-  const started = taken ?? (await startProcess(invocation.argv, cwd, env));
+  const started = taken ?? (await startProcess(invocation.argv, cwd, env, sandbox));
   // The spare has run the preamble already: only the move into the folder and the command follow it.
   started.write(taken ? moveInto(cwd) + invocation.stdin.slice(POWERSHELL_PREAMBLE.length + 1) : invocation.stdin, true);
   if (!taken) noteStart(started.startMs);
-  prepareSpares(invocation.argv, env, key);
+  prepareSpares(invocation.argv, env, key, sandbox);
   return started;
 }

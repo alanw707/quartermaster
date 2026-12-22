@@ -13,4 +13,6 @@ export type ShellChoice = {
   recorded: string;
   /** The shell's name for people and the model: "PowerShell" or "Git Bash" (for the system prompt's `{{shell}}`). */
   label: string;
+  /** Commands run in the sandbox (ADR-0035). */
+  sandbox?: true;
 };

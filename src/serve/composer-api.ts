@@ -215,7 +215,7 @@ export function addComposerRoutes(router: Router, sessions: LiveSessions): void 
     const { cwd } = await body(request);
     const { settings } = loadSettings(typeof cwd === "string" && !folderProblem(cwd) ? cwd : undefined);
     const shell = settings.tools.shell ? chooseShell(settings.shell) : undefined;
-    if (shell) warmShell(shell, APP);
+    if (shell && !(settings.sandbox && shell.name === "bash")) warmShell(settings.sandbox ? { ...shell, sandbox: true } : shell, APP);
     return json({}, 202);
   });
 

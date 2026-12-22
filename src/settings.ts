@@ -56,6 +56,8 @@ export type Settings = {
   thinking: ThinkingSetting;
   /** Allow one step more reasoning on the turn receiving a new required failure. */
   adaptiveThinking: boolean;
+  /** Commands can write only in the project (ADR-0035). Windows, with PowerShell. */
+  sandbox: boolean;
   /** The permission level a session starts with when none is chosen. */
   permissionLevel: PermissionLevel;
   /** The folder a session works in when no project is chosen, a full path; null for `Quartermaster` in Documents (project-home.ts). */
@@ -185,6 +187,7 @@ export const DEFAULT_SETTINGS: Settings = {
   permissionLevel: DEFAULT_PERMISSION_LEVEL,
   projectFolder: null,
   shell: "powershell",
+  sandbox: false,
   // The built-in extensions' core tools are promoted here (tickets 07 and 09 add theirs): the task list's `tasks`.
   tools: { read: true, write: true, edit: true, shell: true, grep: true, find: true, ls: true, result_search: false, web_search: true, interface: "default", core: ["tasks"], lookup: [] },
   search: { gitignore: true },
@@ -241,6 +244,7 @@ const SCHEMA = {
   thinking: (v) => (isThinkingSetting(v) ? undefined : `is not a thinking level (${THINKING_LEVELS.join(", ")})`),
   permissionLevel: (v) => (typeof v === "string" && isPermissionLevel(v) ? undefined : `is not a permission level (${PERMISSION_LEVELS.join(", ")})`),
   projectFolder: (v) => (v === null || (typeof v === "string" && isAbsolute(v)) ? undefined : "is not the full path of a folder, or null for Quartermaster in your Documents"),
+  sandbox: boolean,
   shell: (v) => (typeof v === "string" && (SHELLS as string[]).includes(v) ? undefined : `is not a shell (${SHELLS.join(", ")})`),
   tools: {
     ...(Object.fromEntries(TOOL_NAMES.map((name) => [name, boolean])) as Record<ToolName, Check>),
@@ -442,6 +446,7 @@ const USER_ONLY = new Map([
   ...Object.keys(APPEARANCE_SCHEMA).map((key) => [`desktop.appearance.${key}`, "Choose your appearance"] as [string, string]),
   ["models.auto", "Approve automatic routing"],
   ["projectFolder", "Choose the default project folder"],
+  ["sandbox", "Choose the sandbox"],
 ]);
 
 /** One policy for project config on disk (notice) and Settings saves (refusal). */

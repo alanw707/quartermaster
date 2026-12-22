@@ -75,6 +75,8 @@ const USAGE = `qm, the Quartermaster command line
   qm serve [--port <n>]                    run the core for the desktop app on 127.0.0.1 until stdin closes
   qm update                                update Quartermaster when it was installed with npm install -g (the app
                                            must be closed); --check only says whether a newer version is out
+  qm sandbox                               list the folders opened to sandboxed commands
+  qm sandbox close <folder> | --all        close one, or all, to them again; its files stay as they are
   qm memory reindex                        rebuild the memory index (QM_HOME's index.db) from the memory files and
                                            session records, for the current folder's project
 `;
@@ -99,6 +101,28 @@ const COMMANDS = new Map<string, Command>([
     },
   ],
   ["update", async (args) => process.exit(await (await import("./update-cli.ts")).updateCommand(args))],
+  [
+    "sandbox",
+    async (args) => {
+      const { closeFolder, openedFolders, SandboxError } = await import("./sandbox.ts");
+      const [action, target] = args;
+      if (action === undefined) {
+        const opened = openedFolders();
+        return console.log(opened.length ? opened.map((each) => each.folder).join("\n") : "No folder is open to sandboxed commands.");
+      }
+      if (action !== "close" || !target || args.length > 2) fail("usage: qm sandbox [close <folder> | close --all]");
+      try {
+        const folders = target === "--all" ? openedFolders().map((each) => each.folder) : [target];
+        for (const folder of folders) {
+          if (!(await closeFolder(folder))) fail(`${folder} is not open to sandboxed commands`);
+          console.log(`Closed ${folder}`);
+        }
+      } catch (error) {
+        if (error instanceof SandboxError) fail(error.message);
+        throw error;
+      }
+    },
+  ],
   ["license", () => console.log(license.trim())],
   ["version", () => console.log(versionLine())],
   ["--version", () => console.log(versionLine())],
@@ -273,7 +297,7 @@ const COMMANDS = new Map<string, Command>([
 const [command, ...rest] = process.argv.slice(2);
 // Not a command for people: qm starting its shells in a process of their own (shell-host.ts).
 if (command === "__shell-host") {
-  (await import("./shell-host.ts")).runShellHost();
+  (await import("./shell-host.ts")).runShellHost(rest[0] === "sandboxed");
   // It serves until qm lets go of it.
   await new Promise(() => {});
 }
