@@ -4,6 +4,7 @@ import type { ShellName } from "../settings.ts";
 import type { ToolContext, UndescribedTool } from "./context.ts";
 import { findGitBash } from "./git-bash.ts";
 import { MAX_JOBS, type Jobs } from "./job.ts";
+import { looksRefused, sandboxNote } from "../sandbox.ts";
 import { shellInvocation, startShell } from "../shell-invocation.ts";
 import type { ShellChoice } from "./shell-types.ts";
 import { DEFAULT_SHELL_TIMEOUT, MAX_SHELL_TIMEOUT } from "./shell-limits.ts";
@@ -313,6 +314,7 @@ export function shellTool(context: ToolContext, shell: ShellChoice, timing: Shel
         let text = report(`Exit code: ${exitCode}`, stdout.text(), stderr.text());
         const advice = retries.finished(command, exitCode);
         if (advice) text = advice + "\n" + text;
+        if (shell.sandbox && exitCode !== 0 && looksRefused(stdout.text() + stderr.text())) text += `\n\n${sandboxNote(context.cwd)}`;
         if (!closed) text += "\n\n[A process this command started is still running and holds the output open. The shell itself has exited; later output is not shown.]";
         return { content: [{ type: "text", text }], details: { exitCode } };
       } finally {

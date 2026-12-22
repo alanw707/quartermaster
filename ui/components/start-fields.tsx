@@ -65,7 +65,7 @@ export function StartFields({ form, workIn = false }: { form: StartForm; workIn?
       {workIn && <WorkPlace form={form} />}
       {workIn && <WorkInChoice form={form} />}
       {/* The level is the settings', not a choice here (ADR-0032); what it means is said before anything starts. */}
-      <p class="field" id="start-permissions"><span class="muted">{LEVEL_LINE[form.permissionLevel.value]}</span></p>
+      <p class="field" id="start-permissions"><span class="muted">{LEVEL_LINE[form.permissionLevel.value]}{form.sandbox.value && " Commands can change files only in the project."}</span></p>
     </>
   );
 }

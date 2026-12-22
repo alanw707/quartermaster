@@ -81,7 +81,7 @@ Settings come in three layers, the later winning key by key: the built-in defaul
 
 `qm run` uses `provider`, `model` and `permissionLevel` when their flags are left out; a flag always wins, and a provider named by flag does not take another provider's default model. `qm config` prints every setting a session in the current folder would get, with its source (`default`, `user` or `project`). `shell` is `powershell` (PowerShell 7 when installed, else Windows PowerShell) or `bash` (Git Bash, found through Git for Windows; set `QM_GIT_BASH` to its `bash.exe` if it is somewhere unusual). `tools` turns any built-in tool off; the set is fixed when a session starts. Extension tools are not sent to the model in full: they sit behind a lookup, which the model searches with `tool_search` and calls through `use_tool` (ADR-0014), and permissions apply to the tool `use_tool` calls, by its own name. `tools.core` lists tools to send in full instead, and `tools.lookup` built-in tools to put behind the lookup. The search tools `grep`, `find` and `ls` only read inside the session's folder, never ask permission (nor does `tool_search`), and skip what `.gitignore` files ignore unless `search.gitignore` is false (`.git` is skipped always). A key Quartermaster does not know is kept and warned about; a file that is not valid JSON is an error naming the file, line and column.
 
-**Project limits.** A project can lower `permissionLevel` but cannot raise it above your user setting (default `yolo`), enable `retro.autoApply` unless you already did, or weaken or replace a hard budget. Only user settings control `projectFolder`, `memory.integrity`, `desktop.autoCollapseOutput`, `desktop.suggestions`, `desktop.graphics` and `models.auto`. If you configured Auto and pinned a model, the project cannot override that pin. `qm config` notes ignored values; Settings refuses to save them at the project layer.
+**Project limits.** A project can lower `permissionLevel` but cannot raise it above your user setting (default `yolo`), enable `retro.autoApply` unless you already did, or weaken or replace a hard budget. Only user settings control `projectFolder`, `memory.integrity`, `desktop.autoCollapseOutput`, `desktop.suggestions`, `desktop.graphics`, `sandbox` and `models.auto`. If you configured Auto and pinned a model, the project cannot override that pin. `qm config` notes ignored values; Settings refuses to save them at the project layer.
 
 **Permissions.** By default the agent edits files and runs commands without asking (`yolo`), with your Windows account's permissions and no sandbox. To be asked first, set `"permissionLevel": "ask"` in your `config.json` (edits and commands ask) or `"allow-edits"` (only commands ask), or pass `--permissions` to `qm run`. A level you set stays in effect. The app has no picker for it.
 
@@ -295,6 +295,23 @@ Each suggestion is a small extra request to your model, holding only the end of 
 Each command is one line saying what it does, in the model's words, such as **Run the tests**. Click it to see the command and its output, or press **Ctrl+O** to open every one. When the model gives no summary, the line shows the command. A permission prompt always shows the command itself.
 
 To see output under each command as it runs, switch off **Keep command output closed** in Settings, or set `"desktop": { "autoCollapseOutput": false }`.
+
+### Keep commands inside the project
+
+By default a command can change any file you can. Switch on **Keep commands inside the project** in Settings, or set `"sandbox": true` in your user `config.json`, and Windows refuses a command that tries to change anything outside the project folder. It needs no administrator rights and no cloud service, and nothing asks you for permission. It applies to sessions you start or continue from then on: their commands, background jobs, checks and worktree setup.
+
+It guards against mistakes. It is not a wall against a program that means harm:
+
+- Commands can still read your other files and go online.
+- They can change anything in the project, including scripts and Git settings that run outside the sandbox later.
+- MCP servers, extensions, the language server and the app's own Terminal are not in it.
+
+What to expect:
+
+- The first command in a project waits while its folder is set up: about 10 seconds for 30,000 files. This changes the folder's Windows permissions, not its files. `qm sandbox` lists the folders set up, and `qm sandbox close <folder>` or `qm sandbox close --all` undoes it.
+- Package managers use caches of their own in `.quartermaster\sandbox`, so the first install downloads again.
+- Git Bash can't be the shell with it. Git hooks run through Git Bash too, and on some computers they can't start: a commit in a repository with hooks then fails. Commit it yourself, or leave the sandbox off there.
+- It won't work in a whole drive or a folder that holds your user folder, Windows or your programs. The command is then refused, never run without the sandbox.
 
 ### Web search
 

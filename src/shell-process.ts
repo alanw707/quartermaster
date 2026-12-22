@@ -1,4 +1,4 @@
-import { SHELL_HOST, type FromHost, type ToHost } from "./shell-host.ts";
+import { SANDBOXED, SHELL_HOST, type FromHost, type ToHost } from "./shell-host.ts";
 import { COMPILED } from "./version.ts";
 
 /** A running shell, as the tools use it. */
@@ -19,19 +19,21 @@ export type ShellProcess = {
 };
 
 type Entry = { held: boolean; hear(message: FromHost): void; fail(error: Error): void };
-type Host = { child: Bun.Subprocess; entries: Map<number, Entry> };
-/** Hosts with no shell of their own just now, kept for the next: they end when qm does. */
-const idle: Host[] = [];
+type Host = { child: Bun.Subprocess; entries: Map<number, Entry>; idle: Host[] };
+/** Hosts with no shell of their own just now, kept for the next: they end when qm does. A sandboxed one stays so, and serves only such shells. */
+const plain: Host[] = [];
+const sandboxed: Host[] = [];
 /** The idle hosts kept: more were needed only for a burst. */
 const IDLE_HOSTS = 3;
 let ids = 0;
 
 /** A host for one shell. Each has its own, so a start the system holds up delays no other's start or output. */
-function freeHost(): Host {
+function freeHost(sandbox: boolean): Host {
+  const idle = sandbox ? sandboxed : plain;
   const kept = idle.pop();
   if (kept) return kept;
   const entries = new Map<number, Entry>();
-  const argv = COMPILED ? [process.execPath, SHELL_HOST] : [process.execPath, `${import.meta.dir}/shell-host.ts`, SHELL_HOST];
+  const argv = [process.execPath, ...(COMPILED ? [] : [`${import.meta.dir}/shell-host.ts`]), SHELL_HOST, ...(sandbox ? [SANDBOXED] : [])];
   const child = Bun.spawn(argv, {
     env: { ...process.env },
     stdin: "ignore", stdout: "ignore", stderr: "ignore",
@@ -39,7 +41,7 @@ function freeHost(): Host {
     serialization: "advanced",
     ipc: (message: FromHost) => entries.get(message.id)?.hear(message),
   });
-  const made = { child, entries };
+  const made: Host = { child, entries, idle };
   child.unref();
   void child.exited.then(() => {
     const at = idle.indexOf(made);
@@ -50,19 +52,19 @@ function freeHost(): Host {
   return made;
 }
 
-/** Start `argv` in `cwd` without blocking qm. Rejects when it cannot be started. */
-export function startProcess(argv: string[], cwd: string, env: Record<string, string | undefined>): Promise<ShellProcess> {
+/** Start `argv` in `cwd` without blocking qm, in the sandbox or not. Rejects when it cannot be started so. */
+export function startProcess(argv: string[], cwd: string, env: Record<string, string | undefined>, sandbox = false): Promise<ShellProcess> {
   const start = Promise.withResolvers<ShellProcess>();
   const exit = Promise.withResolvers<number>();
   // Heard by whoever holds the process; a start that failed has told its caller already.
   exit.promise.catch(() => {});
   let own: Host;
   try {
-    own = freeHost();
+    own = freeHost(sandbox);
   } catch (error) {
     return Promise.reject(error);
   }
-  const { child, entries } = own;
+  const { child, entries, idle } = own;
   const id = ++ids;
   const send = (message: ToHost) => {
     try { child.send(message); } catch { /* the host has gone: its end fails every entry */ }

@@ -50,6 +50,8 @@ export class StartForm {
   readonly defaultFolder = signal("");
   /** The settings' level, or the old session's in a Handoff: shown, never chosen here (ADR-0032). */
   readonly permissionLevel = signal("ask");
+  /** Whether commands run in the sandbox, by the user's settings. */
+  readonly sandbox = signal(false);
   /**
    * The thinking level asked for: the settings', or the one picked by hand. Kept apart from the level in
    * effect, so a model that cannot think that hard does not lose it for the next model picked.
@@ -112,7 +114,7 @@ export class StartForm {
    */
   async applyDefaults(cwd?: string): Promise<void> {
     const request = ++this.defaultsRequest;
-    let defaults: { provider: string | null; model: string | null; permissionLevel: string; thinking?: string; projectFolder?: string };
+    let defaults: { provider: string | null; model: string | null; permissionLevel: string; sandbox?: boolean; thinking?: string; projectFolder?: string };
     try {
       defaults = await api(`/api/start-defaults${cwd ? `?cwd=${encodeURIComponent(cwd)}` : ""}`);
     } catch (error) {
@@ -122,6 +124,7 @@ export class StartForm {
     if (defaults.projectFolder) this.defaultFolder.value = defaults.projectFolder;
     if (request !== this.defaultsRequest || (cwd ?? "") !== this.cwd.value.trim()) return;
     this.permissionLevel.value = defaults.permissionLevel;
+    this.sandbox.value = defaults.sandbox === true;
     if (!this.touched.thinking) this.wantedThinking.value = defaults.thinking && THINKING_ORDER.includes(defaults.thinking) ? defaults.thinking : "medium";
     if (this.touched.model || !defaults.provider || !this.providers.includes(defaults.provider)) return;
     if (defaults.provider === this.provider.value && (!defaults.model || defaults.model === this.model.value)) return;
@@ -239,6 +242,7 @@ export async function startForm(problem: Problem, defaults?: StartSettings): Pro
     form.permissionLevel.value = defaults.permissionLevel;
     // The thinking level is the folder's settings': a Handoff carries none of its own.
     const settings = await api(`/api/start-defaults?cwd=${encodeURIComponent(defaults.cwd)}`).catch(() => undefined);
+    form.sandbox.value = settings?.sandbox === true;
     if (settings?.thinking && THINKING_ORDER.includes(settings.thinking)) form.wantedThinking.value = settings.thinking;
     await form.chooseProvider(defaults.provider, defaults.model);
   } else {

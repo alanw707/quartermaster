@@ -17,7 +17,7 @@ import { json, type Router } from "./router.ts";
  *   GET /api/folders/check?cwd=       { exists: true } or { exists: false, problem }: whether `cwd` is a full path to a
  *                                     folder that can be opened (`folderProblem`). Settings' Load asks it; a broken
  *                                     config file there is the sections' to report, not a reason to refuse the folder.
- *   GET /api/start-defaults[?cwd=]    { provider, model, permissionLevel, thinking, projectFolder, sources: { provider, model, permissionLevel, thinking } }:
+ *   GET /api/start-defaults[?cwd=]    { provider, model, permissionLevel, sandbox, thinking, projectFolder, sources: { provider, model, permissionLevel, thinking } }:
  *                                     the settings' defaults (`loadSettings`); with `cwd`, a full path to an existing
  *                                     folder, that project's `.quartermaster/config.json` applies too. `provider` and
  *                                     `model` are null when no layer sets them; `models.pin`, else the `implement` role
@@ -59,6 +59,7 @@ export function addStartRoutes(router: Router): void {
       provider: routed?.provider ?? settings.provider,
       model: routed?.model ?? settings.model,
       permissionLevel: settings.permissionLevel,
+      sandbox: settings.sandbox,
       thinking: settings.thinking,
       projectFolder: defaultProjectFolder(settings),
       sources: { provider: sources.provider, model: sources.model, permissionLevel: sources.permissionLevel, thinking: sources.thinking },
