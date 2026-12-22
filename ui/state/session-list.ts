@@ -263,6 +263,11 @@ export function sessionName(id: string, fallback?: ListEntry) {
   return [folder || "New conversation", entry.started && localTime(entry.started)].filter(Boolean).join(" · ");
 }
 
+/** A session's name where the folder and time are not wanted (its tab, its row in the sidebar): untitled until its first message names it. */
+export function shortName(entry: ListEntry): string {
+  return sidebar.value.sessions[conversationKey(entry)] ?? (conversationTitle(entry)?.trim() || (entry.brief ? `Worker ${entry.brief.job}` : "Untitled"));
+}
+
 export function entryOf(id: string): ListEntry | undefined {
   return byId.value.get(id);
 }

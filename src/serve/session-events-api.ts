@@ -121,6 +121,25 @@ export function addSessionEventRoutes(router: Router, sessions: LiveSessions, up
         }
         // Running sessions known to have their title (the first line of the first message), so their records are read for it no more.
         const titled = new Set(list.sessions.flatMap((entry) => (entry.title !== undefined ? [entry.id] : [])));
+        // The first message is recorded just after its turn is told to run: looked for again, so the name does not wait for the turn's end.
+        const looking = new Set<string>();
+        const lookForTitle = (live: { id: string; record: string }, tries = 10) => {
+          if (tries === 10 && looking.has(live.id)) return;
+          looking.add(live.id);
+          setTimeout(() => {
+            if (stopped || titled.has(live.id)) return void looking.delete(live.id);
+            try {
+              const entry = listEntry(summariseFile(live.record));
+              if (entry.title !== undefined) {
+                titled.add(live.id);
+                send({ type: "changed", session: withStatus(entry, sessions) });
+              } else if (tries > 1) return lookForTitle(live, tries - 1);
+            } catch {
+              // Unreadable for a moment, or the stream has closed: the next change in where it stands looks again.
+            }
+            looking.delete(live.id);
+          }, 300);
+        };
         stop = sessions.watch((change) => {
           const events: SessionListEvent[] = [];
           try {
@@ -129,6 +148,7 @@ export function addSessionEventRoutes(router: Router, sessions: LiveSessions, up
             if (change.type === "status" && !titled.has(change.live.id)) {
               const entry = listEntry(summariseFile(change.live.record));
               if (entry.title !== undefined) events.push({ type: "changed", session: withStatus(entry, sessions) });
+              else if (change.live.busy) lookForTitle(change.live);
             }
           } catch (error) {
             // A record unreadable for a moment must not break the session that changed.

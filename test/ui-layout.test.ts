@@ -152,7 +152,9 @@ test("two tabs stream at once; a tab switched back to shows what arrived meanwhi
   await live.getByText("turn 1 cost: $0.000450 (anthropic, USD)").waitFor({ state: "attached" });
   expect(await live.textContent()).toContain("go alpha");
 
-  expect(await tab(a).ariaSnapshot()).toContain("go alpha idle · claude-sonnet-4-5");
+  expect(await tab(a).ariaSnapshot()).toContain("go alpha idle");
+  // Its model is the message box's to show, not its name's.
+  expect(await tab(a).textContent()).not.toContain("claude");
   expect(await tab(a).ariaSnapshot()).not.toContain(a);
 
   // Each tab's stream was opened once; switching opened nothing.
