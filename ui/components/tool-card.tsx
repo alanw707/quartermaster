@@ -106,35 +106,37 @@ function changeCounts(name: string, args: Args, previous?: PreviousContent): str
 }
 
 /**
- * What the card's line says the call does, in a word: "Ran", "Read", "Edited"; while
- * it has no result, "Running", "Reading", "Editing". A tool without a verb of its own
- * (an extension's, an MCP server's) is named as it is.
+ * What the card's line says the call does, in a word: "Ran", "Read", "Edited" once it is done;
+ * "Running", "Reading", "Editing" while it runs; "Run", "Read", "Edit" when it does neither (it
+ * waits for an answer, or was stopped). A tool without a verb of its own (an extension's, an MCP
+ * server's) is named as it is.
  */
-function verb(name: string, previous: PreviousContent | undefined, done: boolean): string {
-  const pick = (past: string, now: string) => (done ? past : now);
+type Stage = "done" | "running" | "asked";
+function verb(name: string, previous: PreviousContent | undefined, stage: Stage): string {
+  const pick = (past: string, now: string, asked: string) => (stage === "done" ? past : stage === "running" ? now : asked);
   switch (name) {
     case "shell":
-      return pick("Ran", "Running");
+      return pick("Ran", "Running", "Run");
     case "read":
-      return pick("Read", "Reading");
+      return pick("Read", "Reading", "Read");
     case "edit":
-      return pick("Edited", "Editing");
+      return pick("Edited", "Editing", "Edit");
     case "write":
-      return previous === null ? pick("Created", "Creating") : pick("Wrote", "Writing");
+      return previous === null ? pick("Created", "Creating", "Create") : pick("Wrote", "Writing", "Write");
     case "grep":
-      return pick("Searched", "Searching");
+      return pick("Searched", "Searching", "Search");
     case "web_search":
-      return pick("Searched the web for", "Searching the web for");
+      return pick("Searched the web for", "Searching the web for", "Search the web for");
     case "find":
-      return pick("Looked for", "Looking for");
+      return pick("Looked for", "Looking for", "Look for");
     case "ls":
-      return pick("Listed", "Listing");
+      return pick("Listed", "Listing", "List");
     case "tasks":
       return "Plan";
     case "job":
-      return pick("Checked job", "Checking job");
+      return pick("Checked job", "Checking job", "Check job");
     case "delegate":
-      return pick("Delegated", "Delegating");
+      return pick("Delegated", "Delegating", "Delegate");
     default:
       return name;
   }
@@ -191,7 +193,7 @@ export const callSubject = (name: string, args: unknown) => subject(name, argsOf
  */
 export function callLine(name: string, args: unknown): string {
   const about = subject(name, (typeof args === "object" && args !== null ? args : {}) as Args);
-  return about ? `${verb(name, undefined, true)} ${about}` : verb(name, undefined, true);
+  return about ? `${verb(name, undefined, "done")} ${about}` : verb(name, undefined, "done");
 }
 
 // PowerShell colors diagnostics with ANSI SGR. Strip styling in previews only;
@@ -241,9 +243,9 @@ function Body({ name, args, previous, result }: { name: string; args: Args; prev
   }
 }
 
-/** What the heading says of the outcome: the exit code, the lines changed, an error, that it is running, or that it has not run yet. */
-function status(name: string, args: Args, previous: PreviousContent | undefined, result: ToolResult | undefined, running: boolean): string | undefined {
-  if (!result) return running ? "running" : "not run yet";
+/** What the heading says of the outcome: the exit code, the lines changed, an error, or without a result, that it is running, waits for the developer's answer, or was cut off (it may have started). */
+function status(name: string, args: Args, previous: PreviousContent | undefined, result: ToolResult | undefined, running: boolean, asking: boolean): string | undefined {
+  if (!result) return running ? "running" : asking ? "waiting for your answer" : "did not finish";
   if (result.isError) return "error";
   const job = result.backgroundJob;
   if (job && name === "shell") return showMarks.value ? "background" : `background job #${job.id}`;
@@ -314,7 +316,8 @@ function LiveTail({ command, live, waitForOutput }: { command: string; live?: st
 }
 
 /**
- * `running`: the call was let through and has no result yet (a live session's running turn). `live`: what it has printed lately.
+ * `running`: the call was let through and has no result yet (a live session's running turn). `asking`: its permission
+ * prompt waits for an answer. `live`: what it has printed lately.
  * `callId`: the call's id, by which a `delegate` card finds its workers (milestone ten, ticket 07).
  */
 export function ToolCard({
@@ -324,6 +327,7 @@ export function ToolCard({
   previous,
   result,
   running = false,
+  asking = false,
   live,
   callId,
   jobSubject,
@@ -333,6 +337,7 @@ export function ToolCard({
   previous?: PreviousContent;
   result?: ToolResult;
   running?: boolean;
+  asking?: boolean;
   live?: string;
   callId?: string;
   jobSubject?: string;
@@ -346,9 +351,10 @@ export function ToolCard({
   const mark = name === "shell" && result?.backgroundJob && !result.isError ? result.backgroundJob.id : id;
   const command = name === "shell" ? str(a.command) : undefined;
   const more = command !== undefined ? describeCommand(command).more : 0;
-  const state = status(name, a, previous, result, running);
+  const state = status(name, a, previous, result, running, asking);
+  const stage: Stage = result ? "done" : running ? "running" : "asked";
   const failed = failedCall(name, a, result) || (name === "job" && (result?.backgroundJob?.exitCode ?? 0) !== 0);
-  const skillVerb = failed ? "Failed to load skill" : result ? "Used skill" : "Using skill";
+  const skillVerb = failed ? "Failed to load skill" : { done: "Used skill", running: "Using skill", asked: "Use skill" }[stage];
   const dim = foundNothing(name, a, result);
   const [open, onToggle] = useOpen();
   // Keep only previews the user actually saw. Reopening history should not
@@ -360,7 +366,7 @@ export function ToolCard({
   const tail = name === "shell" && (result ? !!retained?.trim() : running || live !== undefined);
   const heading = <>
     {mark !== undefined && <TaskMark n={mark} />}
-    <span class="tool-name">{skillName ? skillVerb : name === "job" && a.stop === true ? result ? "Stop job" : "Stopping job" : verb(name, previous, Boolean(result))}</span>
+    <span class="tool-name">{skillName ? skillVerb : name === "job" && a.stop === true ? stage === "running" ? "Stopping job" : "Stop job" : verb(name, previous, stage)}</span>
     {(skillName || about !== undefined) && (
       <code class="subject" title={command ?? about}>
         {skillName ?? about}

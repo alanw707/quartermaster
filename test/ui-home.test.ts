@@ -51,7 +51,7 @@ test("a new session starts in the default folder with its first message; an old 
     const button = (name: string) => page.getByRole("button", { name, exact: true });
     await folder.waitFor();
     expect(await folder.inputValue()).toBe(box.projects);
-    await page.locator("#work-place", { hasText: `Creates ${box.projects}` }).waitFor();
+    await page.locator("#work-place", { hasText: "This folder does not exist yet" }).waitFor();
     expect(await button("Chat only").count()).toBe(0);
     const input = page.getByLabel("What would you like to work on?");
     await page.getByLabel("Provider", { exact: true }).selectOption("anthropic");
@@ -72,7 +72,7 @@ test("a new session starts in the default folder with its first message; an old 
     await page.getByText("Let's plan.", { exact: true }).waitFor();
     await button("Continue this session").click();
     await page.setViewportSize({width:320,height:640});
-    const toggle = button("Saved draft");
+    const toggle = button("Drafts");
     await toggle.focus();
     await toggle.press("Enter");
     await button("Save draft locally").waitFor();

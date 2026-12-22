@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { startFakeCopilot, type FakeCopilot } from "./fake-copilot.ts";
 import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
+import { anthropicOrder } from "../src/model-list.ts";
 
 /**
  * Providers and their models through `qm serve`, for the new-session form:
@@ -101,4 +102,12 @@ test("the Anthropic API's models come from Pi's table, once there is a key", asy
 test("an unknown provider has no models", async () => {
   core = await serve(box, fake.env);
   expect((await core.api("/api/providers/nobody/models")).status).toBe(404);
+});
+
+test("Anthropic's models start with the newest Sonnet, not the first by name", () => {
+  const ids = ["claude-3-5-haiku-20241022", "claude-3-7-sonnet-20250219", "claude-haiku-4-5", "claude-opus-4-7", "claude-sonnet-4-20250514", "claude-sonnet-4-6", "claude-sonnet-4-5-20250929", "claude-sonnet-4-5", "claude-next"];
+  expect(anthropicOrder(ids.map((id) => ({ id }))).map(({ id }) => id)).toEqual([
+    "claude-sonnet-4-6", "claude-sonnet-4-5", "claude-sonnet-4-5-20250929", "claude-sonnet-4-20250514", "claude-3-7-sonnet-20250219",
+    "claude-opus-4-7", "claude-haiku-4-5", "claude-3-5-haiku-20241022", "claude-next",
+  ]);
 });

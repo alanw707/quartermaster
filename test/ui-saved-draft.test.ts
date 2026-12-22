@@ -22,7 +22,7 @@ test("Saved draft stays inside the live composer column and clear of the message
     await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
     const input = page.locator("#composer textarea");
     await input.fill("A message I want to keep");
-    const trigger = page.getByRole("button", { name: "Saved draft", exact: true });
+    const trigger = page.getByRole("button", { name: "Drafts", exact: true });
     await trigger.click();
     await page.getByRole("button", { name: "Save draft locally" }).click();
     await page.locator("#composer .saved-draft pre").waitFor();
@@ -112,7 +112,7 @@ test("a long Saved draft beside the Tools panel keeps Interrupt and Send reachab
     // A long draft, saved while the reply runs.
     const draft = Array.from({ length: 40 }, (_, n) => `Line ${n + 1} of a long draft I want to keep`).join("\n");
     await input.fill(draft);
-    await page.getByRole("button", { name: "Saved draft", exact: true }).click();
+    await page.getByRole("button", { name: "Drafts", exact: true }).click();
     await page.getByRole("button", { name: "Save draft locally" }).click();
     await page.locator("#composer .saved-draft pre").waitFor();
     await page.getByRole("button", { name: "Tools panel" }).click();

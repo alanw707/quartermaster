@@ -9,6 +9,7 @@
 import { canPickFolder, pickFolder } from "../state/folder-picker.ts";
 import { levelName, shortTokens } from "../state/model-menu.ts";
 import { THINKING_ORDER, type StartForm } from "../state/start-settings.ts";
+import { providerTitle } from "../state/providers.ts";
 import { Field } from "./common.tsx";
 
 export function StartFields({ form, workIn = false }: { form: StartForm; workIn?: boolean }) {
@@ -25,7 +26,7 @@ export function StartFields({ form, workIn = false }: { form: StartForm; workIn?
         >
           <option value="">choose a provider</option>
           {form.providers.map((name) => (
-            <option value={name}>{name}</option>
+            <option value={name}>{providerTitle(name)}</option>
           ))}
         </select>
       </Field>
@@ -199,7 +200,7 @@ function WorkPlace({ form }: { form: StartForm }) {
   else if (place?.state === "unchecked") line = `Could not check ${place.folder} (${place.problem}). Start checks it again.`;
   else if (place?.state === "ready") {
     const git = place.offer?.git;
-    line = place.offer?.creates ? `Creates ${place.folder} and runs there.`
+    line = place.offer?.creates ? `This folder does not exist yet: it is made when you start.`
       : !git ? `Runs in ${place.folder}.`
       : form.workIn.value === "worktree" ? `Runs in a new worktree of ${git.root}.`
       : `Runs in ${place.folder} ${git.branch ? `on ${git.branch}` : "with a detached HEAD"}.`;

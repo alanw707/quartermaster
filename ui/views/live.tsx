@@ -432,7 +432,7 @@ function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void
     toEnd();
   }, [sent]);
 
-  const { calls, runs, pending } = useCalls(session);
+  const { calls, runs, pending, asking } = useCalls(session);
   // Each entry's row is made once and kept while what it shows is the same, so
   // a turn whose rows are all unchanged is not drawn again (`Turns`).
   const rows = entries.map((entry, n) => {
@@ -443,13 +443,14 @@ function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void
       origin: callId === undefined ? undefined : calls.jobOrigins.get(callId),
       approved: callId !== undefined && calls.approvals.has(callId),
       running: runs(entry, n),
+      asking: callId !== undefined && asking.has(callId),
       pending: pending(entry, n),
       waiting: entry.kind === "prompt" || entry.kind === "budget" ? entry.waiting.value : undefined,
     };
     const kept = rowsMade.get(entry);
     if (kept && sameFacts(kept.facts, facts)) return kept.row;
     const made = jobRow(rowOf(entry, <Entry key={keyOf(entry)} session={session} entry={entry} result={facts.result}
-      running={facts.running} jobSubject={facts.origin?.subject} />), calls);
+      running={facts.running} asking={facts.asking} jobSubject={facts.origin?.subject} />), calls);
     const row = facts.pending ? { ...made, pending: facts.pending } : made;
     rowsMade.set(entry, { facts, row });
     return row;
@@ -538,7 +539,7 @@ function useCalls(session: LiveSession) {
     if (busy && entry.kind === "prompt" && entry.waiting.value) return "waiting for your answer";
     return undefined;
   };
-  return { calls, runs, pending, turnStart };
+  return { calls, runs, pending, asking, turnStart };
 }
 
 /**
@@ -655,17 +656,17 @@ function rowOf(entry: LiveEntry, node: preact.ComponentChildren): Row {
 }
 
 /** What an entry's row shows besides the entry itself: while they stay the same, its row is the one made before. */
-type RowFacts = { result?: ToolResult; origin?: { subject: string }; approved: boolean; running: boolean; pending?: string; waiting?: boolean };
+type RowFacts = { result?: ToolResult; origin?: { subject: string }; approved: boolean; running: boolean; asking: boolean; pending?: string; waiting?: boolean };
 const rowsMade = new WeakMap<LiveEntry, { facts: RowFacts; row: Row }>();
 const sameFacts = (a: RowFacts, b: RowFacts) =>
-  a.result === b.result && a.origin === b.origin && a.approved === b.approved && a.running === b.running && a.pending === b.pending && a.waiting === b.waiting;
+  a.result === b.result && a.origin === b.origin && a.approved === b.approved && a.running === b.running && a.asking === b.asking && a.pending === b.pending && a.waiting === b.waiting;
 
 /** One entry, drawn again only when it or what it shows changed. A call's output is read only while it has no result. */
-const Entry = memo(function Entry({ session, entry, result, running, jobSubject }: { session: LiveSession; entry: LiveEntry; result?: ToolResult; running: boolean; jobSubject?: string }) {
+const Entry = memo(function Entry({ session, entry, result, running, asking, jobSubject }: { session: LiveSession; entry: LiveEntry; result?: ToolResult; running: boolean; asking: boolean; jobSubject?: string }) {
   switch (entry.kind) {
     case "exchange":
       // A `delegate` card lists its workers itself (components/workers.tsx), each cancellable while it runs.
-      return <ExchangeItem item={entry.item} result={result} running={running} jobSubject={jobSubject} live={entry.item?.kind === "tool_call" && !result ? session.outputs.value.get(entry.item.toolCallId) : undefined} />;
+      return <ExchangeItem item={entry.item} result={result} running={running} asking={asking} jobSubject={jobSubject} live={entry.item?.kind === "tool_call" && !result ? session.outputs.value.get(entry.item.toolCallId) : undefined} />;
     case "reply":
       return (
         <div class="item reply">
@@ -676,7 +677,7 @@ const Entry = memo(function Entry({ session, entry, result, running, jobSubject 
     case "thinking":
       return <Thinking text={entry.text.value} ms={entry.ms.value} since={entry.since} />;
     case "tool":
-      return <ToolCard name={entry.name} args={entry.arguments} skillName={entry.skillName} previous={entry.previous} result={result} running={running} live={result ? undefined : session.outputs.value.get(entry.toolCallId)} callId={entry.toolCallId} jobSubject={jobSubject} />;
+      return <ToolCard name={entry.name} args={entry.arguments} skillName={entry.skillName} previous={entry.previous} result={result} running={running} asking={asking} live={result ? undefined : session.outputs.value.get(entry.toolCallId)} callId={entry.toolCallId} jobSubject={jobSubject} />;
     case "line":
       if (entry.usage) return <UsageRow words={usageWords(entry.usage.tokens, entry.usage.cost)} full={entry.text} />;
       return (
