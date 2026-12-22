@@ -19,6 +19,7 @@ import { addExtensibleRoutes } from "./extensible-api.ts";
 import { addProposalRoutes } from "./proposals-api.ts";
 import { addChangesRoutes } from "./changes-api.ts";
 import { addCheckRoutes } from "./checks-api.ts";
+import { addPullRoutes } from "./pulls-api.ts";
 import { addCombinedRoutes } from "./combined-api.ts";
 import { addStartRoutes } from "./start-api.ts";
 import { addRepriceRoutes } from "./reprice-api.ts";
@@ -117,6 +118,7 @@ function apiRouter(live: LiveSessions, logins: Logins, updates: Updates): Router
   addProposalRoutes(router);
   addChangesRoutes(router, live);
   addCheckRoutes(router, live);
+  addPullRoutes(router, live);
   addCombinedRoutes(router, live);
   return router;
 }

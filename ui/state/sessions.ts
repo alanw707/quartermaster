@@ -894,6 +894,15 @@ export class LiveSession {
     }
   }
 
+  /** Send `text` as a message, leaving what is typed or attached in the message box. */
+  async askModel(text: string): Promise<void> {
+    if (this.busy.peek() || this.submitting.peek()) return;
+    const images = this.draftImages.peek();
+    const sent = this.send(text, []);
+    this.draftImages.value = images;
+    await sent;
+  }
+
   /** Send the draft. It is shown before it is sent, so the reply's first text lands after it. */
   private async send(original = this.takeDraft(), images = this.draftImages.peek(), answerGoal?: string): Promise<void> {
     const text = original.trim();

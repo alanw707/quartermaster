@@ -313,6 +313,19 @@ What to expect:
 - Git Bash can't be the shell with it. Git hooks run through Git Bash too, and on some computers they can't start: a commit in a repository with hooks then fails. Commit it yourself, or leave the sandbox off there.
 - It won't work in a whole drive or a folder that holds your user folder, Windows or your programs. The command is then refused, never run without the sandbox.
 
+### Pull requests
+
+When a session has changed files in a repository on GitHub, **Open pull request** appears above the message box. It opens a form at the top of **Changes**: a title, a description taken from the last reply, and the files to include. The files this session changed are ticked, and yours are not. If you are on the default branch, the work goes on a new one, and your folder moves to it.
+
+After that, the same place shows the pull request and its checks, such as **PR #12 · 1 check failing**:
+
+- **Fix the failing check** sends the model the part of each failed log that says why. It changes the files and leaves them for you to push.
+- **Push changes** commits the files you tick and pushes them.
+
+Nothing is committed, pushed or sent until you click, and a push is never forced. Merging stays on GitHub.
+
+It needs the [GitHub CLI](https://cli.github.com), signed in with `gh auth login`. Quartermaster never sees that sign-in. The commit runs your repository's Git hooks, outside the sandbox. While a pull request is open and on screen, its state is read every minute, or every 20 seconds while checks run. Logs can be read only for checks on GitHub Actions.
+
 ### Web search
 
 In a session on Codex or the Anthropic API, the model can search the web with `web_search`. It asks one question and gets an answer with links to its sources. Copilot sessions don't have this tool.

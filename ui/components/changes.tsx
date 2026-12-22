@@ -25,6 +25,7 @@ import {
 import { takeFocus } from "../state/drawer.ts";
 import { openSessions } from "../state/sessions.ts";
 import { diffCounts, LineDiff } from "./diff.tsx";
+import { PullSection } from "./pull.tsx";
 
 const path = (id: string, rest: string) => `/api/sessions/${encodeURIComponent(id)}/${rest}`;
 
@@ -115,6 +116,7 @@ export function ChangesPanel({ id }: { id: string }) {
     );
   return (
     <div class="changes" ref={list}>
+      {view.git && <PullSection id={id} />}
       {problem && <p class="error" role="alert">{problem}</p>}
       {!view.git && <p class="muted changes-note">Shell changes are not tracked here (not a git repository).</p>}
       {view.restores.map((restore) => (

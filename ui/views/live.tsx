@@ -27,6 +27,7 @@ import { drawerOpen, drawerTab } from "../state/drawer.ts";
 import { contextShare, contextWarns, contextWords, tokenWords, usageWords, type Context } from "../state/working-line.ts";
 import { useLastContext } from "../components/context-meter.tsx";
 import { notVerifiedMark, VerificationFoot } from "../components/checks.tsx";
+import { PullFoot } from "../components/pull.tsx";
 import { GoalReview, RunBar, SessionStart } from "../components/studio.tsx";
 import { sessionName } from "../state/session-list.ts";
 import { WorkflowGate } from "../components/workflow-gate.tsx";
@@ -72,6 +73,7 @@ export function Live({ session }: { session: LiveSession }) {
         <div class="foot-line">
           {session.refreshing.value ? <span role="status" class="team-status">Continuing your conversation…</span> : session.running && <WorkingLine session={session} />}
           <LiveVerification session={session} />
+          <PullFoot session={session} />
           <JumpLatest jump={jump} />
           {/* Only once there is a card to open. */}
           {session.hasCards.value && (
