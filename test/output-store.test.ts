@@ -234,7 +234,7 @@ test("a real session: the shell's definition offers head and tail, and a tail ca
     expect(result.code).toBe(0);
 
     const shell = fake.requests[0]!.json.tools.find((tool: any) => tool.name === "shell");
-    expect(Object.keys(shell.input_schema.properties)).toEqual(["command", "timeout", "head", "tail"]);
+    expect(Object.keys(shell.input_schema.properties)).toEqual(["command", "summary", "timeout", "head", "tail"]);
     const sent = firstToolResult(fake.requests[1]!);
     // PowerShell ends its lines with CRLF; the slice keeps the output as it was.
     expect(sent.replaceAll("\r", "")).toContain("Exit code: 0\n\nline 299\nline 300\n\n[As asked, the last 2 lines of 300 lines; 298 lines not shown.");
