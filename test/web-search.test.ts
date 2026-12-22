@@ -3,7 +3,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startFakeCodex, loginToFakeCodex, type FakeCodex } from "./fake-codex.ts";
 import { startFakeProvider, failure, type FakeProvider, type Script } from "./fake-provider.ts";
-import { sandbox, type Sandbox } from "./harness.ts";
+import { sandbox, serve, type Sandbox } from "./harness.ts";
 import { allRequests, contextRequests, inspectRequest } from "../src/inspect.ts";
 import { checkRecord } from "../src/rebuild-check.ts";
 import { canSearch, noteEvent, searchText, type SearchTrace } from "../src/web/search.ts";
@@ -64,6 +64,22 @@ test("the search is recorded whole, counted in the turn's tokens and cost, and i
   expect(inspectRequest(record(), 2)).toMatchObject({ verified: true });
   expect(inspectRequest(record(), 3)).toMatchObject({ verified: true });
   expect(of("warning")).toEqual([]);
+});
+
+test("the app's Inspector and savings, read through the session index, show the search as one", async () => {
+  fake.script(call, found, last);
+  await run("Which Bun is current?\n");
+  const core = await serve(box);
+  try {
+    const id = of("session_start")[0].sessionId;
+    const { requests } = await core.json(`/api/sessions/${id}/requests`);
+    expect(requests.map((r: any) => [r.index, r.purpose, r.stop])).toEqual([[1, undefined, "toolUse"], [2, "web_search", "stop"], [3, undefined, "stop"]]);
+    expect(requests[1].tokens).toMatchObject({ sent: 4000, output: 40 });
+    const savings = await core.json(`/api/sessions/${id}/savings`);
+    expect(savings).toMatchObject({ requests: 2, usage: { requests: 2 } });
+  } finally {
+    await core.stop();
+  }
 });
 
 test("on Codex the search goes through the ChatGPT sign-in, and marks its links as OpenAI's no longer", async () => {

@@ -27,9 +27,9 @@ export function recordRevision(path: string): string {
     modified: String(s.mtimeNs), changed: String(s.ctimeNs) });
 }
 
-// A disposable local cache. Never store prompts, transcripts, request bodies or blocks.
+// A disposable local cache; its version goes up when what an index holds changes (v2: a request's purpose). Never store prompts, transcripts, request bodies or blocks.
 function location(path: string) {
-  return join(qmHome(), "cache", "history-v1", Bun.SHA256.hash(path, "hex") + ".json");
+  return join(qmHome(), "cache", "history-v2", Bun.SHA256.hash(path, "hex") + ".json");
 }
 
 export function discardIndex(path: string) {
@@ -74,7 +74,7 @@ function readAt(fd: number, offset: number, size: number) {
   return data;
 }
 
-const listTypes = new Set(["session_start", "model_changed", "turn_usage", "user_message", "assistant_message", "request_retry", "request_failed"]);
+const listTypes = new Set(["session_start", "model_changed", "turn_usage", "user_message", "assistant_message", "web_search", "request_retry", "request_failed"]);
 const chunk = 2 ** 20;
 
 // A live writer can prove that the only changes since a scan were its own
@@ -141,8 +141,8 @@ export function buildIndex(path: string, revision: string, fact: (event: Session
         return;
       }
       if (e.type === "request") {
-        const { type, seq, time, index: number, byteLength } = e;
-        index.spans.push({ start: offset, end, kind: "request", header: { type, seq, time, index: number, byteLength } });
+        const { type, seq, time, index: number, byteLength, purpose } = e;
+        index.spans.push({ start: offset, end, kind: "request", header: { type, seq, time, index: number, byteLength, ...(purpose === undefined ? {} : { purpose }) } });
         return;
       }
       const kind = e.type === "block" ? "block" : listTypes.has(e.type) ? "list" : "other";
