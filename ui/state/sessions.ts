@@ -17,6 +17,7 @@ import type { SessionDetail } from "../../src/serve/sessions-api.ts";
  * the usage lines, warnings and failure lines in the command line's words.
  */
 import { answerableDecisionKey, goalRequest, quickGoal } from "../../src/studio.ts";
+import { pickLabel, pickWords, type PlanPick } from "../../src/plan-draft.ts";
 import type { LiveWireEvent } from "../../src/serve/live-api.ts";
 import { batch, signal, type Signal } from "@preact/signals";
 import { api, ApiProblem, post } from "../api.ts";
@@ -134,6 +135,8 @@ export class LiveSession {
   /** A turn (or a drafting) is running: Send and Hand off wait, Interrupt is offered. */
   readonly busy = signal(false);
   readonly refreshing = signal(false);
+  /** The run the next message sets up (ADR-0037), if one was picked. */
+  readonly pick = signal<PlanPick | undefined>(undefined);
   /** Wait for the opening snapshot before fetching reports that depend on it. */
   readonly awaitingSnapshot = signal(false);
   readonly connectionNotice = signal("");
@@ -750,6 +753,8 @@ export class LiveSession {
 
   private async submitOnce(followUp: boolean): Promise<void> {
     this.commandNotice.value = undefined;
+    const picked = this.pick.peek();
+    if (picked) return this.plan(picked);
     const text = this.draft.value.trim();
     if (this.draftImages.peek().length > 0) {
       if (this.busy.peek()) return this.enqueue(followUp ? "followUp" : "steer");
@@ -889,6 +894,35 @@ export class LiveSession {
         this.returnDraft(original);
         if (mine) this.remove((entry) => entry === mine);
         if (command.startsTurn) this.busy.value = false;
+        this.say(error);
+      });
+    }
+  }
+
+  /** Send the draft as what the run picked is about (ADR-0037): the model asks for the rest, then shows a plan. */
+  private async plan(pick: PlanPick): Promise<void> {
+    if (this.busy.peek()) { this.problem.value = `Set up ${pickLabel(pick)} once this reply ends.`; return; }
+    if (this.draftImages.peek().length) { this.problem.value = `Remove the screenshot, or ${pickLabel(pick)}, to send this.`; return; }
+    const original = this.takeDraft();
+    const text = original.trim();
+    const mine: LiveEntry = { kind: "exchange", item: { kind: "user", text: pickWords(pick, text), label: `you (${pickLabel(pick)})` } };
+    batch(() => {
+      this.pick.value = undefined;
+      this.problem.value = undefined;
+      this.busy.value = true;
+      this.endReply();
+      this.add(mine);
+      this.sent.value++;
+    });
+    try {
+      await post(`${this.base}/plan`, { ...pick, request: text });
+      if (text) this.remember(text);
+    } catch (error) {
+      batch(() => {
+        this.returnDraft(original);
+        this.pick.value = pick;
+        this.remove((entry) => entry === mine);
+        this.busy.value = false;
         this.say(error);
       });
     }

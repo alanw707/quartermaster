@@ -1,4 +1,5 @@
 import { recordedPlans, runOf, teamUpdate, type Progress } from "./studio.ts";
+import { pickLabel, type PlanPick } from "./plan-draft.ts";
 import { sessionOf, storedOf } from "./run-record.ts";
 import type { Tokens, TurnUsage } from "./cost.ts";
 import { readReason, type SwitchReason } from "./model-roles.ts";
@@ -196,6 +197,7 @@ export function userLabel(event: SessionEvent): string | undefined {
   if (by !== undefined) return `${by} (extension${how ? `, ${how}` : ""})`;
   const skill = (event.skill as { name?: unknown } | undefined)?.name;
   if (typeof skill === "string") return `you (skill ${skill})`;
+  if (event.planning) return `you (${pickLabel(event.planning as PlanPick)})`;
   const changedBy = names(event.changedBy);
   if (changedBy) return `you (changed by ${changedBy.join(", ")})`;
   return undefined;
@@ -242,7 +244,8 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
         items.push({
           time,
           kind: "user",
-          text: textOf(message.content),
+          // A run being set up shows the developer's words; how to answer them, sent with them, is in the Inspector.
+          text: event.planning ? str(event.typed) ?? "" : textOf(message.content),
           source,
           ...(images.length === 1 ? { image: images[0] } : {}),
           ...(images.length > 0 ? { images } : {}),

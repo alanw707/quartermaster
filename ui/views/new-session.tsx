@@ -5,6 +5,9 @@ import { api, post } from "../api.ts";
 import { keepFirstMessage, openSession } from "../state/sessions.ts";
 import { messageOf } from "../format.ts";
 import { go, route } from "../state/route.ts";
+import { pendingPick } from "../state/plan-pick.ts";
+import { pickHint, PickTag } from "../components/studio.tsx";
+import type { PlanPick } from "../../src/plan-draft.ts";
 import { shellReady } from "../state/shell-ready.ts";
 import { providerTitle } from "../state/providers.ts";
 import { startForm } from "../state/start-settings.ts";
@@ -20,7 +23,7 @@ const firstMessage = signal("");
  * Send the first message through the session's own composer, so a command or a goal means what it does there.
  * One that cannot be opened here has still started: the text waits in its composer, unsent, for when it opens.
  */
-async function sendFirst(id: string, text: string): Promise<void> {
+async function sendFirst(id: string, text: string, pick?: PlanPick): Promise<void> {
   if (firstMessage.peek().trim() === text) firstMessage.value = "";
   let session;
   try {
@@ -30,6 +33,7 @@ async function sendFirst(id: string, text: string): Promise<void> {
     return keepFirstMessage(id, text);
   }
   session.draft.value = text;
+  session.pick.value = pick;
   void session.submit();
 }
 
@@ -46,6 +50,7 @@ export function NewSessionView() {
     return result;
   });
   const cwd = form?.cwd.value;
+  const picking = pendingPick.value;
   // Ready to type: the message, or the folder when that is what there is to choose.
   const loaded = form !== undefined;
   useEffect(() => {
@@ -145,7 +150,9 @@ export function NewSessionView() {
             const text = project?.story ? "" : firstMessage.peek().trim();
             const started = await post("/api/sessions", { ...form.values(), fromChat: project?.fromChat });
             if (project?.story) return finishStory(started.id, "attach");
-            if (text) await sendFirst(started.id, text);
+            const picked = project?.story ? undefined : pendingPick.peek();
+            pendingPick.value = undefined;
+            if (text || picked) await sendFirst(started.id, text, picked);
             if (route.peek().route === source) go({ view: "live", id: started.id });
           } catch (error) {
             problem.value = messageOf(error);
@@ -153,7 +160,8 @@ export function NewSessionView() {
           }
         }}
       >
-        {!project?.story && <textarea class="home-question" name="firstMessage" aria-label="What would you like to work on?" placeholder="What would you like to work on?" rows={4} value={firstMessage.value} disabled={starting.value}
+        {!project?.story && picking && <PickTag pick={picking} remove={() => { pendingPick.value = undefined; }} />}
+        {!project?.story && <textarea class="home-question" name="firstMessage" aria-label="What would you like to work on?" placeholder={picking ? pickHint(picking) : "What would you like to work on?"} rows={4} value={firstMessage.value} disabled={starting.value}
           onFocus={() => shellReady(form.cwd.peek().trim())}
           onInput={e => { firstMessage.value = e.currentTarget.value; shellReady(form.cwd.peek().trim()); }}
           onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }} />}

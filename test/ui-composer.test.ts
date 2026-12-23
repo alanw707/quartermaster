@@ -528,10 +528,12 @@ test("pick, remove and paste a screenshot; send it with a caption and see it aft
 
 test("a screenshot alone protects a draft and a new session offers all three work modes", async () => {
   const id = await openLive();
-  for (const [choice, selected] of [["Run a workflow", "Workflows"], ["Set a goal", "Set goal"], ["Delegate", "Delegate"]] as const) {
+  await page.locator(".session-start").getByRole("button", { name: /Run a workflow/ }).click({ timeout: 4000 });
+  await page.getByRole("dialog", { name: "Set up a run" }).getByRole("button", { name: /^Feature/ }).waitFor({ timeout: 4000 });
+  await page.keyboard.press("Escape");
+  for (const [choice, tag] of [["Set a goal", "Goal"], ["Delegate", "Delegate"]] as const) {
     await page.locator(".session-start").getByRole("button", { name: new RegExp(choice) }).click({ timeout: 4000 });
-    await page.locator("dialog.studio nav").getByRole("button", { name: selected, pressed: true }).waitFor({ timeout: 4000 });
-    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: `Remove ${tag}` }).click({ timeout: 4000 });
   }
   await page.locator("#composer input[type=file]").setInputFiles({ name: "draft.png", mimeType: "image/png", buffer: screenshot });
   await page.getByAltText("Screenshot preview").waitFor({ timeout: 5000 });
@@ -566,7 +568,9 @@ test("Ctrl+K also finds settings and tools: Enter opens the first, and any setti
   await openLive();
   const search = page.getByRole("searchbox", { name: "Find sessions" });
   const found = page.getByRole("group", { name: "Go to" });
-  await page.keyboard.press("Control+k");
+  // The box takes the focus a frame after the keys; a key pressed before that would be lost to it.
+  const find = async () => { await page.evaluate("document.activeElement?.blur()"); await page.keyboard.press("Control+k"); await page.locator("#find-session:focus").waitFor(); };
+  await find();
   await search.fill("terminal");
   await found.getByRole("button", { name: /^Terminal/ }).waitFor();
   await search.press("Enter");
@@ -574,7 +578,7 @@ test("Ctrl+K also finds settings and tools: Enter opens the first, and any setti
   expect(await search.inputValue()).toBe("");
 
   // By what it does, not only its name; Down reaches the results.
-  await page.keyboard.press("Control+k");
+  await find();
   await search.fill("dark");
   await search.press("ArrowDown");
   expect(await page.evaluate("document.activeElement.textContent")).toBe("AppearanceSettings");
@@ -588,7 +592,7 @@ test("Ctrl+K also finds settings and tools: Enter opens the first, and any setti
 
   // On a narrow screen the tool shows in place of the sessions list.
   await page.setViewportSize({ width: 750, height: 640 });
-  await page.keyboard.press("Control+k");
+  await find();
   await search.fill("browser");
   await search.press("Enter");
   await search.waitFor({ state: "hidden" });

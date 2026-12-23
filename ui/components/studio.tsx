@@ -5,4 +5,4 @@
  * dashboard, loaded when the Studio is first opened.
  */
 export { Icon } from "./studio-icon.tsx";
-export { GoalReview, LibraryButton, RunBar, SessionStart, Studio, StudioButton } from "./studio/run-bar.tsx";
+export { GoalReview, LibraryButton, pickHint, PickTag, RunBar, SessionStart, Studio, StudioButton } from "./studio/run-bar.tsx";

@@ -7,7 +7,13 @@ import { go } from "../../state/route.ts";
 import { type LiveSession } from "../../state/sessions.ts";
 import { openCombined } from "../workers.tsx";
 import { active, endpoint, hide } from "./shared.ts";
-import { Count } from "./editor.tsx";
+
+function Count({ name, value, min = 1, max, onPick }: { name: string; value: number; min?: number; max: number; onPick: (n: number) => void }) {
+  return <label>
+    {name}
+    <input type="number" min={min} max={max} value={value || value === 0 ? value : ""} onInput={(event) => onPick(event.currentTarget.valueAsNumber)} />
+  </label>;
+}
 
 export function Dashboard({ session, r, error }: { session: LiveSession; r: Progress; error: (s: string) => void }) {
   const [waiting, setWaiting] = useState(false);

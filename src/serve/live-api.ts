@@ -321,6 +321,18 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
     }
     return json({ saved: true });
   });
+  router.post("/api/sessions/:id/plan", async ({ params, request }) => {
+    const { kind, name, request: words } = await body(request);
+    if (kind !== "goal" && kind !== "workers" && kind !== "workflow") throw new ApiError(400, "Choose a goal, delegation or a workflow.");
+    if (name !== undefined && typeof name !== "string") throw new ApiError(400, "Name a workflow.");
+    if (typeof words !== "string" || words.length > 12000) throw new ApiError(400, "Shorten the message to 12,000 characters.");
+    try {
+      running(params.id!).planRun({ kind, ...(name ? { name } : {}) }, words);
+    } catch (e) {
+      throw e instanceof ApiError ? e : new ApiError(e instanceof TurnRunning ? 409 : 400, (e as Error).message);
+    }
+    return json({ turn: "started" }, 202);
+  });
   router.get("/api/sessions/:id/run", ({ params }) => {
     const live = running(params.id!);
     return json({ desktopRun: live.runProgress, busy: live.busy });

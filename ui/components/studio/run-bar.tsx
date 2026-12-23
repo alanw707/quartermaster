@@ -1,12 +1,14 @@
 /** The run bar, the ways to start and the Studio's buttons; the Planner itself is loaded when first opened (part of the Studio: workflows, goals and workers; components/studio.tsx). */
 import { Icon } from "../studio-icon.tsx";
 import { useEffect, useState } from "preact/hooks";
-import { goalBudget, runStatus, blankPlan, type Progress } from "../../../src/studio.ts";
+import { pickLabel, type PlanPick } from "../../../src/plan-draft.ts";
+import { goalBudget, runStatus, type Progress } from "../../../src/studio.ts";
 import { post } from "../../api.ts";
 import { messageOf } from "../../format.ts";
 import { currentSessionId, route } from "../../state/route.ts";
 import { openSessions, type LiveSession } from "../../state/sessions.ts";
-import { active, dialog, endpoint, pending, show } from "./shared.ts";
+import { pendingPick } from "../../state/plan-pick.ts";
+import { active, choose, dialog, endpoint, show } from "./shared.ts";
 import { lazy } from "../../lazy.tsx";
 
 /** The Planner, its editor and the run's dashboard: loaded as the Studio first opens. */
@@ -15,7 +17,7 @@ const Planner = lazy(() => import("./planner.tsx").then(module => module.Planner
 export function SessionStart({ session }: { session: LiveSession }) {
   const options = [
     ["workflow", "Run a workflow", "Follow a sequence of steps"],
-    ["goal", "Set a goal", "Repeat until checks pass or limits are reached"],
+    ["goal", "Set a goal", "Keep working until the result you describe is met"],
     ["workers", "Delegate", "Split independent tasks between workers"],
   ] as const;
   return <section class="session-start" aria-label="Ways to start">
@@ -23,7 +25,8 @@ export function SessionStart({ session }: { session: LiveSession }) {
     <p>Send a message below, or choose how to organize the work.</p>
     {options.map(([kind, title, hint]) => (
       <button type="button" onClick={() => {
-        dialog.value = { id: session.id, mode: kind, ...(kind === "workflow" ? {} : { plan: blankPlan(kind) }) };
+        if (kind === "workflow") show(session.id);
+        else choose({ kind }, session);
       }}>
         <Icon name={kind} />
         <span><strong>{title}</strong><small>{hint}</small></span>
@@ -32,6 +35,15 @@ export function SessionStart({ session }: { session: LiveSession }) {
     ))}
   </section>;
 }
+
+/** The run the message being written is about, above it. Removed, the message is an ordinary one. */
+export function PickTag({ pick, remove }: { pick: PlanPick; remove: () => void }) {
+  const label = pickLabel(pick);
+  return <div class="pick-tag"><Icon name={pick.kind} /><span>{label}</span><button type="button" aria-label={`Remove ${label}`} title="Send an ordinary message instead" onClick={remove}><Icon name="close" /></button></div>;
+}
+export const pickHint = (pick: PlanPick) =>
+  pick.kind === "goal" ? "What should be true when it is done?" : pick.kind === "workers" ? "What should the workers do?"
+    : pick.name ? `What is this ${pick.name} for?` : "What are the steps, in your own words?";
 
 export function LibraryButton() {
   return (
@@ -46,7 +58,7 @@ export function StudioButton({ session }: { session: LiveSession }) {
     <button
       type="button"
       class="studio-trigger"
-      title="Workflows, goals and workers"
+      title="Set up a goal, workers or a workflow"
       aria-label="Run workflows, goals and workers"
       onClick={() => show(session.id)}
     >
@@ -106,16 +118,9 @@ export function RunBar({ session }: { session: LiveSession }) {
 
 export function Studio() {
   const selected = dialog.value;
-  const id = currentSessionId.value;
-  const ready = id && openSessions.value.get(id)?.running;
-  useEffect(() => {
-    if (pending.value && ready && route.value.route.view === "live") {
-      const plan = pending.value;
-      pending.value = undefined;
-      dialog.value = { id, plan, mode: plan.kind };
-    }
-    if (route.value.route.view !== "new" && route.value.route.view !== "live") pending.value = undefined;
-  }, [id, ready, route.value.seq]);
+  // A run picked for a new session is let go when its form is left without starting one.
+  const view = route.value.route.view;
+  useEffect(() => { if (view !== "new" && view !== "providers") pendingPick.value = undefined; }, [view]);
   return selected ? <Planner initial={selected} /> : null;
 }
 
