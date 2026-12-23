@@ -84,7 +84,7 @@ async function startByApi(cwd = box.work): Promise<string> {
 }
 
 const banner = () => page.locator("#sidebar .update-banner");
-const group = (folder: string) => page.locator("#sidebar details.folder", { has: page.locator(`summary[title="${folder.replace(/\\/g, "\\\\")}"]`) });
+const group = (folder: string) => page.locator("#sidebar .folder-group", { has: page.locator(`summary[title="${folder.replace(/\\/g, "\\\\")}"]`) });
 
 function seed(id: string, cwd: string, link?: Record<string, unknown>, ended = true) {
   mkdirSync(join(box.home, "sessions"), { recursive: true });
@@ -283,12 +283,12 @@ test("a collapsed folder stays collapsed when a newer session moves its group to
   expect(await page.locator("#sidebar details.folder summary").first().getAttribute("title")).toBe(other);
 
   await group(box.work).locator("summary").click();
-  expect(await group(box.work).getAttribute("open")).toBeNull();
+  expect(await group(box.work).locator(".folder").getAttribute("open")).toBeNull();
   await startByApi(box.work);
   for (let i = 0; i < 100 && (await page.locator("#sidebar details.folder summary").first().getAttribute("title")) !== box.work; i++) await Bun.sleep(50);
   expect(await page.locator("#sidebar details.folder summary").first().getAttribute("title")).toBe(box.work);
-  expect(await group(box.work).getAttribute("open")).toBeNull();
-  expect(await group(other).getAttribute("open")).not.toBeNull();
+  expect(await group(box.work).locator(".folder").getAttribute("open")).toBeNull();
+  expect(await group(other).locator(".folder").getAttribute("open")).not.toBeNull();
 }, 30_000);
 
 test("waiting to restart, the banner and its Cancel stay even when a later check cannot reach the new version's tarball", async () => {
@@ -399,6 +399,9 @@ test("a session's row is titled by its first message, with its model and its sta
 
   await item(past).locator(".title", { hasText: "hi" }).waitFor();
   expect((await item(past).boundingBox())!.height).toBeLessThanOrEqual(36);
+  // Its time stands at the row's end: the actions hidden there keep no room.
+  const [row, when] = [(await item(past).boundingBox())!, (await item(past).locator(".when").boundingBox())!];
+  expect(row.x + row.width - when.x - when.width).toBeLessThan(12);
   expect(await page.locator("#sidebar .sidebar-footer a").count()).toBe(0);
   const gear = page.getByRole("button", { name: "App menu" });
   await gear.press("Enter");

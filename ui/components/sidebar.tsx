@@ -82,7 +82,7 @@ export function Sidebar() {
   return (
     <nav id="sidebar" aria-label="Sessions by folder">
       <div class="sidebar-brand-row">
-        <h1 class="brand">
+        <p class="brand">
           <a
             href="#"
             id="home"
@@ -93,7 +93,7 @@ export function Sidebar() {
           >
             Quartermaster
           </a>
-        </h1>
+        </p>
         <SidebarToggle />
       </div>
       <p class="sidebar-actions">
@@ -149,7 +149,7 @@ export function Sidebar() {
         {listKnown.value && groups.length === 0 && !all.length && <p class="muted">No sessions yet.</p>}
         {pinned.length > 0 && <section class="pinned-sessions" aria-label="Pinned sessions">
           <strong>Pinned</strong>
-          {pinned.map(entry => <div key={entry.id} onKeyDown={rowKeys}>
+          {pinned.map(entry => <div key={entry.id} onKeyDown={event => rowKeys(event)}>
             <a href="#" aria-description="Right arrow to unpin" title={entry.cwd} aria-current={current === entry.id ? "page" : undefined}
               onClick={event => { event.preventDefault(); openListed(entry); }}>{sessionName(entry.id)}</a>
             <Pin entry={entry} />
@@ -157,7 +157,8 @@ export function Sidebar() {
         </section>}
         {/* Keyed by folder and id: groups reorder by their newest session, and a folder's collapse goes with it. */}
         {groups.map(({ folder, nodes }) => (
-          <details open class="folder" key={(filtering ? "filter:" + query + ":" : "") + folder}>
+          <div class="folder-group" key={(filtering ? "filter:" + query + ":" : "") + folder} onKeyDown={event => rowKeys(event, ":scope > .folder > summary, :scope > .folder-actions button")}>
+          <details open class="folder">
             <FolderHeading folder={folder} label={prefs.folders[folder.toLowerCase()] ?? labels.get(folder) ?? folder} />
             <ul>
               {nodes.map((node) => (
@@ -165,6 +166,8 @@ export function Sidebar() {
               ))}
             </ul>
           </details>
+          <FolderActions folder={folder} label={prefs.folders[folder.toLowerCase()] ?? labels.get(folder) ?? folder} />
+          </div>
         ))}
       </div>
       <RenameDialog />
@@ -177,11 +180,23 @@ export function Sidebar() {
   );
 }
 
+const canEdit = (folder: string) => !!folder && folder !== "(unknown folder)";
+
+/** Rename and remove, over the heading's end: beside the summary, not in it, where a screen reader would lose them. */
+function FolderActions({ folder, label }: { folder: string; label: string }) {
+  if (!folder) return null;
+  return <span class="folder-actions">
+    <RenameButton kind="folder" id={folder.toLowerCase()} name={label} />
+    {canEdit(folder) && <button type="button" tabIndex={-1} class="sidebar-edit remove-folder" title="Remove folder from Quartermaster" aria-label={`Remove folder: ${label}`}
+      onClick={() => askTrash({ folder }, label)}><TrashIcon /></button>}
+  </span>;
+}
+
 /** A folder group's heading: its name, then its branch and "worktree of <repo>" when it is in git. */
 function FolderHeading({ folder, label }: { folder: string; label: string }) {
   const git = gitWords(foldersGit.value.get(folder.toLowerCase()));
   return (
-    <summary title={folder}>
+    <summary title={folder} aria-description={canEdit(folder) ? "Right arrow to rename or remove" : undefined}>
       <span class="folder-head">
         <svg class="folder-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true">
           <path d="M2 16V4a1 1 0 0 1 1-1h5l2 2h6a1 1 0 0 1 1 1v2" />
@@ -189,12 +204,6 @@ function FolderHeading({ folder, label }: { folder: string; label: string }) {
           <path class="folder-open" d="M2 16l2-8h15l-2 8z" />
         </svg>
         <span class="folder-name" title={label}>{label}</span>
-        {folder && <RenameButton kind="folder" id={folder.toLowerCase()} name={label} />}
-        {folder && folder !== "(unknown folder)" && <button type="button" class="sidebar-edit remove-folder" title="Remove folder from Quartermaster" aria-label={`Remove folder: ${label}`} onClick={e => {
-          e.preventDefault();
-          e.stopPropagation();
-          askTrash({ folder }, label);
-        }}><TrashIcon /></button>}
       </span>
       {git.branch && (
         <span class="folder-git">
@@ -266,12 +275,12 @@ function Node({ node, current, reveal }: { node: ListNode; current: string | und
 
 /**
  * A session is one Tab stop: its link. Right goes on to Pin, Rename and Delete, Left back, so a long list
- * is not four stops a session on the way to the conversation. Yes and No, once asked, are stops as usual.
+ * is not four stops a session on the way to the conversation. A folder is one too: its heading, then its `stops`. Yes and No, once asked, are stops as usual.
  */
-function rowKeys(event: KeyboardEvent & { currentTarget: HTMLElement }) {
+function rowKeys(event: KeyboardEvent & { currentTarget: HTMLElement }, wanted = "a, button:not(:disabled)") {
   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return;
   if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
-  const stops = [...event.currentTarget.querySelectorAll<HTMLElement>("a, button:not(:disabled)")];
+  const stops = [...event.currentTarget.querySelectorAll<HTMLElement>(wanted)];
   const at = stops.indexOf(event.target as HTMLElement);
   if (at < 0) return;
   event.preventDefault();
@@ -292,7 +301,7 @@ function Item({ entry, current, worker = false }: { entry: ListEntry; current: b
       data-session={entry.id}
       class={`session-item ${state}${worker ? " worker" : ""}${current ? " current" : ""}`}
       aria-current={current ? "true" : undefined}
-      onKeyDown={rowKeys}
+      onKeyDown={event => rowKeys(event)}
     >
       <a
         href="#"
@@ -516,7 +525,7 @@ type RenameTarget = { kind: "session" | "folder"; id: string; name: string };
 const renaming = signal<RenameTarget | undefined>(undefined);
 function RenameButton(target: RenameTarget) {
   const action = "Rename " + target.kind;
-  return <button type="button" tabIndex={target.kind === "session" ? -1 : 0} class="sidebar-edit" aria-label={action + ": " + target.name} title={action} onClick={e => {
+  return <button type="button" tabIndex={-1} class="sidebar-edit" aria-label={action + ": " + target.name} title={action} onClick={e => {
     e.preventDefault();
     e.stopPropagation();
     renaming.value = target;

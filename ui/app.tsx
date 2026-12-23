@@ -200,6 +200,7 @@ export function App() {
       {(nav || !collapsed.value) && <Sidebar />}
       {!collapsed.value && <Splitter side="left" />}
       <main id="main">
+        <h1 class="page-heading">Quartermaster</h1>
         <div class="window-bar">
           <button type="button" ref={trigger} class="nav-trigger" aria-label="Sessions and settings" aria-controls="sidebar" aria-expanded={nav} onClick={() => setNav(!nav)}>
             <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M2 4h16M2 10h16M2 16h16" stroke="currentColor" stroke-width="1.6" /></svg>

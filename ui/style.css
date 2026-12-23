@@ -102,7 +102,7 @@ kbd { font-size: var(--text-xs); border: 1px solid var(--line); border-bottom-wi
 
 /* The sidebar: the wordmark and New session, sessions by folder, then the other places. */
 .sidebar-brand-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); margin: 0 0 var(--s-2); padding: 0 var(--s-1); }
-.brand { font-size: var(--text-md); margin: 0; padding: 0; }
+.brand { font-size: var(--text-md); font-weight: 600; margin: 0; padding: 0; }
 .brand a { color: inherit; text-decoration: none; }
 .sidebar-actions { margin: 0 0 var(--s-3); }
 /* Only the sessions scroll: the update banner and the footer stay in view however many there are. */
@@ -115,7 +115,10 @@ a.new-session:hover { background: light-dark(#2836a6, #2c3560); border-color: li
 #sidebar .folder > ul { margin-inline-start: var(--s-3); padding-inline-start: var(--s-1); border-inline-start: 1px solid var(--line); }
 #sidebar summary:focus-visible { outline-offset: -2px; }
 #sidebar .folder > summary { list-style: none; }
-/* Match the action buttons while hidden, without reserving title width. */
+/* Over the heading's end; the name makes room while they show. */
+.folder-group { position: relative; }
+.folder-actions { position: absolute; top: var(--s-1); right: var(--s-1); display: flex; }
+#sidebar .folder-head { padding-inline-end: 3.25rem; }
 #sidebar .folder-head { min-height: 1.5rem; display: flex; align-items: center; gap: 0.375rem; min-width: 0; }
 #sidebar .folder-icon { width: 0.9375rem; height: 0.9375rem; flex: none; color: var(--muted); }
 #sidebar .folder-name { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -147,9 +150,9 @@ a.new-session:hover { background: light-dark(#2836a6, #2c3560); border-color: li
 .session-item:has(.delete-confirm, [role="alert"]) > a { flex-basis: 100%; }
 #sidebar .session-item:has(.delete-confirm) .sidebar-edit { display: none; }
 @media (hover: hover) {
-  .session-item:not(:hover,:focus-within,:has(.delete-confirm,[role="alert"])) .item-foot,
-  .folder > summary:not(:hover,:focus-within) .sidebar-edit { position: absolute; right: 0; opacity: 0; pointer-events: none; }
-  .folder-head { position: relative; }
+  .session-item:not(:hover,:focus-within,:has(.delete-confirm,[role="alert"])) .item-foot { position: absolute; right: 0; opacity: 0; pointer-events: none; }
+  .folder-group:not(:has(> .folder > summary:is(:hover,:focus-visible), > .folder-actions:is(:hover,:focus-within))) > .folder-actions { opacity: 0; pointer-events: none; }
+  #sidebar .folder-group:not(:has(> .folder > summary:is(:hover,:focus-visible), > .folder-actions:is(:hover,:focus-within))) .folder-head { padding-inline-end: 0; }
   .session-item:is(:hover,:focus-within) .when { position: absolute; clip-path: inset(50%); }
 }
 @media (hover: none) {
@@ -276,7 +279,7 @@ pre { white-space: pre-wrap; word-break: break-word; margin: var(--s-1) 0; font-
 #view:has(> .live-layout)::after { display: none; }
 .live-layout { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; container: live-chat / inline-size; }
 .live-layout > .live-foot { flex: none; padding-inline: var(--s-5); }
-.session-heading { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+:is(.page-heading, .session-heading) { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .session-head > *, .live-foot > * { max-width: var(--column); }
 .session-head { display: grid; grid-template-columns: max(0px, (100% - var(--column)) / 2) minmax(0, 1fr) max-content; align-items: center; padding-block: var(--s-2); border-bottom: 1px solid var(--line); }
 .session-head .head-line { grid-column: 2; min-width: 0; display: flex; align-items: baseline; gap: var(--s-2); }
@@ -478,7 +481,7 @@ td.warning { color: var(--warn); }
   --kw: light-dark(#a626a4, #c678dd);
   --str: light-dark(#2f7d32, #98c379);
   --num: light-dark(#986801, #d19a66);
-  --com: light-dark(#6e7681, #7f848e);
+  --com: light-dark(#626a75, #8d939e);
   --fn: light-dark(#2f5fd0, #61afef);
   --typ: light-dark(#8a6100, #e5c07b);
 }
@@ -1506,9 +1509,9 @@ button.run-label {min-width:0; flex:1; justify-content:flex-start}
 }
 @keyframes team-wave { from { transform: scaleY(.45) } to { transform: scaleY(1.8) } }
 .team-map header, .worker-now strong { display: flex; align-items: center; gap: 8px; font-size: var(--text-sm); }
-/* The lane owns its space even when idle: tasks never resize the log. */
+/* Of one height while anything runs, so tasks coming and going never resize the log; none when idle. */
 .activity-lane { flex: none; block-size: 4.5rem; display: grid; align-items: center; grid-template-columns: minmax(0,1fr); }
-.activity-lane:empty { visibility: hidden; }
+.live-layout .activity-lane:empty { display: none; }
 .activity-lane > .team-status, .activity-failure { justify-self: center; font-size: var(--text-sm); }
 .activity-failure { color: var(--bad); }
 button.activity-card {
@@ -1749,7 +1752,6 @@ button:is(.welcome-action,.changed-value):hover:not(:disabled) { color: var(--ac
 .delete-live .trash-path { display: block; font-size: var(--text-sm); color: var(--muted); }
 .delete-live .trash-workers { display: flex; gap: var(--s-2); align-items: center; cursor: pointer; padding-block: var(--s-2); }
 .delete-live .trash-workers input { flex: none; width: 1rem; height: 1rem; accent-color: var(--accent); }
-#sidebar .folder > summary .remove-folder { margin-left: 0; }
 #sidebar button.remove-folder:is(:hover,:focus-visible) { color: var(--bad); }
 .delete-live .answer { justify-content: end; }
 .delete-live .discard-warning { color: var(--warn); }
@@ -1971,7 +1973,6 @@ button.open-external:hover {background:var(--accent-soft)}
 }
 
 #sidebar button.sidebar-edit { display:inline-grid; place-items:center; flex:none; padding:2px; min-height:1.5rem; width:1.5rem; background:transparent; border:0; color:var(--muted); }
-#sidebar .folder > summary .sidebar-edit { margin-left: auto; }
 #sidebar button.sidebar-edit:is(:hover,:focus-visible,[aria-pressed=true]) { color:var(--accent); }
 #sidebar .pinned-sessions { font-size:var(--text-sm); padding:var(--s-1); border-bottom:1px solid var(--line); margin-bottom:var(--s-2); }
 #sidebar .pinned-sessions div { display:flex; align-items:center; }
@@ -2054,6 +2055,17 @@ button.open-external:hover {background:var(--accent-soft)}
 .review-outcome { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2); padding-block:var(--s-2); }
 @container message-box (max-width: 32rem) {
   .composer-row .controls:has(.draft-toggle):not(:has(.segments)) { flex-wrap:wrap; min-width:0; }
+}
+
+/* A short window, such as 1024 × 640 at 200% zoom: what is left goes to the conversation. The last turn's figures are in
+   Usage too, so they give up their line, and Jump to latest floats at the conversation's end. */
+@media (max-height: 26rem) {
+  #live { padding-top: var(--s-2); }
+  .live-foot .foot-line:has(> .working-line.last):not(:has(.verification-group, .pull-line)) { position: absolute; bottom: 100%; right: var(--s-3); width: auto; min-height: 0; margin: 0; padding: 0 0 var(--s-1); z-index: 1; }
+  .live-foot .foot-line:not(:has(.verification-group, .pull-line)) > :is(.working-line.last, .foot-hint) { display: none; }
+  /* The dialog scrolls as one, not a sliver between its heading and its foot. */
+  .studio-shell { display: block; overflow-y: auto; }
+  .studio .studio-body { overflow: visible; }
 }
 
 /* #111, everyday use in a narrow pane (beside the Tools panel at 1024 × 640, or zoomed). */

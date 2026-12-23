@@ -64,8 +64,9 @@ export function Live({ session }: { session: LiveSession }) {
       <h2 class="session-heading" data-conversation={session.id}>{sessionName(session.id, session.session)}</h2>
       <RunBar session={session} />
       <div class="live-body">
-        <div class="activity-lane" role="region" aria-label="Live activity"><ActivityCard key={session.id} session={session} /></div>
         <Log session={session} jump={jump} />
+        {/* Below the Exchange, so what is being read stays where it is when a task starts or the last one ends. */}
+        <div class="activity-lane" role="region" aria-label="Live activity"><ActivityCard key={session.id} session={session} /></div>
       </div>
       <div class="live-foot">
         <div class="foot-line">

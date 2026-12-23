@@ -210,12 +210,17 @@ export async function matchingFiles(root: string, prefix: string, limit = FILES_
 /** The app itself, as a user of the shells kept ready: it stays one until the process exits. */
 const APP = {};
 
+/** Have the shell a session in `cwd` would use started now: as the app opens, as its window is returned to, and as a message is written. */
+export function readyShell(cwd?: string): void {
+  const { settings } = loadSettings(cwd);
+  const shell = settings.tools.shell ? chooseShell(settings.shell) : undefined;
+  if (shell && !(settings.sandbox && shell.name === "bash")) warmShell(settings.sandbox ? { ...shell, sandbox: true } : shell, APP);
+}
+
 export function addComposerRoutes(router: Router, sessions: LiveSessions): void {
   router.post("/api/shell/ready", async ({ request }) => {
     const { cwd } = await body(request);
-    const { settings } = loadSettings(typeof cwd === "string" && !folderProblem(cwd) ? cwd : undefined);
-    const shell = settings.tools.shell ? chooseShell(settings.shell) : undefined;
-    if (shell && !(settings.sandbox && shell.name === "bash")) warmShell(settings.sandbox ? { ...shell, sandbox: true } : shell, APP);
+    readyShell(typeof cwd === "string" && !folderProblem(cwd) ? cwd : undefined);
     return json({}, 202);
   });
 

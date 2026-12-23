@@ -479,6 +479,8 @@ test("Live activity persists through idle replies and a worker without moving th
     return [rect(".exchange-pane").top, rect("#composer").top];
   });
   const before = await layout();
+  // Nothing running: no space is kept for it.
+  expect(await lane.isVisible()).toBe(false);
   await enter("run checks");
   await page.getByText("Tests started.", { exact: true }).waitFor();
   const job = card.locator('[data-task="job-1"]');
@@ -511,20 +513,31 @@ test("Live activity persists through idle replies and a worker without moving th
       const doc = el.ownerDocument;
       const label = el.querySelector(".activity-label")!;
       return { overflow: doc.documentElement.scrollWidth > doc.documentElement.clientWidth,
-        overlap: el.getBoundingClientRect().bottom > doc.querySelector(".exchange-pane")!.getBoundingClientRect().top + 1,
+        overlap: el.getBoundingClientRect().top < doc.querySelector(".exchange-pane")!.getBoundingClientRect().bottom - 1,
         motion: doc.defaultView!.getComputedStyle(label).animationName };
     });
     expect({ width, ...geometry }).toEqual({ width, overflow: false, overlap: false, motion: width === 768 ? "none" : "activity-sweep" });
   }
   const parallel = await layout();
+  // Reading back while the last tasks end: the text in view stays where it is.
+  await page.setViewportSize({ width: 1280, height: 420 });
+  const log = page.locator("#live");
+  await log.hover();
+  await page.mouse.wheel(0, -120);
+  await page.locator(".jump-latest:not([aria-hidden])").waitFor();
+  await page.waitForTimeout(300);
+  const reading = await log.evaluate(el => [el.scrollTop, el.getBoundingClientRect().top]);
   await Bun.write(`${box.work}/finish.txt`, "done");
   await job.waitFor({ state: "detached" });
   expect(await card.innerText()).toContain("Review the index");
-  expect(await layout()).toEqual(parallel);
+  expect(await log.evaluate(el => [el.scrollTop, el.getBoundingClientRect().top])).toEqual(reading);
   expect(await composer().evaluate(el => el.ownerDocument.activeElement === el)).toBe(true);
   fake.release();
   await card.waitFor({ state: "detached" });
   await page.getByText("Review complete.", { exact: true }).waitFor();
+  await lane.waitFor({ state: "hidden" });
+  expect(await log.evaluate(el => [el.scrollTop, el.getBoundingClientRect().top])).toEqual(reading);
+  await page.setViewportSize({ width: 1920, height: 900 });
   expect(await layout()).toEqual(parallel);
   expect(await composer().inputValue()).toBe("keep this draft");
   expect(fake.requests).toHaveLength(7);

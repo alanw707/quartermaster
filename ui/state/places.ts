@@ -25,7 +25,7 @@ const PLACES: Place[] = [
   { label: "Storage & maintenance", kind: "Page", words: "trash restore deleted disk space clean", open: () => go({ view: "maintenance" }) },
   { label: "Settings", kind: "Page", words: "preferences options configuration", open: () => { settingsSection.value = "general"; go({ view: "settings" }); } },
   { label: "Providers", kind: "Settings", words: "login log in sign in account api key anthropic copilot codex chatgpt connect", open: () => go({ view: "providers" }) },
-  { label: "Suggestions", kind: "Settings", words: "savings advice cost", open: () => go({ view: "suggestions" }) },
+  { label: "Suggestions", kind: "Settings", words: "savings advice cheaper", open: () => go({ view: "suggestions" }) },
   ...SETTINGS_SECTIONS.flatMap(({ id, label }): Place[] => id === "general" ? [] : [
     { label, kind: "Settings", words: SECTION_WORDS[id], open: () => { settingsSection.value = id; go({ view: "settings" }); } },
   ]),
