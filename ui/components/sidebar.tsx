@@ -135,8 +135,8 @@ export function Sidebar() {
         {listKnown.value && groups.length === 0 && !all.length && <p class="muted">No sessions yet.</p>}
         {pinned.length > 0 && <section class="pinned-sessions" aria-label="Pinned sessions">
           <strong>Pinned</strong>
-          {pinned.map(entry => <div key={entry.id}>
-            <a href="#" title={entry.cwd} aria-current={current === entry.id ? "page" : undefined}
+          {pinned.map(entry => <div key={entry.id} onKeyDown={rowKeys}>
+            <a href="#" aria-description="Right arrow to unpin" title={entry.cwd} aria-current={current === entry.id ? "page" : undefined}
               onClick={event => { event.preventDefault(); openListed(entry); }}>{sessionName(entry.id)}</a>
             <Pin entry={entry} />
           </div>)}
@@ -250,6 +250,20 @@ function Node({ node, current, reveal }: { node: ListNode; current: string | und
   );
 }
 
+/**
+ * A session is one Tab stop: its link. Right goes on to Pin, Rename and Delete, Left back, so a long list
+ * is not four stops a session on the way to the conversation. Yes and No, once asked, are stops as usual.
+ */
+function rowKeys(event: KeyboardEvent & { currentTarget: HTMLElement }) {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return;
+  if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+  const stops = [...event.currentTarget.querySelectorAll<HTMLElement>("a, button:not(:disabled)")];
+  const at = stops.indexOf(event.target as HTMLElement);
+  if (at < 0) return;
+  event.preventDefault();
+  stops[at + (event.key === "ArrowRight" ? 1 : -1)]?.focus();
+}
+
 function Item({ entry, current, worker = false }: { entry: ListEntry; current: boolean; worker?: boolean }) {
   const words = statusWords(entry);
   const key = conversationKey(entry);
@@ -264,9 +278,11 @@ function Item({ entry, current, worker = false }: { entry: ListEntry; current: b
       data-session={entry.id}
       class={`session-item ${state}${worker ? " worker" : ""}${current ? " current" : ""}`}
       aria-current={current ? "true" : undefined}
+      onKeyDown={rowKeys}
     >
       <a
         href="#"
+        aria-description="Right arrow for pin, rename and delete"
         title={`${label} · ${words}${entry.live?.writing ? " · changed files this turn" : ""}\n${entry.provider ?? "?"}, ${entry.model ?? "?"}\n${entry.cwd ?? "?"}`}
         onClick={(event) => {
           event.preventDefault();
@@ -282,7 +298,7 @@ function Item({ entry, current, worker = false }: { entry: ListEntry; current: b
         <Pin entry={entry} />
         <RenameButton kind="session" id={key} name={label} />
         {entry.status === "running"
-          ? !worker && entry.live && <button class="delete-session" type="button" aria-label={`Delete session ${sessionName(entry.id)}`}
+          ? !worker && entry.live && <button class="delete-session" type="button" tabIndex={-1} aria-label={`Delete session ${sessionName(entry.id)}`}
             title="Stop and move this session to Trash" onClick={() => askTrash({ chief: entry.id }, sessionName(entry.id))}><TrashIcon /></button>
           : !(entry.status === "interrupted" && !entry.recoverable) && <DeleteControl id={entry.id} onProblem={setProblem} />}
       </div>
@@ -402,7 +418,7 @@ function TrashConfirmation({ target, name, entries }: TrashPreview) {
 }
 
 /**
- * A session's Delete, shown on hover and on keyboard focus of its item (a
+ * A session's Delete, shown on hover and on keyboard focus of its item, Right arrow reaching it (a
  * session that is not running). The first press asks in place, "Delete?"
  * with Yes and No (no browser confirm: the app runs in a webview); Yes moves
  * its record to the trash and the list drops it. A refusal goes to `onProblem`.
@@ -424,6 +440,7 @@ function DeleteControl({ id, onProblem }: { id: string; onProblem: (message: str
       <button
         ref={button}
         type="button"
+        tabIndex={-1}
         class="delete-session"
         title="Move this session to Trash"
         aria-label={`Delete session ${sessionName(id)}`}
@@ -475,7 +492,7 @@ function Pin({ entry }: { entry: ListEntry }) {
   const pinned = sidebar.value.pins.includes(key);
   const action = pinned ? "Unpin session" : "Pin session";
   const [error, setError] = useState<string>();
-  return <><button type="button" class="sidebar-edit" aria-pressed={pinned} aria-label={action + ": " + sessionName(entry.id)} title={action}
+  return <><button type="button" tabIndex={-1} class="sidebar-edit" aria-pressed={pinned} aria-label={action + ": " + sessionName(entry.id)} title={action}
     onClick={() => { setError(undefined); saveSidebar("pin", key, !pinned).catch(e => setError(messageOf(e))); }}>
     <svg width="15" height="15" viewBox="0 0 20 20" fill={pinned ? "currentColor" : "none"} stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M8 3h9v9l-3-1-4 4-5-5 4-4zM7.5 12.5 2 18"/></svg>
   </button>{error && <span role="alert">{error}</span>}</>;
@@ -485,7 +502,7 @@ type RenameTarget = { kind: "session" | "folder"; id: string; name: string };
 const renaming = signal<RenameTarget | undefined>(undefined);
 function RenameButton(target: RenameTarget) {
   const action = "Rename " + target.kind;
-  return <button type="button" class="sidebar-edit" aria-label={action + ": " + target.name} title={action} onClick={e => {
+  return <button type="button" tabIndex={target.kind === "session" ? -1 : 0} class="sidebar-edit" aria-label={action + ": " + target.name} title={action} onClick={e => {
     e.preventDefault();
     e.stopPropagation();
     renaming.value = target;

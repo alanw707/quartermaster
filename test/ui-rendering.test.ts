@@ -166,6 +166,16 @@ test("an older SKILL.md read renders as a skill invocation, not as a raw file re
   expect(await card.textContent()).not.toContain(path);
 }, 30_000);
 
+test("a finished turn's line counts the calls that failed, not a search that found nothing", async () => {
+  fake.script(
+    { chunks: [], toolUse: { id: "toolu_f1", name: "read", input: { path: "missing.txt" } } },
+    { chunks: [], toolUse: { id: "toolu_f2", name: "grep", input: { pattern: "nowhere-to-be-found" } } },
+    { chunks: ["It is not there."] },
+  );
+  await openPast(await session("read the missing file\n"));
+  expect(await page.locator("#exchange details.worked > summary").textContent()).toMatch(/^Worked(?: for \d+s)? · 2 tool calls · 1 failed$/);
+}, 30_000);
+
 test("a finished turn folds its work into one 'Worked for' line between the message and the last reply; thinking shows timed (ADR-0017)", async () => {
   writeFileSync(join(box.work, "notes.txt"), "first\nsecond\n");
   fake.script(

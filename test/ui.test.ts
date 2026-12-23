@@ -321,6 +321,7 @@ test("a session started from the form streams its reply and shows the turn's usa
   await page.locator("#live").getByText("Hello from the app.").waitFor();
 
   // End session asks in place first (critique live#7): No keeps the session, and nothing was ended.
+  await page.getByRole("button", { name: "Session menu" }).click();
   await page.getByRole("button", { name: "End session" }).click();
   const ask = page.getByRole("group", { name: "End session?" });
   await ask.getByRole("button", { name: "No" }).click();
@@ -330,7 +331,7 @@ test("a session started from the form streams its reply and shows the turn's usa
   await ask.getByRole("button", { name: "Yes" }).click();
   // Attached: the live session-end line folds into the finished turn (ADR-0017).
   await page.locator("#live").getByText("Session ended by user").waitFor();
-  // The header says so too: it was written while the session ran.
+  // The session menu says so too: it was written while the session ran.
   expect(await page.locator(".facts").textContent()).toEndWith(" · ended by user");
 }, 30_000);
 
@@ -513,6 +514,7 @@ test("a Handoff drafted from the app is edited, started on another model, and th
   const first = basename(box.recordFiles()[0]!, ".jsonl");
   await page.getByRole("textbox", { name: "Message", exact: true }).fill("Private draft for the original model.");
 
+  await page.getByRole("button", { name: "Session menu" }).click();
   await page.getByRole("button", { name: "Hand off" }).click();
   const live = page.locator("#live");
   await live.getByText("Handoff requested by Quartermaster").waitFor();
@@ -557,6 +559,7 @@ test("a drafting failure in the app offers retry and the rules; the rule-built H
   await page.goto(core.open);
   await liveSession("find the widget", "Found it in src/widget.ts.");
 
+  await page.getByRole("button", { name: "Session menu" }).click();
   await page.getByRole("button", { name: "Hand off" }).click();
   await page.getByText("fake: malformed request").first().waitFor();
   expect(await page.getByRole("button", { name: "Retry drafting" }).count()).toBe(1);

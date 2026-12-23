@@ -66,7 +66,7 @@ test("the Exchange follows streaming answers, pauses while reading and resumes a
   await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
   await page.locator(`h2[data-conversation="${id}"]`).waitFor();
   const live = page.locator("#live");
-  const head = page.locator(".session-head");
+  const head = page.locator("#tabbar");
   const composer = page.getByLabel("Message");
 
   // A first turn taller than the view.
@@ -97,7 +97,7 @@ test("the Exchange follows streaming answers, pauses while reading and resumes a
   await waitForBottom();
   expect(await scrollTop()).toBeGreaterThan(at);
   expect(await bottomGap()).toBeLessThanOrEqual(2);
-  // The head and the composer never moved: only the Exchange scrolls.
+  // The tab bar and the composer never moved: only the Exchange scrolls.
   expect(await head.boundingBox()).toEqual(headAt);
   expect((await composer.boundingBox())!.y).toBe(composerAt!.y);
   expect(await page.locator("#view").evaluate((view: any) => view.scrollHeight - view.clientHeight)).toBe(0);

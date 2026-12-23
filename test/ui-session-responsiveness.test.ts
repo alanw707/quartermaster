@@ -13,7 +13,7 @@ for (const tabs of native ? [5, 10] : [2, 10]) test(`Send and Stop with ${tabs} 
   await box.run(["login", "anthropic"], "sk-ant-test-0000-not-a-real-key\n");
   // Output under the command as it runs: what this waits for.
   await Bun.write(box.home + "/config.json", JSON.stringify({ desktop: { autoCollapseOutput: false } }));
-  const core = native ? await desktopWindow(box, fake.url, false) : await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  const core = native ? await desktopWindow(box, fake.url, false) : await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url, QM_BACKGROUND_AFTER_MS: "60000" });
   const browser = native ? undefined : await chromium.launch({ channel: "msedge" });
   const page = "page" in core ? core.page : await browser!.newPage();
   page.setDefaultTimeout(4000);

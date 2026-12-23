@@ -26,7 +26,7 @@ import { memo } from "../memo.ts";
  * - `keep`: always shown: a warning, a failure, a dialog, a waiting prompt;
  * - `apart`: between turns, never grouped: the session's end, a continuation.
  * `steer`: a developer message sent as a steer: it redirects the turn before it rather than following a finished one.
- * `ends`: the entry that closes its turn (its usage). `tool`: a tool call, `thought`: a thought; both counted on the line.
+ * `ends`: the entry that closes its turn (its usage). `tool`: a tool call, `thought`: a thought; both counted on the line. `failed`: a tool call that failed, counted too.
  * `pending`: what the turn is waiting on in this entry, while it is: "running shell", "waiting for your answer".
  * `toolName`, `subject`: a tool call's tool and what it worked on, as its card's line says (milestone six, for the Explored row).
  * `note`: a note to the model (an extension's message, a recall note), queued ahead of the turn it is for.
@@ -35,7 +35,7 @@ import { memo } from "../memo.ts";
  * `callId`: a tool call's id, by which a turn that changed files is found (milestone nine's "Not verified" mark).
  */
 export type Role = "developer" | "reply" | "work" | "keep" | "apart";
-export type Row = { key: string | number; role: Role; ends?: boolean; tool?: boolean; thought?: boolean; pending?: string; time?: number; toolName?: string; subject?: string; silent?: boolean; note?: boolean; steer?: boolean; callId?: string; jobActivity?: boolean; quietPollFor?: string; node: ComponentChildren };
+export type Row = { key: string | number; role: Role; ends?: boolean; tool?: boolean; failed?: boolean; thought?: boolean; pending?: string; time?: number; toolName?: string; subject?: string; silent?: boolean; note?: boolean; steer?: boolean; callId?: string; jobActivity?: boolean; quietPollFor?: string; node: ComponentChildren };
 
 /** A run of reads, lists and searches as one Explored row (milestone six, spec section 5). */
 export const grouped = (rows: readonly Row[]): Row[] =>
@@ -222,6 +222,7 @@ const TurnView = memo(function TurnView({ rows, finished, mark, recent, workPosi
   const start = rows.find((row) => row.time !== undefined)?.time;
   const end = (rows.find((row) => row.ends) ?? rows.findLast((row) => row.time !== undefined))?.time;
   const tools = folded.filter((row) => row.tool).length;
+  const failed = folded.filter((row) => row.failed).length;
   const thoughts = folded.filter((row) => row.thought).length;
   const took = start !== undefined && end !== undefined && end > start ? `Worked for ${elapsed(end - start)}` : "Worked";
   return (
@@ -237,6 +238,7 @@ const TurnView = memo(function TurnView({ rows, finished, mark, recent, workPosi
             {took}
             {thoughts > 0 && <span class="muted">{` · ${thoughts} thought${thoughts === 1 ? "" : "s"}`}</span>}
             {tools > 0 && <span class="muted">{` · ${tools} tool call${tools === 1 ? "" : "s"}`}</span>}
+            {failed > 0 && ` · ${failed} failed`}
           </summary>
           {(!finished || mounted || recent || anchor || inspected.current) && <div class="worked-items" ref={work}>{grouped(rows).map(row => outside.has(row) ? null : step(row))}</div>}
         </details>

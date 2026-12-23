@@ -185,6 +185,10 @@ function subject(name: string, args: Args): string | undefined {
 }
 
 /** What a call worked on, as its card's line says it (the Explored row lists these). */
+/** Whether a call failed, as its card marks it: also a background job that ended with an exit code other than 0. */
+export const callFailed = (name: string, args: unknown, result: ToolResult | undefined) =>
+  failedCall(name, argsOf(args), result) || (name === "job" && (result?.backgroundJob?.exitCode ?? 0) !== 0);
+
 export const callSubject = (name: string, args: unknown) => shellSummary(name, args) ?? subject(name, argsOf(args));
 
 /**
@@ -345,7 +349,7 @@ export function ToolCard({
   const more = command !== undefined && !does ? describeCommand(command).more : 0;
   const state = status(name, a, previous, result, running, asking);
   const stage: Stage = result ? "done" : running ? "running" : "asked";
-  const failed = failedCall(name, a, result) || (name === "job" && (result?.backgroundJob?.exitCode ?? 0) !== 0);
+  const failed = callFailed(name, a, result);
   const skillVerb = failed ? "Failed to load skill" : { done: "Used skill", running: "Using skill", asked: "Use skill" }[stage];
   const dim = foundNothing(name, a, result);
   const [open, onToggle] = useOpen();

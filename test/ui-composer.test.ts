@@ -282,7 +282,7 @@ test("/handoff from the composer drafts a Handoff, as Hand off does; the command
   await page.keyboard.type("find the widget");
   await page.keyboard.press("Enter");
   await page.locator("#live").getByText("Found it in src/widget.ts.").waitFor();
-  await page.getByRole("button", { name: "Hand off" }).and(page.locator(":enabled")).waitFor();
+  await page.locator('#composer button[type="submit"]').waitFor();
 
   // `/` offers the core's commands.
   const menu = page.getByRole("listbox", { name: "Commands" });
