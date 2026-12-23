@@ -97,7 +97,7 @@ kbd { font-size: var(--text-xs); border: 1px solid var(--line); border-bottom-wi
 #drawer h2 { font-size: var(--text-lg); margin: var(--s-2) 0 var(--s-3); }
 #drawer h3 { font-size: var(--text-md); margin: var(--s-5) 0 var(--s-2); }
 #view textarea, #drawer textarea { max-width: 100%; box-sizing: border-box; }
-#view > h2, .session-head h2 { font-size: var(--text-xl); margin: var(--s-1) 0 var(--s-2); }
+:is(#view, .settings-body) > h2, .session-head h2 { font-size: var(--text-xl); margin: var(--s-1) 0 var(--s-2); }
 #view > h3 { font-size: var(--text-lg); margin: var(--s-6) 0 var(--s-2); }
 
 /* The sidebar: the wordmark and New session, sessions by folder, then the other places. */
@@ -183,10 +183,21 @@ a.new-session:hover { background: light-dark(#2836a6, #2c3560); border-color: li
 #session-menu p { margin: var(--s-1) 0 0; font-size: var(--text-xs); color: var(--muted); }
 #session-menu .session-actions { margin: 0 calc(-1 * var(--s-2)) var(--s-2); padding-bottom: var(--s-2); border-bottom: 1px solid var(--line); }
 @supports (top: anchor(bottom)) { :is(#app-menu, #session-menu) { top: anchor(bottom); right: anchor(right); } }
-.settings-pages { display: flex; flex-wrap: wrap; gap: var(--s-1); margin-bottom: var(--s-3); }
-:is(#app-menu,.settings-pages) a { display: block; padding: .45rem .75rem; border-radius: var(--radius); color: inherit; text-decoration: none; font-size: var(--text-sm); }
-:is(#app-menu,.settings-pages) a:hover { background: var(--surface-hover); }
-:is(#app-menu,.settings-pages) a[aria-current="page"] { background: var(--accent-soft); font-weight: 600; }
+.settings-pages, .settings-pages .settings-sections { display: flex; flex-wrap: wrap; gap: 0 var(--s-1); margin: 0; border: 0; }
+.settings-pages { margin-bottom: var(--s-3); padding-bottom: var(--s-1); border-bottom: 1px solid var(--line); }
+.settings-pages .settings-sections { display: contents; }
+:is(.settings-pages a, .settings-pages .settings-sections button) { display: block; box-sizing: border-box; line-height: 1.4; text-decoration: none; min-height: var(--hit); padding: .25rem .625rem; border: 0; border-radius: var(--radius); background: none; box-shadow: none; color: inherit; font-size: var(--text-sm); text-align: left; }
+:is(.settings-pages a, .settings-pages .settings-sections button):hover { background: var(--surface-hover); }
+:is(.settings-pages a[aria-current="page"], .settings-pages .settings-sections button[aria-pressed="true"]) { background: var(--accent-soft); box-shadow: none; font-weight: 600; }
+.settings-body { min-width: 0; }
+/* Beside the settings when there is room, so the list costs no height. */
+@container workspace (min-width: 44rem) {
+  .settings-shell { display: grid; grid-template-columns: 8.5rem minmax(0, 1fr); gap: var(--s-5); }
+  .settings-pages { position: sticky; top: 0; align-self: start; flex-direction: column; align-items: stretch; flex-wrap: nowrap; border: 0; }
+}
+#app-menu a { display: block; padding: .45rem .75rem; border-radius: var(--radius); color: inherit; text-decoration: none; font-size: var(--text-sm); }
+#app-menu a:hover { background: var(--surface-hover); }
+#app-menu a[aria-current="page"] { background: var(--accent-soft); font-weight: 600; }
 .sidebar-version { margin: 0; padding: 0 var(--s-2); color: var(--muted); font-size: var(--text-xs); font-variant-numeric: tabular-nums; cursor: default; }
 
 /* The tab bar over the middle pane, and the drawer's toggle. */
@@ -930,6 +941,8 @@ details.item.thinking .markdown { margin-top: var(--s-1); color: var(--muted); f
   #settings-table td.value, #settings-table td.change { grid-column: 1 / -1; max-width: none; }
   #settings-table td.value { color: var(--muted); font-size: var(--text-sm); margin-bottom: var(--s-1); }
   #settings-table td.value::before { content: "Current · "; }
+  /* A choice shows what is in effect itself. */
+  #settings-table tr[data-key] td.value:empty { display: none; }
 }
 @container preferences (max-width: 31rem) {
   .settings-folder label { flex-basis: 100%; }
@@ -1192,7 +1205,7 @@ p.not-verified button.link:hover { text-decoration: underline; background: none;
 .item.prompt.budget-prompt .budget-raise { width: 7em; }
 .item.meta.budget pre { white-space: pre-wrap; }
 /* Milestone thirteen, tickets 01-02: a memory's provenance columns (from, approved, verified, reached, flags) and its stale and conflict flags. */
-.memory-provenance { display: grid; grid-template-columns: repeat(5, minmax(7rem, auto)); gap: 0 var(--s-3); margin: var(--s-1) 0 0; font-size: var(--text-sm); justify-content: start; }
+.memory-provenance { display: grid; max-width: 45rem; grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr)); gap: 0 var(--s-3); margin: var(--s-1) 0 0; font-size: var(--text-sm); }
 .memory-provenance > div { display: flex; flex-direction: column; min-width: 0; }
 .memory-provenance dt { color: var(--muted); font-size: var(--text-xs); }
 .memory-provenance dd { margin: 0; overflow-wrap: anywhere; display: flex; flex-wrap: wrap; gap: var(--s-1); }
@@ -1200,7 +1213,6 @@ p.not-verified button.link:hover { text-decoration: underline; background: none;
 .memory-flag.unapproved, .memory-flag.retired { color: var(--muted); }
 .memory-flag.stale, .memory-flag.conflict { border-color: var(--warn, var(--accent)); color: var(--warn, var(--accent)); font-weight: 600; }
 .memory-why { font-size: var(--text-sm); background: var(--warn-bg); color: var(--warn); padding: var(--s-2); border-radius: var(--radius); }
-@media (max-width: 40rem) { .memory-provenance { grid-template-columns: repeat(2, minmax(7rem, auto)); } }
 
 /* Milestone thirteen: workflow gates (ui/components/workflow-gate.tsx) and the workflow's lines in the Exchange. */
 .workflow-gate { border: 1px solid var(--warn-line); background: var(--warn-bg); border-radius: var(--radius); padding: var(--s-3) var(--s-4); margin-bottom: var(--s-2); }
@@ -1606,7 +1618,7 @@ button:disabled, button[aria-disabled="true"] { cursor: not-allowed; }
 button[aria-busy="true"], .answer[aria-busy="true"] button { cursor: progress; }
 :where(table, time, .status, .when, .foot-line, .team-strip) { font-variant-numeric: tabular-nums; }
 :is(#settings, #view, .drawer-panel, .studio-body, .sidebar-sessions) { scroll-padding-block: var(--s-3); }
-#view > h2, #settings > h2 { font-size: 1.625rem; letter-spacing: -.025em; line-height: 1.24; margin-block: var(--s-2) var(--s-3); }
+:is(#view, .settings-body) > h2, #settings > h2 { font-size: 1.625rem; letter-spacing: -.025em; line-height: 1.24; margin-block: var(--s-2) var(--s-3); }
 #view > p, #settings section > p:not(.settings-file), #view .setting-help { max-inline-size: 72ch; overflow-wrap: anywhere; }
 #view > p.facts, #settings .facts, #settings .settings-file { line-height: 1.55; }
 #view > p.error, .drawer-panel .error, .studio .error, .prompt .error { overflow-wrap: anywhere; color: var(--bad); }
@@ -1773,9 +1785,6 @@ button:is(.welcome-action,.changed-value):hover:not(:disabled) { color: var(--ac
 /* Everyday choices, with scoped filters for the rest. */
 .config-paths { font-size: var(--text-sm); color: var(--muted); }
 .config-paths summary, .review-details summary, .activity-history summary { width: fit-content; line-height: 1.85; color: var(--muted); }
-.setting-groups { display: flex; flex-wrap: wrap; gap: .25rem; margin-block: var(--s-2) var(--s-4); }
-.setting-groups button { color: var(--muted); font-size: var(--text-sm); background: none; border: 1px solid transparent; min-height: 2rem; padding: .25rem .65rem; }
-.setting-groups button[aria-pressed=true] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 #settings-table tr[hidden] { display: none; }
 #sessions .record-title a { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; line-height: 1.6; }
 .session-link { overflow-wrap: anywhere; }
@@ -1799,7 +1808,6 @@ button:is(.welcome-action,.changed-value):hover:not(:disabled) { color: var(--ac
 .combined-actions button.discard-worker { background: transparent; border-color: transparent; color: var(--bad); }
 @media (prefers-reduced-motion: no-preference) {
   .combined-file > summary::before { transition: transform .14s ease-out; }
-  .setting-groups button { transition: color .14s ease-out, background-color .14s ease-out; }
 }
 
 /* Keep the activity row aligned with the composer as controls appear. */
@@ -1988,10 +1996,8 @@ button.open-external:hover {background:var(--accent-soft)}
 .start-modes [aria-pressed=true] { color:var(--accent); border-color:var(--accent); }
 .home-question { width:100%; max-width:var(--column); box-sizing:border-box; resize:vertical; }
 #view:has(#settings-general, #new-session-form) { padding-top:.25rem; }
-#view:has(#settings-general) .settings-pages { margin-bottom:.25rem; }
-#view:has(#settings-general) .settings-pages a { padding-block:.25rem; }
 #settings:has(#settings-general) > h2 { margin-block:.25rem; }
-#settings .settings-folder, #settings > .facts, #settings .settings-sections, #settings .settings-search, #settings .setting-groups { margin-block:.125rem; }
+#settings .settings-folder, #settings > .facts, #settings .settings-sections, #settings .settings-search { margin-block:.125rem; }
 #settings .settings-sections button { padding:.25rem .625rem; }
 #settings-table td { padding-block:.375rem; }
 @container preferences (min-width: 52rem) {
@@ -2000,7 +2006,6 @@ button.open-external:hover {background:var(--accent-soft)}
   #settings-general { display:flex; flex-wrap:wrap; align-items:center; gap:.25rem .5rem; }
   #settings-general > :is(.notice,p,details[open],.settings-sections) { flex-basis:100%; }
   #settings .settings-search { flex:1 1 12rem; }
-  #settings .setting-groups button { padding-inline:.375rem; }
   #settings-table { margin:0; }
 }
 @media (max-height: 720px) {
@@ -2032,7 +2037,7 @@ button.open-external:hover {background:var(--accent-soft)}
   #settings-table tr[data-key] td { padding-block:.125rem; }
   #settings-table tr[data-key] td.value { grid-column:2; grid-row:1; margin:0; }
   #settings-table tr[data-key] td:nth-child(3) { grid-column:3; }
-  #settings .settings-sections button, #settings .setting-groups button { padding-inline:.375rem; }
+  #settings .settings-sections button { padding-inline:.375rem; }
 }
 
 .saved-draft { font-size:var(--text-sm); color:var(--muted); }

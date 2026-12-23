@@ -338,7 +338,7 @@ By default the model searches without asking. If you set a lower permission leve
 
 ### Desktop graphics and settings
 
-Open **Settings → General** and search for a setting by name. A search keeps unsaved values in the other rows until you leave the section. The source beside each value tells you whether the project overrides your file.
+Open **Settings → General** and search for a setting by name. A search keeps unsaved values in the other rows until you leave the section. Switches and lists save as you change them; for a typed value, press Enter or **Set**. The source beside each value tells you whether the project overrides your file.
 
 **Smooth streaming** is the Windows default. It asks the app's WebView2 window to use the GPU renderer without Skia Graphite. On the tested machine this reduced the first-reply typing stall while keeping GPU rasterisation and compositing. If you see text or scrolling problems, find **desktop.graphics**, choose **System default**, press **Set**, then close and reopen the app. Finish running work and save drafts before closing. You can also launch `quartermaster.exe --system-graphics` for one run.
 

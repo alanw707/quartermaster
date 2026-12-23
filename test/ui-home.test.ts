@@ -118,7 +118,7 @@ test("a new session starts in the default folder with its first message; an old 
     await button("Open Providers").waitFor();
     await search.fill("permission rules");
     await button("Open Permissions").click();
-    await page.locator('#settings [aria-pressed=true]', { hasText: "Permissions" }).waitFor();
+    await page.locator('.settings-pages [aria-pressed=true]', { hasText: "Permissions" }).waitFor();
     await search.fill("memory integrity");
     await search.press("Enter");
     await page.locator('#settings-table tr[data-key="memory.integrity"]').waitFor();

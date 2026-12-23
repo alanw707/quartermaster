@@ -579,7 +579,7 @@ test("Ctrl+K also finds settings and tools: Enter opens the first, and any setti
   await search.press("ArrowDown");
   expect(await page.evaluate("document.activeElement.textContent")).toBe("AppearanceSettings");
   await page.keyboard.press("Enter");
-  await page.locator("#settings").getByRole("button", { name: "Appearance", pressed: true }).waitFor();
+  await page.locator(".settings-pages").getByRole("button", { name: "Appearance", pressed: true }).waitFor();
 
   await search.fill("daily budget");
   await found.getByRole("button", { name: "Search settings for “daily budget”" }).click();

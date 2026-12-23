@@ -101,7 +101,7 @@ test("context savings uses two switches, preserves advanced choices and keeps ha
   expect(saved().tools.interface).toBe("compact");
   expect(saved().masking.keep).toBe(7);
   expect(saved().handoff.autoContinue).toBe(true);
-  await page.getByRole("button", { name: "All", exact: true }).click();
+  await page.getByLabel("Show settings").selectOption("All");
   for (const key of ["contextPolicy", "history.summarise", "masking.on", "summarisers", "tools.result_search", "tools.interface"]) {
     expect(await row(key).count()).toBe(0);
   }
@@ -117,15 +117,15 @@ test("changing a setting writes its file and shows its new source", async () => 
   write(userConfig(), JSON.stringify({ zebra: "kept" }));
   await openSettings("General");
   expect(await page.locator("#settings-table tr[data-key]:visible").count()).toBeLessThanOrEqual(8);
-  await page.getByRole("button", { name: "All", exact: true }).click();
+  await page.getByLabel("Show settings").selectOption("All");
   expect(await row("handoff.autoContinue").locator(".source").textContent()).toBe("default");
 
   // Yours: the user's file, its other keys kept.
-  await row("handoff.autoContinue").getByLabel("Value for handoff.autoContinue").selectOption("true");
-  await row("handoff.autoContinue").getByRole("button", { name: "Set" }).click();
+  const automatic = row("handoff.autoContinue").getByRole("switch", { name: "Continue automatically" });
+  await automatic.click();
   await row("handoff.autoContinue").locator(".source", { hasText: "user" }).waitFor();
-  expect(await row("handoff.autoContinue").locator(".value").textContent()).toBe("true");
-  expect(JSON.parse(readFileSync(userConfig(), "utf8"))).toEqual({ zebra: "kept", handoff: { autoContinue: true } });
+  expect(await automatic.getAttribute("aria-checked")).toBe("false");
+  expect(JSON.parse(readFileSync(userConfig(), "utf8"))).toEqual({ zebra: "kept", handoff: { autoContinue: false } });
 
   // The project's: the project file is made, and the value is marked as the project's.
   await row("handoff.autoContinueLimit").getByLabel("Value for handoff.autoContinueLimit").fill("7");
@@ -148,8 +148,30 @@ test("changing a setting writes its file and shows its new source", async () => 
   // A hand edit shows when the screen is next loaded.
   write(userConfig(), JSON.stringify({ shell: "powershell" }));
   await openSettingsPage(page, "Settings");
-  await page.getByRole("button", { name: "Custom", exact: true }).click();
+  await page.getByLabel("Show settings").selectOption("Custom");
   await row("shell").locator(".source", { hasText: "user" }).waitFor();
+}, 30_000);
+
+test("a choice saves as it is made, the last of several quick ones wins, and a refused one goes back", async () => {
+  await openSettings("General");
+  const thinking = row("thinking");
+  const select = thinking.getByLabel("Value for thinking");
+  let sent = 0;
+  await page.route("**/api/config", async route => { if (route.request().method() === "POST") { sent++; await Bun.sleep(300); } await route.continue(); });
+  for (const level of ["low", "medium", "high"]) await select.selectOption(JSON.stringify(level));
+  await thinking.getByText("Saved", { exact: true }).waitFor();
+  await thinking.locator(".source.user").waitFor();
+  for (let i = 0; i < 100 && JSON.parse(readFileSync(userConfig(), "utf8")).thinking !== "high"; i++) await Bun.sleep(50);
+  expect(JSON.parse(readFileSync(userConfig(), "utf8"))).toEqual({ thinking: "high" });
+  expect(await select.inputValue()).toBe('"high"');
+  // The first and the last: the one between was replaced before it was sent.
+  expect(sent).toBe(2);
+  await page.unroute("**/api/config");
+
+  await page.route("**/api/config", route => route.request().method() === "POST" ? route.fulfill({ status: 503, json: { error: "Could not write the file" } }) : route.continue());
+  await select.selectOption('"low"');
+  await thinking.getByRole("alert").getByText("Could not write the file").waitFor();
+  expect(await select.inputValue()).toBe('"high"');
 }, 30_000);
 
 test("values, prompts and rules from the project are marked as the project's", async () => {
@@ -159,7 +181,7 @@ test("values, prompts and rules from the project are marked as the project's", a
   write(join(box.home, "permissions.json"), JSON.stringify({ rules: [{ tool: "write" }] }));
   await openSettings("General");
 
-  await page.getByRole("button", { name: "Tools", exact: true }).click();
+  await page.getByLabel("Show settings").selectOption("Tools");
   await page.locator(".config-paths summary").click();
   await page.locator(".context-overrides .source.project").waitFor();
   expect(await page.locator(".context-overrides").innerText()).toContain("masking.keep · 8");
@@ -260,7 +282,7 @@ test("the network log lists a login's calls, newest first", async () => {
 test("General fits narrow and wide panes, keeps edits through search and shows the next graphics mode", async () => {
   write(projectConfig(), JSON.stringify({ tools: { ls: false }, desktop: { graphics: "system" } }));
   await openSettings("General", { QM_APP_PID: String(process.pid), QM_WINDOW_GRAPHICS: "smooth" });
-  await page.getByRole("button", { name: "Tools", exact: true }).click();
+  await page.getByLabel("Show settings").selectOption("Tools");
   await row("tools.ls").locator(".source.project").waitFor();
   const search = page.getByRole("searchbox", { name: "Search settings" });
   await page.getByText("Configuration files", { exact: true }).click();
@@ -270,7 +292,7 @@ test("General fits narrow and wide panes, keeps edits through search and shows t
     const path = await file.locator("code").textContent();
     expect(await file.getByRole("button", { name: "Copy path" }).getAttribute("aria-label")).toBe(`Copy path for ${path}`);
   }
-  await page.getByRole("button", { name: "Everyday" }).click();
+  await page.getByLabel("Show settings").selectOption("Everyday");
   const graphics = row("desktop.graphics");
   const select = graphics.getByLabel("Value for desktop.graphics");
   expect(await select.inputValue()).toBe('"smooth"');
@@ -285,7 +307,6 @@ test("General fits narrow and wide panes, keeps edits through search and shows t
   await search.fill("smooth stream");
   expect(await page.locator("#settings-table tr[data-key]:visible").count()).toBe(1);
   await select.selectOption({ label: "System default" });
-  await graphics.getByRole("button", { name: "Set", exact: true }).press("Enter");
   await graphics.getByText(/Close and reopen Quartermaster/).waitFor();
   expect(JSON.parse(readFileSync(userConfig(), "utf8"))).toEqual({ desktop: { graphics: "system" } });
   await graphics.getByRole("button", { name: "Clear yours" }).click();
@@ -295,12 +316,11 @@ test("General fits narrow and wide panes, keeps edits through search and shows t
   await search.press("Escape");
   await model.waitFor();
   expect(await model.inputValue()).toBe("an unsaved draft");
-  await page.getByRole("button", { name: "Defaults", exact: true }).click();
+  await page.getByLabel("Show settings").selectOption("Defaults");
   const collapse = row("desktop.autoCollapseOutput");
-  const choice = collapse.getByLabel("Value for desktop.autoCollapseOutput");
-  expect(await choice.inputValue()).toBe("true");
-  await choice.selectOption({ label: "Off" });
-  await collapse.getByRole("button", { name: "Set", exact: true }).click();
+  const choice = collapse.getByRole("switch", { name: "Keep command output closed" });
+  expect(await choice.getAttribute("aria-checked")).toBe("true");
+  await choice.click();
   await collapse.locator(".source.user").waitFor({ timeout: 3000 });
   expect(JSON.parse(readFileSync(userConfig(), "utf8")).desktop.autoCollapseOutput).toBe(false);
 }, 30_000);
