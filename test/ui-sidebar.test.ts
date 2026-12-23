@@ -349,8 +349,9 @@ test("an ended session is deleted from its item: Delete, then Delete? Yes; No ke
   expect(existsSync(record(kept))).toBe(true);
 
   // Left goes back to the link, and Tab from there to the next session: one stop each.
+  await item(kept).locator(".delete-session:focus").waitFor();
   for (let n = 0; n < 3; n++) await page.keyboard.press("ArrowLeft");
-  expect(await item(kept).locator("a").evaluate(el => el === el.ownerDocument.activeElement)).toBe(true);
+  await item(kept).locator("a:focus").waitFor();
   await page.keyboard.press("Shift+Tab");
   const before = await page.evaluate(`document.activeElement.closest("[data-session]")?.dataset.session`);
   expect(before).toBeDefined();
