@@ -48,6 +48,8 @@ import { loadSettings, projectFileName, type LoadedSettings } from "./settings.t
 import { pinsOnly, environmentOf, fillPlaceholders, resolvePrompt, sessionPrompts, toolPromptName, type PromptText, type SessionPrompts } from "./prompts.ts";
 import { MessageQueue, type QueuedMessage } from "./queue.ts";
 import { alwaysOnOf, alwaysOnSkills, BUILTIN_COMMANDS, discoverSkills, recordedAlwaysOn, recordedSkill, commandSkills, skillNote, skillPrompt, type Skill, type SkillNote } from "./skills.ts";
+import { pickWords, planRequest, type PlanNote, type PlanPick } from "./plan-draft.ts";
+import type { Plan } from "./studio.ts";
 import { SessionMemory } from "./memory/session.ts";
 import { BUILTIN_SOURCE, catalogueText, compactSearch, createLookup, evidencePlacement, splitTools, TOOL_SEARCH, USE_TOOL, type Lookup } from "./lookup.ts";
 import type { SessionExtensions } from "./extensions.ts";
@@ -1408,7 +1410,7 @@ export class Session {
    * skill the developer ran as a command. Either goes into the record's
    * `user_message` for `text` only, never to the provider.
    */
-  async turn(text: string, marker?: WrittenByQuartermaster, note?: SkillNote, images?: ChatImage | ChatImage[]): Promise<boolean> {
+  async turn(text: string, marker?: WrittenByQuartermaster, note?: SkillNote | PlanNote, images?: ChatImage | ChatImage[]): Promise<boolean> {
     const list = Array.isArray(images) ? images : images ? [images] : [];
     // A message the developer typed counts automatic Handoffs afresh. Not a drafting
     // message, nor a started session's first message, which is the Handoff itself.
@@ -1942,6 +1944,11 @@ export class Session {
     const skill = this.skills.find((s) => s.name === name);
     if (!skill) throw new Error(`no skill command "/${name}"`);
     return this.turn(skillPrompt(skill, args), undefined, skillNote(skill, typed));
+  }
+
+  /** Set up a run by talking (ADR-0037): the developer's words, with how to answer with a plan. Nothing starts until they start it. */
+  planRun(pick: PlanPick, request: string, template?: Plan): Promise<boolean> {
+    return this.turn(planRequest(pick, request, template, this.checks.map((check) => check.name)), undefined, { typed: pickWords(pick, request), planning: pick });
   }
 
   // ------------------------------------------------------------ workflows (milestone thirteen)

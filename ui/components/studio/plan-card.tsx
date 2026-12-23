@@ -1,0 +1,112 @@
+/**
+ * The plan a reply ends with (ADR-0037), as a card: what will run, and Start. Talking changes it; only the
+ * latest plan of a session that is here and idle can be started.
+ */
+import type { ComponentChildren } from "preact";
+import { useState } from "preact/hooks";
+import { PLAN_FENCE, planIn } from "../../../src/plan-draft.ts";
+import { goalBudget, type Assignment, type Plan } from "../../../src/studio.ts";
+import { ApiProblem, post } from "../../api.ts";
+import { messageOf } from "../../format.ts";
+import { currentSessionId } from "../../state/route.ts";
+import { openSessions, type LiveSession } from "../../state/sessions.ts";
+import { Icon } from "../studio-icon.tsx";
+import { active, endpoint } from "./shared.ts";
+
+const START: Record<Plan["kind"], string> = { goal: "Start goal", workers: "Start workers", workflow: "Start workflow" };
+
+/** The text of the last reply here that holds a plan: an earlier card has been replaced by it. */
+function latest(session: LiveSession): string | undefined {
+  const entries = session.entries.value;
+  for (let n = entries.length - 1; n >= 0; n--) {
+    const entry = entries[n]!;
+    const text = entry.kind === "reply" ? entry.text.value : entry.kind === "exchange" && entry.item.kind === "reply" ? String(entry.item.text ?? "") : "";
+    if (text.includes("```" + PLAN_FENCE)) return text;
+  }
+  return undefined;
+}
+
+const same = (a: Plan, b: Plan) => a.kind === b.kind && a.name === b.name && a.request === b.request && a.criteria === b.criteria;
+
+export function PlanReply({ text, streaming, words }: { text: string; streaming: boolean; words: (text: string) => ComponentChildren }) {
+  const reply = planIn(text)!;
+  return <>
+    {reply.before && words(reply.before)}
+    {reply.plan ? <PlanCard plan={reply.plan} text={text} />
+      : streaming ? <p class="muted" role="status">Writing the plan…</p>
+      : <PlanProblem problem={reply.problem ?? "The plan was cut short."} text={text} />}
+    {reply.after && words(reply.after)}
+  </>;
+}
+
+function here(text: string): { session?: LiveSession; current: boolean } {
+  const session = openSessions.value.get(currentSessionId.value ?? "");
+  return { session, current: !!session?.running && latest(session) === text };
+}
+
+function PlanProblem({ problem, text }: { problem: string; text: string }) {
+  const { session, current } = here(text);
+  return <section class="plan-card" aria-label="Plan">
+    <p class="error">{problem} It cannot be started.</p>
+    {current && <button type="button" disabled={session!.busy.value} onClick={() => void session!.askModel(`That plan could not be used: ${problem} Please send the whole plan again.`)}>Ask for it again</button>}
+  </section>;
+}
+
+const Workers = ({ jobs }: { jobs: Assignment[] }) => <ul class="plan-workers">
+  {jobs.map(job => <li><Icon name="workers" /><span>{job.brief}<small>{job.access === "read" ? "Reads only" : job.files?.length ? `May change ${job.files.join(", ")}` : "May change files, in a copy you review"}{job.model && ` · ${job.model}`}</small></span></li>)}
+</ul>;
+
+function PlanCard({ plan, text }: { plan: Plan; text: string }) {
+  const { session, current } = here(text);
+  const [working, setWorking] = useState(false);
+  const [problem, setProblem] = useState("");
+  const [saved, setSaved] = useState<"saved" | "exists">();
+  const run = session?.run.value;
+  const started = !!run && same(run.plan, plan);
+  const blocked = started ? (active(run) ? "Started" : "Finished") : !current ? "Replaced by a later plan" : active(run) ? "Another run is active. Finish or stop it first." : "";
+  const start = async () => {
+    setWorking(true);
+    setProblem("");
+    try {
+      // A goal runs on the model set for goals, as one typed as "goal: …" does.
+      const role = plan.kind === "goal" && session!.modelChoice.peek()?.roles?.some(each => each.role === "goal");
+      await post(endpoint(session!.id) + "/run", { action: "start", plan: role ? { ...plan, steps: plan.steps.map(step => ({ ...step, model: step.model ?? "goal" })) } : plan });
+    } catch (error) { setProblem(messageOf(error)); }
+    finally { setWorking(false); }
+  };
+  const save = async (replace: boolean) => {
+    setProblem("");
+    try {
+      // What to do is asked afresh each time; the steps are what is kept.
+      await post("/api/templates", { plan: { ...plan, request: "", criteria: "" }, replace });
+      setSaved("saved");
+    } catch (error) {
+      if (error instanceof ApiProblem && !replace && /already|exists/i.test(error.message)) setSaved("exists");
+      else setProblem(messageOf(error));
+    }
+  };
+  return <section class="plan-card" aria-label={`Plan: ${plan.name}`}>
+    <header><Icon name={plan.kind} /><strong>{plan.name}</strong></header>
+    <p>{plan.request}</p>
+    {plan.criteria && <><strong>Done when</strong><ul>{plan.criteria.split("\n").map(line => <li>{line}</li>)}</ul></>}
+    {plan.kind === "workflow" ? <ol class="plan-steps">{plan.steps.map(step => <li>
+      <details>
+        <summary><strong>{step.name}</strong>{" "}
+          <small>{[step.jobs.length && `${step.jobs.length} worker${step.jobs.length === 1 ? "" : "s"}`, step.checks === "all" ? "runs all checks" : step.checks.length && `runs ${step.checks.join(", ")}`, step.skill && `skill ${step.skill}`, step.model, step.gate && "stops for your approval"].filter(Boolean).join(" · ")}</small>
+        </summary>
+        <p>{step.instructions}</p>
+        {step.jobs.length > 0 && <Workers jobs={step.jobs} />}
+      </details>
+    </li>)}</ol> : plan.steps[0]!.jobs.length > 0 && <Workers jobs={plan.steps[0]!.jobs} />}
+    <small class="muted">{plan.kind === "goal" ? `Stops at ${goalBudget(plan).toLocaleString("en-US")} tokens.` : `Stops after ${plan.requests} requests or ${plan.minutes} minutes.`} Your spending limits also apply.</small>
+    <div class="answer">
+      {blocked ? <span class="muted" role="status">{blocked}</span> : <>
+        <button type="button" class="primary" disabled={working || session!.busy.value} onClick={start}>{working ? "Starting…" : START[plan.kind]}</button>
+        <span class="muted">To change it, just say what.</span>
+      </>}
+      {plan.kind === "workflow" && (saved === "saved" ? <span class="muted" role="status">Saved to your workflows</span>
+        : <button type="button" onClick={() => void save(saved === "exists")}>{saved === "exists" ? `Replace your saved “${plan.name}”` : "Save workflow"}</button>)}
+    </div>
+    {problem && <p class="error" role="alert">{problem}</p>}
+  </section>;
+}

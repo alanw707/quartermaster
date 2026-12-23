@@ -28,6 +28,8 @@ import { MessageQueue, type QueuedMessage, type QueueKind } from "../queue.ts";
 import { loadExtensions, type SessionExtensions } from "../extensions.ts";
 import { PlanRun, bindHandoffGoal, boundHandoffTurn, hasGoalBudget } from "../plan-run.ts";
 import { canQueueResume, type Plan, type Progress } from "../studio.ts";
+import { findTemplate, type PlanPick } from "../plan-draft.ts";
+import { library } from "./studio.ts";
 import { newSessionId, type SessionEvent } from "../record.ts";
 import type { SessionWorktree } from "../workspace.ts";
 import type { AskedDialog, DialogAnswer } from "../dialogs.ts";
@@ -828,6 +830,17 @@ export class LiveSession {
   }
 
   /** Run a skill as a command (ticket 06), as `send` sends a message; refused while a turn runs. */
+  /** A message that sets up a run (ADR-0037). */
+  planRun(pick: PlanPick, request: string): void {
+    if (this.chatOnly) throw new Error("Start a project session to set up a run.");
+    this.refuseUnlessIdle();
+    const { saved, project } = library(this.cwd);
+    const template = pick.name === undefined ? undefined : findTemplate(pick.name, saved, project);
+    if (pick.name !== undefined && !template) throw new Error(`There is no workflow named ${pick.name}.`);
+    this.handoff = undefined;
+    this.track(this.session.planRun(pick, request, template).then(() => this.afterTurn()));
+  }
+
   runSkill(name: string, args: string): void {
     this.refuseUnlessIdle();
     this.handoff = undefined;

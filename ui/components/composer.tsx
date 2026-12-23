@@ -27,7 +27,7 @@ import { DELIVERY } from "./exchange.tsx";
 import { ContextControl, ModelMenu, ThinkingControl } from "./model-menu.tsx";
 import { answerableDecisionKey, goalRequest, DEFAULT_GOAL_TOKENS } from "../../src/studio.ts";
 import { DraftPanel } from "./saved-draft.tsx";
-import { StudioButton, Icon } from "./studio.tsx";
+import { StudioButton, Icon, pickHint, PickTag } from "./studio.tsx";
 import { focusWaitingPrompt } from "./permission-prompt.tsx";
 
 type Menu = { completing: Completing; choices: Choice[]; selected: number };
@@ -172,6 +172,7 @@ export function Composer({ session }: { session: LiveSession }) {
     else void session.submit(followUp);
   };
 
+  const picked = session.pick.value;
   const onKeyDown = (event: TargetedKeyboardEvent<HTMLTextAreaElement>) => {
     if (event.isComposing) return;
     const plain = !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey;
@@ -263,7 +264,7 @@ export function Composer({ session }: { session: LiveSession }) {
       {goal && <div class="facts" role="status" id="goal-preview">
         {busy || (session.run.value && !["stopped", "complete"].includes(session.run.value.status))
           ? "A run is active. Remove the goal prefix to add work without replacing it."
-          : `Goal · ${goalRole ? goalRole.provider + "/" + goalRole.model : "session model"} · ${DEFAULT_GOAL_TOKENS.toLocaleString("en-US")} tokens. Existing budgets apply. Use Run for custom limits.`}
+          : `Goal · ${goalRole ? goalRole.provider + "/" + goalRole.model : "session model"} · ${DEFAULT_GOAL_TOKENS.toLocaleString("en-US")} tokens. Existing budgets apply. Use Run → Goal to plan it first.`}
       </div>}
       {menu && (
         <ul id="completions" role="listbox" aria-label={menu.completing.kind === "file" ? "Files" : "Commands"}>
@@ -318,6 +319,7 @@ export function Composer({ session }: { session: LiveSession }) {
           </div>
           <span class="draft-screenshot-count">{images.length} / {MAX_CHAT_IMAGES}</span>
         </div>}
+        {picked && <PickTag pick={picked} remove={() => { session.pick.value = undefined; area.current?.focus(); }} />}
         <Field label="Message">
           <textarea
             ref={area}
@@ -326,7 +328,7 @@ export function Composer({ session }: { session: LiveSession }) {
             style={{ "--composer-lines": composerLines.value }}
             cols={80}
             value={draft}
-            placeholder={session.budgetWaiting.value ? "Budget paused · Enter to review" : asking ? "Permission requested · Enter to review" : busy ? "Steer now · Ctrl+Enter to queue" : session.suggestion.value ? `${session.suggestion.value} · Tab` : session.start?.chatOnly ? "Message · Chat only" : "Message · @ file · / command"}
+            placeholder={session.budgetWaiting.value ? "Budget paused · Enter to review" : asking ? "Permission requested · Enter to review" : picked ? pickHint(picked) : busy ? "Steer now · Ctrl+Enter to queue" : session.suggestion.value ? `${session.suggestion.value} · Tab` : session.start?.chatOnly ? "Message · Chat only" : "Message · @ file · / command"}
             aria-autocomplete="list"
             aria-describedby="composer-hints"
             aria-controls={menu ? "completions" : undefined}

@@ -33,51 +33,41 @@ try {
     await message.fill("Keep my draft");
     await button("Run workflows, goals and workers").click();
     await dlg.waitFor();
-    assert.equal(await dlg.locator(".library-item").count(), 7);
+    // Three ways to start, then the seven built-in workflows.
+    assert.equal(await dlg.locator(".library-item").count(), 10);
     await shot("library");
-    await dlg.locator(".library-item").filter({ hasText: "Bugfix" }).click();
-    const stages = dlg.locator(".stage-list li");
-    await stages.first().dragTo(stages.last());
-    assert((await stages.first().innerText()).includes("Repair"));
-    await pick("Move Repair down").click();
-    await pick("Move Repair up").click();
-    assert((await dlg.locator(".stage-list li").first().innerText()).includes("Repair"));
-    await pick("Move Repair down").click();
-    await pick("Add stage").click();
-    await pick("Remove stage").click();
-    await shot("editor");
-    await pick("Save as template").click();
-    await dlg.getByLabel("Save on this computer as").fill("Test repair");
-    await pick("Save template").click();
-    await dlg.getByText("Test repair", { exact: true }).click();
-    await dlg.getByLabel("Require my approval after this stage").check();
-    await pick("Use message draft").click();
+    const plan = (value: object) => ({ chunks: ["```qm-plan\n" + JSON.stringify(value) + "\n```\n"] });
     const claim = (id: string) => ({ chunks: [], toolUse: { name: "stage_done", id, input: { summary: "Ready." } } });
+    await dlg.locator(".library-item").filter({ hasText: "Bugfix" }).click();
+    await page.locator(".pick-tag").filter({ hasText: "Bugfix" }).waitFor();
+    fake.script(plan({ kind: "workflow", name: "Test repair", goal: "Fix the preview", steps: [
+      { name: "Reproduce", instructions: "Find it.", approval: true }, { name: "Repair", instructions: "Fix it." }] }));
+    await message.fill("Fix the preview");
+    await button("Send").click();
+    const card = page.locator(".plan-card").last();
+    await card.getByRole("button", { name: "Save workflow" }).click();
+    await card.getByText("Saved to your workflows").waitFor();
+    await shot("plan");
     fake.script(claim("first"), { chunks: ["Ready for review."] }, claim("second"), { chunks: ["Repaired."] });
-    await pick("Run workflow").click();
+    await card.getByRole("button", { name: "Start workflow" }).click();
     await page.locator(".run-bar[data-status=approval]").waitFor();
     await shot("approval");
     await page.locator(".workflow-gate button.approve").click();
     await page.locator(".run-bar[data-status=complete]").waitFor();
     await page.locator("#sidebar .studio-link").click();
-    await pick("Set goal").click();
-    await dlg.getByLabel("Goal", { exact: true }).fill("Check the project");
-    await dlg.getByLabel("Success criteria").fill("Inspect the result");
-    await pick("Delegate").click();
-    await pick("Set goal").click();
-    assert.equal(await dlg.getByLabel("Goal", { exact: true }).inputValue(), "Check the project");
+    await dlg.locator(".library-item").filter({ hasText: "Test repair" }).waitFor();
+    await dlg.locator(".library-item").filter({ hasText: "Goal" }).first().click();
+    fake.script(plan({ kind: "goal", name: "Check", goal: "Check the project", criteria: ["Inspect the result"] }));
+    await message.fill("Check the project");
+    await button("Send").click();
+    await page.getByRole("button", { name: "Start goal" }).waitFor();
+    await message.fill("Keep my draft");
     await page.emulateMedia({ colorScheme: "dark" });
     await shot("goal");
     for (const width of [390, 320]) {
       await page.setViewportSize({ width, height: 720 });
       await shot("goal-" + width);
-      assert(
-        await dlg.evaluate(
-          (e) =>
-            e.scrollWidth <= e.clientWidth + 1 &&
-            e.querySelector(".studio-body")!.scrollWidth <= e.querySelector(".studio-body")!.clientWidth + 1,
-        ),
-      );
+      assert(await page.locator("#live").evaluate((e) => e.scrollWidth <= e.clientWidth + 1));
     }
     await page.setViewportSize({ width: 1133, height: 756 });
     fake.script(
@@ -85,7 +75,7 @@ try {
       { chunks: ["Inspected."] },
       { chunks: ['{"verdict":"met","evidence":["Inspected the file"]}'] },
     );
-    await pick("Start goal").click();
+    await page.getByRole("button", { name: "Start goal" }).click();
     await page.getByText("Started", { exact: true }).first().waitFor();
     await page.locator(".run-bar").getByText("Progress").click();
     await pick("Pause").click();
@@ -98,13 +88,13 @@ try {
     await dlg.waitFor({ state: "hidden" });
     assert.equal(await message.inputValue(), "Keep my draft");
     await button("Run workflows, goals and workers").click();
-    await pick("Delegate").click();
-    await dlg.getByLabel("Brief", { exact: true }).fill("Inspect the files");
-    await pick("Add worker").click();
-    await dlg.getByLabel("Brief", { exact: true }).last().fill("Review the tests");
+    await dlg.locator(".library-item").filter({ hasText: "Delegate" }).click();
+    fake.script(plan({ kind: "workers", name: "Look", goal: "Look around", workers: [{ brief: "Inspect the files" }, { brief: "Review the tests" }] }));
+    await button("Send").click();
+    await page.getByRole("button", { name: "Start workers" }).waitFor();
     await shot("delegate");
     fake.script({ chunks: ["Files reviewed"] }, { chunks: ["Tests reviewed"] });
-    await pick("Start workers").click();
+    await page.getByRole("button", { name: "Start workers" }).click();
     await page.locator(".run-bar[data-status=complete]").getByText("Reports").click();
     await dlg
       .getByText(/Files reviewed/)
@@ -113,7 +103,7 @@ try {
     await pick("Review worker changes").click();
     await page.locator("#drawer .combined-summary").waitFor();
     await shot("reports");
-    assert.equal(fake.requests.length, 9);
+    assert.equal(fake.requests.length, 12);
     await page.locator("#composer .model-button").click();
     await page
       .locator("#model-menu [role=menuitemradio]")
@@ -133,7 +123,7 @@ try {
     assert(JSON.stringify(fixtures.providers[2][2].requests[0]!.json.input).includes("input_image"));
     assert.deepEqual(errors, []);
     console.log(
-      "Desktop library, stage order, templates, narrow layouts, pause/resume, evidence, draft, two workers, review and Sol image passed.",
+      "Desktop picks, plans by talking, saved workflows, narrow layouts, pause/resume, evidence, draft, two workers, review and Sol image passed.",
     );
   } catch (error) {
     await shot("failure");

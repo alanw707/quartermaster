@@ -528,10 +528,12 @@ test("pick, remove and paste a screenshot; send it with a caption and see it aft
 
 test("a screenshot alone protects a draft and a new session offers all three work modes", async () => {
   const id = await openLive();
-  for (const [choice, selected] of [["Run a workflow", "Workflows"], ["Set a goal", "Set goal"], ["Delegate", "Delegate"]] as const) {
+  await page.locator(".session-start").getByRole("button", { name: /Run a workflow/ }).click({ timeout: 4000 });
+  await page.getByRole("dialog", { name: "Set up a run" }).getByRole("button", { name: /^Feature/ }).waitFor({ timeout: 4000 });
+  await page.keyboard.press("Escape");
+  for (const [choice, tag] of [["Set a goal", "Goal"], ["Delegate", "Delegate"]] as const) {
     await page.locator(".session-start").getByRole("button", { name: new RegExp(choice) }).click({ timeout: 4000 });
-    await page.locator("dialog.studio nav").getByRole("button", { name: selected, pressed: true }).waitFor({ timeout: 4000 });
-    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: `Remove ${tag}` }).click({ timeout: 4000 });
   }
   await page.locator("#composer input[type=file]").setInputFiles({ name: "draft.png", mimeType: "image/png", buffer: screenshot });
   await page.getByAltText("Screenshot preview").waitFor({ timeout: 5000 });
