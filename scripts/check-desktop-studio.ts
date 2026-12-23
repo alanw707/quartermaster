@@ -103,7 +103,8 @@ try {
     await pick("Review worker changes").click();
     await page.locator("#drawer .combined-summary").waitFor();
     await shot("reports");
-    assert.equal(fake.requests.length, 12);
+    // The three plans and their runs. A suggested next message is a request of its own (ADR-0033), and may come or not.
+    assert.equal(fake.requests.filter((r) => !JSON.stringify(r.json.messages).includes("Developer's last message")).length, 12);
     await page.locator("#composer .model-button").click();
     await page
       .locator("#model-menu [role=menuitemradio]")
