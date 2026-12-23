@@ -279,7 +279,7 @@ pre { white-space: pre-wrap; word-break: break-word; margin: var(--s-1) 0; font-
 #view:has(> .live-layout)::after { display: none; }
 .live-layout { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; container: live-chat / inline-size; }
 .live-layout > .live-foot { flex: none; padding-inline: var(--s-5); }
-:is(.page-heading, .session-heading) { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+:is(.page-heading, .session-heading, .announcer) { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .session-head > *, .live-foot > * { max-width: var(--column); }
 .session-head { display: grid; grid-template-columns: max(0px, (100% - var(--column)) / 2) minmax(0, 1fr) max-content; align-items: center; padding-block: var(--s-2); border-bottom: 1px solid var(--line); }
 .session-head .head-line { grid-column: 2; min-width: 0; display: flex; align-items: baseline; gap: var(--s-2); }

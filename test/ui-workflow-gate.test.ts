@@ -90,7 +90,7 @@ test("a gate shows above the composer; Reject reopens the stage, Approve starts 
   await gate.getByRole("button", { name: "Approve" }).click();
   await gate.waitFor({ state: "detached" });
   await page.locator(".item.workflow.gate-approved").waitFor();
-  await page.getByText("Finished the change.").waitFor();
+  await page.locator("#live").getByText("Finished the change.").waitFor();
   expect(await page.locator(".item.workflow", { hasText: 'stage "finish" started' }).count()).toBe(1);
 
   const events = box.records()[0]!;

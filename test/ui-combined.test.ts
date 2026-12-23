@@ -86,7 +86,7 @@ test("the Combined view shows both workers' diffs, verdicts and costs with their
   await page.locator(`#sidebar [data-session="${id}"] a`).first().click();
   await page.locator("#composer textarea").waitFor();
   expect((await post(`/api/sessions/${id}/messages`, { text: "split it" })).status).toBe(202);
-  await page.getByText("Both reported.").waitFor();
+  await page.locator("#live").getByText("Both reported.").waitFor();
 
   // The delegate card's one list: each job once, with every link, the duplicate gone.
   const card = page.locator('.tool.card[data-tool="delegate"]');

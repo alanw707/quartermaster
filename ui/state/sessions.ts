@@ -58,6 +58,9 @@ export type LiveEntry =
   /** After a drafting failure: retry drafting, or build the Handoff by fixed rules. At most one at a time. */
   | { kind: "choices"; reason: string; error?: string };
 
+/** Who else hears each event of an open session, once the session has taken it in, with its state before and after. */
+export const sessionEvents = new Set<(session: LiveSession, event: LiveWireEvent, before: LiveState, now: LiveState) => void>();
+
 /** Whether an entry is a tool card (live or recorded): what Ctrl+O opens. */
 export const isCard = (entry: LiveEntry): boolean => entry.kind === "tool" || (entry.kind === "exchange" && entry.item?.kind === "tool_call");
 
@@ -558,6 +561,7 @@ export class LiveSession {
     this.commit(before, state);
     this.applyHere(event);
     for (const effect of effects) this.effect(effect);
+    for (const hear of sessionEvents) hear(this, event, before, state);
   }
 
   /** What an event does here beside its rules: the streamed text, the prompts, the opening snapshot, the verdict's loads. */

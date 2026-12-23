@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 /** The page's layout, and its views, one per route (state/route.ts). */
+import { Announcer } from "./components/announcer.tsx";
 import { expanded, collapsed, setCollapsed, paneStyle, SidebarToggle, Splitter } from "./components/panes.tsx";
 import { Studio } from "./components/studio.tsx";
 import { Drawer } from "./components/drawer.tsx";
@@ -224,6 +225,7 @@ export function App() {
       </main>
       {drawerOpen.value && <><Splitter side="right" /><Drawer /></>}
       <Studio />
+      <Announcer />
     </>
   );
 }

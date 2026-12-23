@@ -67,7 +67,7 @@ test("a reached budget asks in the app: raise by an amount and the request goes 
   };
 
   await send("first");
-  await page.getByText("First reply.").waitFor();
+  await page.locator("#live").getByText("First reply.").waitFor();
   await item.locator(".status", { hasText: "idle" }).waitFor();
 
   // The second message's request waits on the budget: asked in the Exchange, and the sidebar says so.
@@ -94,7 +94,7 @@ test("a reached budget asks in the app: raise by an amount and the request goes 
   expect(await prompt.locator("input.budget-raise").inputValue()).toBe("0.004");
   await prompt.locator("input.budget-raise").fill("0.001");
   await prompt.getByRole("button", { name: "Raise and go on" }).click();
-  await page.getByText("Second reply.").waitFor();
+  await page.locator("#live").getByText("Second reply.").waitFor();
   await page.getByText("(budget raised by $0.0010 to $0.0050)").waitFor();
   expect(await prompt.getByRole("button").count()).toBe(0);
   expect(fake.requests).toHaveLength(2);
@@ -144,6 +144,6 @@ test("a hard limit previews the new total, survives refresh and waits for an exp
   await amount.fill("0.8");
   expect(await prompt.locator(".budget-total").textContent()).toBe("New limit $1.80");
   await raise.press("Enter");
-  await page.getByText("Raised explicitly.").waitFor();
+  await page.locator("#live").getByText("Raised explicitly.").waitFor();
   expect(fake.requests).toHaveLength(1);
 }, 60_000);
