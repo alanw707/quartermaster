@@ -359,7 +359,7 @@ test("/refresh-skills makes a newly installed skill usable in the same chat", as
   expect(fake.requests).toHaveLength(0);
   await composer().fill("/newly-installed");
   await composer().press("Control+Enter");
-  await page.getByText("Skill ran.").waitFor({ timeout: 5000 });
+  await page.locator("#live").getByText("Skill ran.").waitFor({ timeout: 5000 });
   expect(JSON.stringify(fake.requests[0]!.json.messages)).toContain("Run the refreshed skill.");
   expect(JSON.stringify(fake.requests[0]!.json.system)).toContain("newly-installed");
 }, 30_000);

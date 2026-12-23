@@ -48,7 +48,7 @@ test("a workflow is set up by talking: the model asks, shows the plan, changes i
   expect(await composer().evaluate(el => el === el.ownerDocument.activeElement)).toBe(true);
   await composer().fill("Add CSV export");
   await composer().press("Enter");
-  await page.getByText("Should the file use commas").waitFor();
+  await page.locator("#live").getByText("Should the file use commas").waitFor();
   expect(await page.locator(".pick-tag").count()).toBe(0);
   // The conversation shows the words typed, the model gets how to answer and the workflow to start from.
   expect(await page.locator(".item.user pre").allTextContents()).toEqual(["Add CSV export"]);

@@ -112,7 +112,7 @@ test("a worker's prompt is asked in the chief's Exchange, labelled, and answered
   // Once the delegate call returns, its turn folds away: the row is in the page, if not shown.
   await page.locator(".delegate-workers .worker.cancelled", { hasText: "Job 2" }).waitFor({ state: "attached" });
   expect(await second.getByRole("button", { name: "Cancel" }).count()).toBe(0);
-  await page.getByText("Worker one reported; worker two was cancelled.").waitFor();
+  await page.locator("#live").getByText("Worker one reported; worker two was cancelled.").waitFor();
   await activity.waitFor({ state: "detached" });
 
   // Worker 1 wrote in its worktree, not in the chief's folder; worker 2's record is kept, ended cancelled.
