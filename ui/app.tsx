@@ -8,6 +8,7 @@ import { TabBar } from "./components/tabs.tsx";
 import { drawerOpen } from "./state/drawer.ts";
 import { openSessions } from "./state/sessions.ts";
 import { go, route, type Route } from "./state/route.ts";
+import { SETTINGS_SECTIONS, settingsSection } from "./state/settings.ts";
 import { LiveView } from "./views/live.tsx";
 import { NewSessionView } from "./views/new-session.tsx";
 import { SessionView } from "./views/session.tsx";
@@ -25,13 +26,11 @@ const SettingsView = lazy(() => import("./views/settings.tsx").then(m => m.Setti
 const SuggestionsView = lazy(() => import("./views/suggestions.tsx").then(m => m.SuggestionsView));
 const ProvidersView = lazy(() => import("./views/providers.tsx").then(m => m.ProvidersView));
 
-/** Shared destinations keep existing deep links and provider-specific login flows intact. */
-const settingsPages = {settings: "General", providers: "Providers", suggestions: "Suggestions"} as const;
 const appPages = {sessions: "Sessions", new: "New session", projects: "Projects", maintenance: "Storage & maintenance", settings: "Settings"} as const;
 
-function PageLinks({ pages }: { pages: typeof settingsPages | typeof appPages }) {
+function PageLinks({ pages }: { pages: typeof appPages }) {
   return <>{Object.entries(pages).map(([key, label]) => {
-    const view = key as keyof typeof appPages | keyof typeof settingsPages;
+    const view = key as keyof typeof appPages;
     return (
     <a key={view} href="#" aria-current={route.value.route.view === view ? "page" : undefined}
       onClick={event => {
@@ -41,6 +40,26 @@ function PageLinks({ pages }: { pages: typeof settingsPages | typeof appPages })
       }}>{label}</a>
     );
   })}</>;
+}
+
+/** Everything there is to set, in one list: the Settings sections, then the two pages with views of their own. */
+function SettingsNav({ view }: { view: "settings" | "providers" | "suggestions" }) {
+  const pages = { providers: "Providers", suggestions: "Suggestions" } as const;
+  return (
+    <nav class="settings-pages" aria-label="Settings pages">
+      <div class="settings-sections" role="group" aria-label="Settings sections">
+        {SETTINGS_SECTIONS.map(({ id, label }) => (
+          <button key={id} type="button" aria-pressed={view === "settings" && id === settingsSection.value} onClick={() => {
+            settingsSection.value = id;
+            if (view !== "settings") go({ view: "settings" });
+          }}>{label}</button>
+        ))}
+      </div>
+      {(["providers", "suggestions"] as const).map(page => (
+        <a key={page} href="#" aria-current={view === page ? "page" : undefined} onClick={event => { event.preventDefault(); go({ view: page }); }}>{pages[page]}</a>
+      ))}
+    </nav>
+  );
 }
 
 function AppMenu() {
@@ -134,6 +153,8 @@ export function App() {
   const [nav, setNav] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => { setNav(false); }, [seq]);
+  // A tool opened from the compact sidebar's search shows beside the conversation, not under the list.
+  useLayoutEffect(() => { if (drawerOpen.value) setNav(false); }, [drawerOpen.value]);
   useLayoutEffect(() => {
     const compact = matchMedia("(max-width: 60rem)");
     // A queued media-query change may arrive after Ctrl+K opened the compact sidebar.
@@ -188,10 +209,10 @@ export function App() {
           <AppMenu />
         </div>
         <div id="view">
-          {current.view in settingsPages &&
-            <nav class="settings-pages" aria-label="Settings pages"><PageLinks pages={settingsPages} /></nav>}
           {/* Keyed by the navigation, so every `go()` mounts its view afresh. */}
-          <View key={seq} route={current} />
+          {current.view === "settings" || current.view === "providers" || current.view === "suggestions"
+            ? <div class="settings-shell"><SettingsNav view={current.view} /><div class="settings-body"><View key={seq} route={current} /></div></div>
+            : <View key={seq} route={current} />}
         </div>
       </main>
       {drawerOpen.value && <><Splitter side="right" /><Drawer /></>}

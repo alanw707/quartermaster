@@ -181,7 +181,7 @@ test("a 409 'run qm login' in the app links to the Providers screen, where the l
 test("Home keeps the unsent chat through provider login and returns without sending", async () => {
   page.setDefaultTimeout(6500);
   await page.goto(core!.open);
-  await page.getByRole("button", { name: "Start a session" }).click();
+  await page.getByRole("link", { name: "New session" }).click();
   const draft = page.getByLabel("What would you like to work on?");
   await draft.fill("Help me outline the proposal");
   await page.getByLabel("Provider", {exact:true}).selectOption("anthropic");
@@ -189,7 +189,7 @@ test("Home keeps the unsent chat through provider login and returns without send
   await panel("anthropic").getByRole("button", {name: "Log in"}).click();
   await panel("anthropic").getByLabel("Anthropic API key").fill(KEY);
   await panel("anthropic").getByRole("button", {name: "Save key"}).click();
-  await page.getByRole("button", {name:"Back to new session"}).click();
+  await page.getByRole("button", {name:"Continue to new session"}).click();
   expect(await draft.inputValue()).toBe("Help me outline the proposal");
   expect(await page.getByLabel("Provider", {exact:true}).inputValue()).toBe("anthropic");
   // Once the folder is checked.
@@ -200,7 +200,7 @@ test("Home keeps the unsent chat through provider login and returns without send
 test("failed login returns to an unsent Home question without creating a session", async () => {
   page.setDefaultTimeout(6000);
   await page.goto(core!.open);
-  await page.getByRole("button", {name:"Start a session"}).click();
+  await page.getByRole("link", { name: "New session" }).click();
   const draft = page.getByLabel("What would you like to work on?");
   await draft.fill("Keep this question");
   await page.getByLabel("Provider", {exact:true}).selectOption("anthropic");

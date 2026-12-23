@@ -1,5 +1,5 @@
 import { Beacon } from "../components/team.tsx";
-import { useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import { go } from "../state/route.ts";
 /** The sessions list: every recorded session, newest first, with the totals by provider and unit. */
 import { api } from "../api.ts";
@@ -11,18 +11,32 @@ import { sharedCostUnit } from "../state/session-words.ts";
 export function SessionsView() {
   const [search, setSearch] = useState("");
   const list = useLoad(() => api("/api/sessions"));
+  const first = list?.sessions.length === 0;
+  // Nothing can start before a provider is connected, so on a first run that is the one thing to do.
+  const [connected, setConnected] = useState<boolean>();
+  useEffect(() => {
+    if (first) api("/api/providers").then(({ providers }) => setConnected(providers.some((p: { loggedIn: boolean }) => p.loggedIn)), () => setConnected(true));
+  }, [first]);
   if (!list) return <p role="status" class="team-status"><Beacon active />Loading conversations…</p>;
   const waiting = listed.value.filter(needsAttention);
-  if (list.sessions.length === 0)
+  if (first && connected === undefined) return <p role="status" class="team-status"><Beacon active />Loading…</p>;
+  if (first)
     return (
       <section class="session-welcome">
-        <h2>Start a session</h2>
-        <p>Start in your default project folder, or choose a project to work in.</p>
-        <div class="start-modes">
-          <button class="welcome-action" type="button" onClick={() => go({view:"new"})}>Start a session</button>
-          <button type="button" onClick={() => go({view:"new", choose:true})}>Choose a project</button>
-          <button type="button" onClick={() => go({view:"providers"})}>Connect a provider</button>
-        </div>
+        {connected ? <>
+          <h2>Start a session</h2>
+          <p>Start in your default project folder, or choose a project to work in.</p>
+          <div class="start-modes">
+            <button class="welcome-action" type="button" onClick={() => go({view:"new"})}>Start a session</button>
+            <button type="button" onClick={() => go({view:"new", choose:true})}>Choose a project</button>
+          </div>
+        </> : <>
+          <h2>Connect a provider</h2>
+          <p>Quartermaster works through your own Anthropic API key, GitHub Copilot or ChatGPT account. Connect one, then start your first session.</p>
+          <div class="start-modes">
+            <button class="welcome-action" type="button" onClick={() => go({view:"providers", returnTo: {view:"new"}})}>Connect a provider</button>
+          </div>
+        </>}
         <details><summary>Where sessions are stored</summary><code>{list.dir}</code></details>
       </section>
     );

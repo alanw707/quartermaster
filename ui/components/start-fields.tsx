@@ -13,8 +13,8 @@ import { providerTitle } from "../state/providers.ts";
 import { Field } from "./common.tsx";
 
 export function StartFields({ form, workIn = false }: { form: StartForm; workIn?: boolean }) {
-  return (
-    <>
+  // A new session asks where first: the model starts as the settings say, and seldom changes.
+  const who = <>
       <Field label="Provider">
         <select
           name="provider"
@@ -48,8 +48,10 @@ export function StartFields({ form, workIn = false }: { form: StartForm; workIn?
           ))}
         </select>
       </Field>
-      <ThinkingChoice form={form} />
-      <ContextChoice form={form} />
+      <ThinkingChoice form={form} brief={workIn} />
+      <ContextChoice form={form} brief={workIn} />
+  </>;
+  const where = <>
       <Field label="Project folder">
         <input
           name="cwd"
@@ -64,6 +66,10 @@ export function StartFields({ form, workIn = false }: { form: StartForm; workIn?
       <FolderChoices form={form} />
       {workIn && <WorkPlace form={form} />}
       {workIn && <WorkInChoice form={form} />}
+  </>;
+  return (
+    <>
+      {workIn ? <>{where}<div class="start-choices">{who}</div></> : <>{who}{where}</>}
       {/* The level is the settings', not a choice here (ADR-0032); what it means is said before anything starts. */}
       <p class="field" id="start-permissions"><span class="muted">{LEVEL_LINE[form.permissionLevel.value]}{form.sandbox.value && " Commands can change files only in the project."}</span></p>
     </>
@@ -121,7 +127,7 @@ function FixedLine({ label, children }: { label: string; children: string }) {
 }
 
 /** The thinking level the session starts with: the model's levels, the settings' one picked, as near as the model allows. */
-function ThinkingChoice({ form }: { form: StartForm }) {
+function ThinkingChoice({ form, brief }: { form: StartForm; brief: boolean }) {
   if (!form.option.value) return null;
   const levels = [...form.thinkingLevels.value].sort((a, b) => THINKING_ORDER.indexOf(a) - THINKING_ORDER.indexOf(b));
   if (levels.length < 2) return <FixedLine label="Thinking">This model answers without thinking first.</FixedLine>;
@@ -135,7 +141,7 @@ function ThinkingChoice({ form }: { form: StartForm }) {
       name="thinking"
       options={levels.map((level) => ({ value: level, label: levelName(level) }))}
       value={picked}
-      hint={picked ? THINKING_HINT[picked] + clamped : undefined}
+      hint={picked && (!brief || clamped) ? THINKING_HINT[picked] + clamped : undefined}
       onPick={(level) => {
         form.touched.thinking = true;
         form.wantedThinking.value = level;
@@ -144,11 +150,11 @@ function ThinkingChoice({ form }: { form: StartForm }) {
   );
 }
 
-/** The context window the session starts with, when the model offers more than one. */
-function ContextChoice({ form }: { form: StartForm }) {
+/** The context window the session starts with, when the model offers more than one. `brief`: the model's own line says the only one. */
+function ContextChoice({ form, brief }: { form: StartForm; brief: boolean }) {
   const windows = form.contextWindows.value;
   const picked = form.contextWindow.value;
-  if (windows.length < 2) return picked === undefined ? null : <FixedLine label="Context window">{`${shortTokens(picked)} tokens`}</FixedLine>;
+  if (windows.length < 2) return picked === undefined || brief ? null : <FixedLine label="Context window">{`${shortTokens(picked)} tokens`}</FixedLine>;
   return (
     <ChoiceRow
       label="Context window"

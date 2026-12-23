@@ -562,6 +562,39 @@ test("Ctrl+K finds sessions on narrow screens and Escape clears then returns foc
   expect(await composer().isVisible()).toBe(true);
 }, 20000);
 
+test("Ctrl+K also finds settings and tools: Enter opens the first, and any setting can be searched for", async () => {
+  await openLive();
+  const search = page.getByRole("searchbox", { name: "Find sessions" });
+  const found = page.getByRole("group", { name: "Go to" });
+  await page.keyboard.press("Control+k");
+  await search.fill("terminal");
+  await found.getByRole("button", { name: /^Terminal/ }).waitFor();
+  await search.press("Enter");
+  await page.locator("#drawer .drawer-tabs .current", { hasText: "Terminal" }).waitFor();
+  expect(await search.inputValue()).toBe("");
+
+  // By what it does, not only its name; Down reaches the results.
+  await page.keyboard.press("Control+k");
+  await search.fill("dark");
+  await search.press("ArrowDown");
+  expect(await page.evaluate("document.activeElement.textContent")).toBe("AppearanceSettings");
+  await page.keyboard.press("Enter");
+  await page.locator(".settings-pages").getByRole("button", { name: "Appearance", pressed: true }).waitFor();
+
+  await search.fill("daily budget");
+  await found.getByRole("button", { name: "Search settings for “daily budget”" }).click();
+  await page.locator('#settings-table tr[data-key="budgets.day"]').waitFor();
+  expect(await page.getByRole("searchbox", { name: "Search settings" }).inputValue()).toBe("daily budget");
+
+  // On a narrow screen the tool shows in place of the sessions list.
+  await page.setViewportSize({ width: 750, height: 640 });
+  await page.keyboard.press("Control+k");
+  await search.fill("browser");
+  await search.press("Enter");
+  await search.waitFor({ state: "hidden" });
+  expect(await page.locator("#drawer").isVisible()).toBe(true);
+}, 30_000);
+
 for (const action of ["Steer", "Queue"]) test(action + " delivers a screenshot during a reply", async () => {
   fake.script({ chunks: ["Still running", " finished."], holdLast: true }, { chunks: ["Screenshot received."] });
   await openLive();

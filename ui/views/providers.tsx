@@ -24,7 +24,7 @@ export function ProvidersView({ provider }: { provider?: string }) {
   return (
     <>
       <h2>Providers</h2>
-      {(back || (provider && state.entries.value.some(p => p.name === provider && p.loggedIn))) && <button type="button" onClick={() => go(back ?? {view: "new"})}>Back to new session</button>}
+      {(back || (provider && state.entries.value.some(p => p.name === provider && p.loggedIn))) && <button type="button" class={state.entries.value.some(p => p.loggedIn) ? "primary" : undefined} onClick={() => go(back ?? {view: "new"})}>{state.entries.value.some(p => p.loggedIn) ? "Continue to new session" : "Back to new session"}</button>}
       <p class="facts">Logins are kept in this machine's credentials file, shared with the qm command line.</p>
       <div id="providers">
         {state.entries.value.map((entry) => (

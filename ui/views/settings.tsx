@@ -12,7 +12,7 @@ import { api, post } from "../api.ts";
 import { canPickFolder, pickFolder } from "../state/folder-picker.ts";
 import { go } from "../state/route.ts";
 import { messageOf } from "../format.ts";
-import { SETTINGS_SECTIONS, settingsFolder, settingsSection } from "../state/settings.ts";
+import { SECTION_WORDS, SETTINGS_SECTIONS, settingsFolder, settingsSearch, settingsSection } from "../state/settings.ts";
 import { Extensions, Mcp, Memory, Skills, Switch } from "./settings-extensible.tsx";
 import { Appearance } from "./settings-appearance.tsx";
 import { ErrorLine, FilePath, Source, useFresh } from "../components/settings-parts.tsx";
@@ -41,7 +41,9 @@ export function SettingsView() {
       () => setRecent([]),
     );
   }, []);
-  const [search, setSearch] = useState("");
+  // What Ctrl+K was asked to look for here, taken once.
+  const [search, setSearch] = useState(() => settingsSearch.peek());
+  useEffect(() => { settingsSearch.value = ""; }, []);
   const [jump, setJump] = useState<string>();
   const section = settingsSection.value;
   // Wait for the destination's asynchronous data, but never activate a control.
@@ -93,7 +95,7 @@ export function SettingsView() {
   return (
     <div id="settings">
       <h2>Settings</h2>
-      {section === "appearance" ? <p class="facts">Appearance is yours, the same in every project.</p> : <>
+      {section === "appearance" ? <p class="facts">Appearance is yours, the same in every project.</p> : section !== "network" && <>
       <form
         class="settings-folder"
         aria-busy={loading}
@@ -118,17 +120,10 @@ export function SettingsView() {
         <span class="muted" role="status"> {loading ? "Loading…" : pending ? (cwd ? `Showing ${cwd}. Load to switch folders` : "Load to switch folders") : cwd ? "Project loaded" : "User settings only"}</span>
         {folderProblem && <p class="error" role="alert">{folderProblem}</p>}
       </form>
-      <p class="facts">
+      {cwd && <p class="facts">
         Values marked <Source layer="project" /> override your settings for new sessions in this folder.
-      </p>
+      </p>}
       </>}
-      <div class="settings-sections" role="group" aria-label="Settings sections">
-        {SETTINGS_SECTIONS.map(({ id, label }) => (
-          <button type="button" aria-pressed={id === section ? "true" : "false"} onClick={() => { setJump(undefined); settingsSection.value = id; }}>
-            {label}
-          </button>
-        ))}
-      </div>
       {section !== "general" && <form class="settings-search" onSubmit={event => {
         event.preventDefault();
         settingsSection.value = "general";
@@ -305,19 +300,8 @@ function General({ cwd, search, setSearch, jump }: { cwd: string; search: string
   const deep = rows.find(row => row.key === "history.summarise");
   const showFlags = (policy && matches.has(policy)) || (deep && matches.has(deep));
   const count = matches.size;
-  // Search static control labels only. Never index loaded prompts, logs, keys or memory text.
-  const keywords: Record<Exclude<typeof settingsSection.value, "general">, string> = {
-    appearance: "theme design colour color accent dark light mode watch log prompt book transit layout density compact bubbles time gutter marks",
-    extensions: "addons plugins tools tools.core extensions.off enable disable built-in write to",
-    mcp: "servers tools integrations mcp.off enable disable refresh all catalogue status write to",
-    memory: "memories verification verify approve edit retire supersede search pinned proposals conflict expired",
-    network: "logs connections diagnostics requests duration status errors",
-    permissions: "permission rules access safety approvals allow deny remove prefix commands",
-    prompts: "system instructions templates preview copy custom file project user append_system.md system.md persona",
-    skills: "commands instructions skills.off enable disable refresh write to",
-  };
   const sections = search.trim() ? SETTINGS_SECTIONS.filter(({id, label}) => id !== "general" &&
-    words.every(word => (label.toLowerCase() + " " + keywords[id]).includes(word))) : [];
+    words.every(word => (label.toLowerCase() + " " + SECTION_WORDS[id]).includes(word))) : [];
   const showProviders = search.trim() && words.every(word => "providers login log in accounts api key credentials authentication sign in models".includes(word));
   const items = search.trim() ? nested.filter(item => words.every(word => item.label.toLowerCase().includes(word))).slice(0, NESTED_LIMIT) : [];
   const links = sections.length + Number(!!showProviders) + items.length;
@@ -351,13 +335,11 @@ function General({ cwd, search, setSearch, jump }: { cwd: string; search: string
               if (first) { event.preventDefault(); first.focus(); }
             }
           }} />
-        {search && <button type="button" onClick={() => setSearch("")}>Clear search</button>}
+        {search ? <button type="button" onClick={() => setSearch("")}>Clear search</button>
+          : <select aria-label="Show settings" value={group} onChange={event => setGroup(event.currentTarget.value)}>
+            {["Everyday", "Defaults", "Context", "Tools", "Automation", "Limits", "Custom", "All"].map(label => <option key={label}>{label}</option>)}
+          </select>}
         <span role="status" class="muted">{count === rows.length ? count + " settings" : count + " of " + rows.length}{links > 0 && " · Links: " + links}</span>
-      </div>
-      <div role="group" class="setting-groups" aria-label="Filter settings">
-        {["Everyday", "Defaults", "Context", "Tools", "Automation", "Limits", "Custom", "All"].map(label =>
-          <button type="button" aria-pressed={search.trim() ? label === "All" : group === label}
-            onClick={() => { setGroup(label); setSearch(""); }}>{label}</button>)}
       </div>
       {links > 0 && <div class="settings-sections" role="group" aria-label="Matching sections">
         {showProviders && <button onClick={() => go({ view: "providers" })}>Open Providers</button>}
@@ -413,8 +395,14 @@ function Row({ row, cwd, onSaved, hidden, active }: {
   const [problem, setProblem] = useState<string>();
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
+  const busy = useRef(false);
+  const queued = useRef<Record<string, unknown> | undefined>(undefined);
+  // A choice saves as it is made; one made while another saves goes next, so the last one made is the one kept.
+  const picks = row.input.kind === "choice" ? row.input.choices : undefined;
+  const toggles = picks?.length === 2 && picks.includes(true) && picks.includes(false);
   const send = async (body: Record<string, unknown>) => {
-    if (saving) return;
+    if (busy.current) { if (picks) queued.current = body; return; }
+    busy.current = true;
     setSaving(true);
     setProblem(undefined);
     setNotice("");
@@ -422,15 +410,21 @@ function Row({ row, cwd, onSaved, hidden, active }: {
       const view = await saveSetting(cwd, row.key, layer, body);
       const updated = (view.settings as SettingRow[]).find(item => item.key === row.key)!;
       if (row.key === "desktop.autoCollapseOutput") autoCollapseOutput.value = updated.value === true;
-      if (body.clear) setDraft(draftOf(updated));
+      if (body.clear || (picks && !queued.current)) setDraft(draftOf(updated));
       setNotice(body.clear ? "Cleared" : layer === "user" && updated.source === "project" ? "Saved. Project value takes precedence." : "Saved");
       onSaved(view);
     } catch (error) {
       setProblem(messageOf(error));
+      if (picks && !queued.current) setDraft(draftOf(row));
     } finally {
+      busy.current = false;
       setSaving(false);
+      const next = queued.current;
+      queued.current = undefined;
+      if (next) void send(next);
     }
   };
+  const pick = (value: unknown) => { setDraft(JSON.stringify(value)); void send({ layer, value }); };
   const changeDraft = (value: string) => { setDraft(value); setProblem(undefined); setNotice(""); };
   const set = () => {
     if (saving) return;
@@ -453,21 +447,24 @@ function Row({ row, cwd, onSaved, hidden, active }: {
       <td>
         <strong class="setting-name" title={row.key}>{settingName(row.key)}</strong>
       </td>
-      <td class="value">{optionName(row.key, row.value)}</td>
+      <td class="value">{!picks && optionName(row.key, row.value)}</td>
       <td>
         <Source layer={row.source} />
       </td>
       <td class="change">
         <div class="setting-editor">
-          {row.input.kind === "choice" ? (
-            <select class="change-value" disabled={saving} aria-describedby={row.key === "desktop.graphics" ? "graphics-hint" : undefined}
-              aria-label={label} value={draft} onChange={(event) => changeDraft(event.currentTarget.value)}>
-              {row.input.choices.map((choice) => (
+          {toggles ? (
+            <Switch label={settingName(row.key)} on={draft === "true"} onChange={pick} />
+          ) : picks ? (
+            <select class="change-value" aria-describedby={row.key === "desktop.graphics" ? "graphics-hint" : undefined}
+              aria-label={label} value={draft} onChange={(event) => pick(JSON.parse(event.currentTarget.value))}>
+              {picks.map((choice) => (
                 <option value={JSON.stringify(choice)}>{optionName(row.key, choice)}</option>
               ))}
             </select>
           ) : (
-            <input class="change-value" disabled={saving} aria-label={label} value={draft} onInput={(event) => changeDraft(event.currentTarget.value)} />
+            <input class="change-value" disabled={saving} aria-label={label} value={draft} onInput={(event) => changeDraft(event.currentTarget.value)}
+              onKeyDown={(event) => { if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); set(); } }} />
           )}
           {cwd && !personal && (
             <select disabled={saving} class="change-layer" aria-label={`Layer for ${row.key}`} value={layer}
@@ -476,7 +473,7 @@ function Row({ row, cwd, onSaved, hidden, active }: {
               <option value="project">in the project's file</option>
             </select>
           )}
-          <button type="button" aria-disabled={saving} aria-description={settingName(row.key)} class={draft !== draftOf(row) ? "changed-value" : undefined} onClick={set}>{saving ? "Saving…" : "Set"}</button>
+          {!picks && <button type="button" aria-disabled={saving} aria-description={settingName(row.key)} class={draft !== draftOf(row) ? "changed-value" : undefined} onClick={set}>{saving ? "Saving…" : "Set"}</button>}
         </div>
         <div class="setting-actions">
           {row.layers.user !== undefined && (
