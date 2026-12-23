@@ -1,5 +1,5 @@
-import { SANDBOXED, SHELL_HOST, type FromHost, type ToHost } from "./shell-host.ts";
-import { COMPILED } from "./version.ts";
+import type { FromHost } from "./shell-host.ts";
+import { shellLink, type ShellLink } from "./shell-link.ts";
 
 /** A running shell, as the tools use it. */
 export type ShellProcess = {
@@ -18,7 +18,7 @@ export type ShellProcess = {
 
 type Entry = { held: boolean; hear(message: FromHost): void; fail(error: Error): void };
 type Host = {
-  child: Bun.Subprocess;
+  link: ShellLink;
   entries: Map<number, Entry>;
   /** The hosts of its kind that run, the one to use first. */
   pool: Host[];
@@ -36,8 +36,8 @@ let ids = 0;
 
 /**
  * The host to start a shell in: one for all of them. Windows holds up the first start of the Microsoft Store's
- * PowerShell in each process, for 2 to 5 s, and no later one there (about 30 ms each), so a host of its own for
- * each shell would pay that every time. While the first is held up the rest wait behind it, no later than they
+ * PowerShell in each process, for longer the larger the programs above it are (docs/adr/0038), and no later one
+ * there (about 30 ms each), so a host of its own for each shell would pay that every time. While the first is held up the rest wait behind it, no later than they
  * would in a host of their own. Should a later start be stuck after all, the next goes to another host.
  */
 function hostFor(sandbox: boolean): Host {
@@ -46,18 +46,10 @@ function hostFor(sandbox: boolean): Host {
   const usable = pool.find((host) => !host.proven || [...host.asked.values()].every((asked) => now - asked < STUCK_MS));
   if (usable) return usable;
   const entries = new Map<number, Entry>();
-  const argv = [process.execPath, ...(COMPILED ? [] : [`${import.meta.dir}/shell-host.ts`]), SHELL_HOST, ...(sandbox ? [SANDBOXED] : [])];
-  const child = Bun.spawn(argv, {
-    env: { ...process.env },
-    stdin: "ignore", stdout: "ignore", stderr: "ignore",
-    windowsHide: true,
-    serialization: "advanced",
-    ipc: (message: FromHost) => entries.get(message.id)?.hear(message),
-  });
-  const made: Host = { child, entries, pool, proven: false, asked: new Map() };
+  const link = shellLink(sandbox, (message) => entries.get(message.id)?.hear(message));
+  const made: Host = { link, entries, pool, proven: false, asked: new Map() };
   pool.push(made);
-  child.unref();
-  void child.exited.then(() => {
+  void link.ended.then(() => {
     const at = pool.indexOf(made);
     if (at >= 0) pool.splice(at, 1);
     // Its shells can no longer be heard: they have failed.
@@ -78,13 +70,11 @@ export function startProcess(argv: string[], cwd: string, env: Record<string, st
   } catch (error) {
     return Promise.reject(error);
   }
-  const { child, entries, pool, asked } = own;
+  const { link, entries, pool, asked } = own;
   const id = ++ids;
-  const send = (message: ToHost) => {
-    try { child.send(message); } catch { /* the host has gone: its end fails every entry */ }
-  };
+  const send = link.send;
   /** qm stays running while a shell someone waits for runs. */
-  const settleHold = () => ([...entries.values()].some((entry) => entry.held) ? child.ref() : child.unref());
+  const settleHold = () => link.hold([...entries.values()].some((entry) => entry.held));
   let exitCode: number | null = null;
   const feeds: { [pipe: string]: ReadableStreamDefaultController<Uint8Array> | undefined } = {};
   const open = new Set(["stdout", "stderr"]);
@@ -106,7 +96,7 @@ export function startProcess(argv: string[], cwd: string, env: Record<string, st
     if (!entries.delete(id)) return;
     settleHold();
     // The first is kept for the next shell; one added when it was stuck goes with its last.
-    if (entries.size === 0 && pool[0] !== own && child.exitCode === null && !child.killed) child.kill();
+    if (entries.size === 0 && pool[0] !== own) link.end();
   };
   const entry: Entry = {
     held: true,

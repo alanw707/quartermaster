@@ -280,6 +280,8 @@ describe("no other fetch", () => {
   /** The only places a call may leave without the wrapper: the wrapper itself, and the model-request routing. */
   const ALLOWED: Record<string, RegExp[]> = {
     "network-log.ts": [/\bunroutedFetch\s*\(/],
+    // A named pipe on this computer to the app that starts the shells, never the network.
+    "shell-link.ts": [/["']node:(http|https|net|tls)["']/],
     // Where the real `fetch` beneath the routing is kept, to be handed only to the wrapper.
     "request-routing.ts": [/\bglobalThis\.fetch\b/, /\bunroutedFetch\s*\(/],
   };
