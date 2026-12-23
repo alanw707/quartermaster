@@ -119,6 +119,12 @@ test("a failing check becomes a message with the part of its log that says why",
   expect(text).not.toContain("lint");
   expect(text).not.toContain("\x1b");
   expect(hub.read().calls.at(-1)!.args).toEqual(["run", "view", "--repo", "acme/app", "--job", "7", "--log-failed"]);
+
+  // Other jobs are still running: the finished one's log comes from GitHub itself, with an older gh too.
+  for (const older of [false, true]) {
+    hub.set({ runGoing: true, older, log: "\uFEFF2026-12-22T10:00:01.0000000Z Setting up\n2026-12-22T10:00:02.0000000Z ##[error]expected 3, got 4\n" });
+    expect((await post(`${base}/pull/failures`)).body.text).toContain("Error: expected 3, got 4");
+  }
 }, 60_000);
 
 test("remotes, checks and logs are read as they come", () => {
