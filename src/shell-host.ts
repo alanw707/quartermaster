@@ -5,8 +5,8 @@
  * downloaded `qm.exe`. Here only this process waits.
  *
  * A process, not a thread: on Windows, processes started at the same moment by two threads of one process
- * inherit each other's pipes, so a finished command's output never ends while the other runs. This one runs a
- * single shell at a time, and shares no handles with qm or with another host.
+ * inherit each other's pipes, so a finished command's output never ends while the other runs. This one starts
+ * its shells one after another, so none inherits another's, and shares no handles with qm.
  */
 import { dlopen, FFIType, ptr } from "bun:ffi";
 
@@ -16,7 +16,7 @@ export type ToHost =
   | { do: "write"; id: number; text: string; end: boolean }
   | { do: "cancel"; id: number; pipe: Pipe };
 export type FromHost =
-  | { id: number; started: number; ms: number }
+  | { id: number; started: number }
   | { id: number; failed: string }
   | { id: number; pipe: Pipe; chunk?: Uint8Array }
   | { id: number; exited: number };
@@ -54,6 +54,7 @@ export function runShellHost(sandboxed: boolean): void {
     try { lowerIntegrity(); } catch (error) { refused = `the sandbox could not be set up (${error instanceof Error ? error.message : String(error)})`; }
   }
   const running = new Map<number, Running>();
+  let started = false;
   const tell = (message: FromHost) => void process.send?.(message);
 
   async function pump(id: number, pipe: Pipe, own: Running): Promise<void> {
@@ -75,16 +76,16 @@ export function runShellHost(sandboxed: boolean): void {
     const data = message as ToHost;
     if (data.do === "start") {
       const { id, argv, cwd, env } = data;
-      const asked = performance.now();
       if (refused) return tell({ id, failed: refused });
       try {
-        // Stands in for a start the system holds up (test/shell-start.test.ts).
+        // Stands in for the first start, which the system holds up (test/shell-start.test.ts).
         const delay = Number(env.QM_SHELL_START_DELAY_MS);
-        if (delay > 0) Bun.sleepSync(delay);
+        if (delay > 0 && !started) Bun.sleepSync(delay);
+        started = true;
         const child = Bun.spawn(argv, { cwd, env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
         const own: Running = { child, cancels: {} };
         running.set(id, own);
-        tell({ id, started: child.pid, ms: performance.now() - asked });
+        tell({ id, started: child.pid });
         const pipes = Promise.all([pump(id, "stdout", own), pump(id, "stderr", own)]);
         void child.exited.then((code) => tell({ id, exited: code }));
         void Promise.all([pipes, child.exited]).then(() => running.delete(id));

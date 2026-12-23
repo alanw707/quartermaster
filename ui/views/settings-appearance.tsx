@@ -9,6 +9,8 @@ import { post } from "../api.ts";
 import { messageOf } from "../format.ts";
 import { accentShades, APPEARANCE_NAMES, DEFAULT_APPEARANCE, DENSITIES, DESIGNS, MARK_STYLES, MESSAGE_STYLES, MODES, STEP_STYLES, type Appearance as Look } from "../../src/appearance.ts";
 import { apply, fromRows, remoteLook, savingHere, share } from "../state/appearance.ts";
+import { canZoom, setZoom, zoom, zoomError } from "../state/zoom.ts";
+import { ZOOMS } from "../../src/zoom.ts";
 import { ErrorLine, useFresh } from "../components/settings-parts.tsx";
 import { TaskMark } from "../components/tool-card.tsx";
 
@@ -190,6 +192,20 @@ export function Appearance() {
       </fieldset>
 
       {radios("mode", MODES, "Light or dark")}
+
+      {canZoom() && <fieldset class="look-choice">
+        <legend>Size</legend>
+        <div class="look-segments">
+          {ZOOMS.map((size) => (
+            <label key={size}>
+              <input type="radio" name="look-size" checked={zoom.value === size} onChange={() => setZoom(size)} />
+              <span>{`${Math.round(size * 100)}%`}</span>
+            </label>
+          ))}
+        </div>
+        <p class="setting-help">Text and controls together. Anywhere in the app, <kbd>Ctrl</kbd> and <kbd>+</kbd>, <kbd>-</kbd> or <kbd>0</kbd> does the same.</p>
+        {zoomError.value && <p class="error" role="alert">{zoomError.value}</p>}
+      </fieldset>}
 
       <fieldset class="look-choice">
         <legend>Accent</legend>

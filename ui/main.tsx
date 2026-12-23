@@ -24,11 +24,13 @@ import { currentSessionId, go } from "./state/route.ts";
 import { openSessions } from "./state/sessions.ts";
 import { shellReady } from "./state/shell-ready.ts";
 import { followSessionList } from "./state/session-list.ts";
+import { startZoom } from "./state/zoom.ts";
 
 // The wordmark, New session and the other places (Suggestions, Providers, Settings) are in the sidebar.
 render(<App />, document.getElementById("app")!);
 
 if (takeToken()) {
+  startZoom();
   go({ view: "sessions" });
   // The sidebar's list, kept live for as long as the page is open.
   followSessionList();

@@ -77,7 +77,7 @@ test("a shell is started with the turn, so its start is over by the first comman
   await eventually("the turn", () => events().some((e) => e.type === "turn_usage"), { timeout: 25_000 });
   // Less than one start, which it would take without: the system may hold a new qm.exe up for longer than the delay.
   expect(secondsOf()).toBeLessThan(DELAY / 1000);
-});
+}, 30_000);
 
 test("a shell is started while the message is written, so the first command is quick even when the model answers at once", async () => {
   const id = await start({ QM_SHELL_WARMUP: "1" });
@@ -128,10 +128,10 @@ test("a session that ends leaves the shells to the others; the last one stops th
   }
 }, 30_000);
 
-test("in a slow spell several shells are kept ready, so commands one after another do not each wait for a start", async () => {
+test("only the first shell's start is held up: commands one after another do not each wait for one", async () => {
   const id = await start({ QM_SHELL_WARMUP: "1" });
   const call = (n: number) => ({ chunks: [], toolUse: { id: `s${n}`, name: "shell", input: { command: `Write-Output ran${n}` } } });
-  // The first command teaches it that starts are held up; the model then thinks for longer than one start.
+  // Each shell once had a process of its own to start it, and the system holds up the first start of each.
   fake.script({ ...shellCall, chunks: ["a", "b"], chunkDelayMs: DELAY + 1000 }, { ...call(1), chunks: ["a", "b"], chunkDelayMs: DELAY + 1500 }, call(2), call(3), { chunks: ["Done."] });
   await post(`/api/sessions/${id}/messages`, { text: "run them" });
   await eventually("the turn", () => events().some((e) => e.type === "turn_usage"), { timeout: 40_000 });

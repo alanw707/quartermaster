@@ -7,6 +7,7 @@ import { qmHome } from "../paths.ts";
 import { PERMISSION_LEVELS } from "../permissions.ts";
 import { PROVIDERS } from "../gateway.ts";
 import { DENSITIES, DESIGNS, MARK_STYLES, MESSAGE_STYLES, MODES, STEP_STYLES } from "../appearance.ts";
+import { ZOOMS } from "../zoom.ts";
 import {
   defaultOf,
   isSettingKey,
@@ -68,6 +69,8 @@ function inputOf(key: SettingKey): Input {
       return { kind: "choice", choices: ["end", "off"] };
     case "desktop.graphics":
       return { kind: "choice", choices: ["smooth", "system"] };
+    case "desktop.zoom":
+      return { kind: "choice", choices: [...ZOOMS] };
     case "desktop.appearance.design":
       return { kind: "choice", choices: [...DESIGNS] };
     case "desktop.appearance.mode":
