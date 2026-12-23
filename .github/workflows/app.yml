@@ -162,9 +162,9 @@ jobs:
           $folder = Join-Path $env:LOCALAPPDATA Quartermaster
           $took = Measure-Command { Start-Process $setup /S -Wait }
           Write-Host "Installed in $([math]::Round($took.TotalSeconds, 1)) s, $([math]::Round((Get-Item $setup).Length / 1MB)) MB download"
-          foreach ($exe in "qm.exe", "quartermaster.exe") {
-            if ((Get-FileHash "$folder/$exe").Hash -ne (Get-FileHash "portable/$exe").Hash) { throw "The installer did not install the expected $exe" }
-          }
+          if ((Get-FileHash "$folder/qm.exe").Hash -ne (Get-FileHash portable/qm.exe).Hash) { throw "The installer did not install the expected qm.exe" }
+          # Tauri marks the installed app as an installer's, over a placeholder of the same length.
+          if ((Get-Item "$folder/quartermaster.exe").Length -ne (Get-Item portable/quartermaster.exe).Length) { throw "The installer did not install the expected quartermaster.exe" }
           & "$folder/qm.exe" --version
           if ($LASTEXITCODE -ne 0) { throw "The installed qm.exe does not run" }
           if ($took.TotalSeconds -gt 60) { throw "The installer took over a minute" }
