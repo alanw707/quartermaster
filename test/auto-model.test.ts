@@ -148,7 +148,7 @@ test("the desktop chooses locally by keyboard, preserves a draft and lets a manu
     await page.locator(".model-button", { hasText: /^claude-haiku/ }).waitFor();
     fake.script({ chunks: ["Kept manually."] });
     await draft.press("Enter");
-    await page.getByText("Kept manually.").waitFor();
+    await page.locator("#live").getByText("Kept manually.").waitFor();
     expect(fake.requests).toHaveLength(1);
     expect(box.records()[0]!.some(event => event.type === "model_routed")).toBe(false);
   } finally { await browser.close(); await core?.stop(); await fake.stop(); box.cleanup(); }
