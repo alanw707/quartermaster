@@ -399,6 +399,9 @@ test("a session's row is titled by its first message, with its model and its sta
 
   await item(past).locator(".title", { hasText: "hi" }).waitFor();
   expect((await item(past).boundingBox())!.height).toBeLessThanOrEqual(36);
+  // Its time stands at the row's end: the actions hidden there keep no room.
+  const [row, when] = [(await item(past).boundingBox())!, (await item(past).locator(".when").boundingBox())!];
+  expect(row.x + row.width - when.x - when.width).toBeLessThan(12);
   expect(await page.locator("#sidebar .sidebar-footer a").count()).toBe(0);
   const gear = page.getByRole("button", { name: "App menu" });
   await gear.press("Enter");

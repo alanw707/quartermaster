@@ -150,7 +150,7 @@ a.new-session:hover { background: light-dark(#2836a6, #2c3560); border-color: li
 .session-item:has(.delete-confirm, [role="alert"]) > a { flex-basis: 100%; }
 #sidebar .session-item:has(.delete-confirm) .sidebar-edit { display: none; }
 @media (hover: hover) {
-  .session-item:not(:hover,:focus-within,:has(.delete-confirm,[role="alert"])) .item-foot,
+  .session-item:not(:hover,:focus-within,:has(.delete-confirm,[role="alert"])) .item-foot { position: absolute; right: 0; opacity: 0; pointer-events: none; }
   .folder-group:not(:has(> .folder > summary:is(:hover,:focus-visible), > .folder-actions:is(:hover,:focus-within))) > .folder-actions { opacity: 0; pointer-events: none; }
   #sidebar .folder-group:not(:has(> .folder > summary:is(:hover,:focus-visible), > .folder-actions:is(:hover,:focus-within))) .folder-head { padding-inline-end: 0; }
   .session-item:is(:hover,:focus-within) .when { position: absolute; clip-path: inset(50%); }
