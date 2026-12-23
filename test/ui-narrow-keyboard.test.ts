@@ -81,7 +81,7 @@ async function fit() {
     const rows = [...document.querySelectorAll("#live .turn > :is(.item, .worked)")]
       .filter(row => { const r = row.getBoundingClientRect(); return r.height > 0 && r.top >= live.top - 1 && r.bottom <= live.bottom + 1; })
       .map(row => row.innerText.replace(/\s+/g, " ").trim());
-    const controls = [...document.querySelectorAll(".window-bar button, .session-head :is(button, summary), #composer :is(button, select), #drawer .analysis-nav :is(button, select)")]
+    const controls = [...document.querySelectorAll(".window-bar button, #composer :is(button, select), #drawer .analysis-nav :is(button, select)")]
       .filter(el => el.getClientRects().length > 0 && window.getComputedStyle(el).visibility !== "hidden");
     const clipped = controls.filter(el => {
       const r = el.getBoundingClientRect();
@@ -132,7 +132,6 @@ const where = () => page.locator("html").evaluate(root => { const document = roo
   if (el.closest("#sidebar")) return "sidebar";
   if (el.closest(".pane-grip.left")) return "sidebar";
   if (el.closest(".window-bar")) return "bar";
-  if (el.closest(".session-head")) return "head";
   if (el.closest(".live-body")) return "conversation";
   if (el.closest(".live-foot")) return "foot";
   if (el.closest("#drawer, .pane-grip.right")) return "drawer";
@@ -191,14 +190,14 @@ test("the message is two keys from the top of the page, and every stop is named,
   }
   console.log("#111 keyboard", JSON.stringify({ tabsToMessage, regions, problems }));
   expect(problems).toEqual([]);
-  expect(regions).toEqual(["skip", "sidebar", "bar", "head", "conversation", "foot", "drawer"]);
-  // Without the skip link the message is many stops in: past the sidebar, the tabs, the session's actions and every turn.
+  expect(regions).toEqual(["skip", "sidebar", "bar", "conversation", "foot", "drawer"]);
+  // Without the skip link the message is many stops in: past the sidebar, the tabs, the session menu and every turn.
   expect(tabsToMessage).toBeGreaterThan(10);
   // The conversation is a named region that screen readers can jump to.
   expect(await page.getByRole("region", { name: "Conversation" }).count()).toBe(1);
 }, 60_000);
 
-test("Escape closes Session details and the End session question, giving the focus back to what opened them", async () => {
+test("Escape takes back the End session question, then closes the session menu, giving the focus back to what opened them", async () => {
   await open(1024, 640);
   await conversation(1);
   // An ancestor that hears any Escape these two let through (the composer's Interrupt, a panel's close).
@@ -208,14 +207,11 @@ test("Escape closes Session details and the End session question, giving the foc
     window.addEventListener("keydown", e => { if (e.key === "Escape") window.leaked++; });
   });
   const leaked = () => page.locator("html").evaluate(root => (root.ownerDocument.defaultView as unknown as { leaked: number }).leaked);
-  const details = page.locator(".session-head details");
-  const summary = details.locator("summary");
-  await summary.focus();
+  const trigger = page.getByRole("button", { name: "Session menu" });
+  const menu = page.locator("#session-menu");
+  await trigger.focus();
   await page.keyboard.press("Enter");
-  expect(await details.getAttribute("open")).not.toBeNull();
-  await page.keyboard.press("Escape");
-  expect(await details.getAttribute("open")).toBeNull();
-  expect(await summary.evaluate(el => el === el.ownerDocument.activeElement)).toBe(true);
+  await menu.waitFor();
 
   const end = page.getByRole("button", { name: "End session" });
   // The focus is on Yes as soon as the question is drawn (a layout effect, not an effect after paint), so an
@@ -223,7 +219,7 @@ test("Escape closes Session details and the End session question, giving the foc
   // right after the render that draws the question, before any frame or task, where an effect after paint has not run.
   const early = await end.evaluate(el => new Promise<{ focus?: string; inQuestion: boolean }>(resolve => {
     const doc = el.ownerDocument;
-    const head = el.closest(".session-head")!;
+    const head = el.closest("#session-menu")!;
     const watch = new doc.defaultView!.MutationObserver(() => {
       if (!head.querySelector(".end-confirm")) return;
       watch.disconnect();
@@ -237,6 +233,9 @@ test("Escape closes Session details and the End session question, giving the foc
   await page.keyboard.press("Escape");
   await page.getByRole("group", { name: "End session?" }).waitFor({ state: "detached" });
   expect(await end.evaluate(el => el === el.ownerDocument.activeElement)).toBe(true);
+  await page.keyboard.press("Escape");
+  await menu.waitFor({ state: "hidden" });
+  expect(await trigger.evaluate(el => el === el.ownerDocument.activeElement)).toBe(true);
   expect(await leaked()).toBe(0);
 
   // The Tools panel already closes on Escape and returns the focus to its toggle; kept so.
@@ -281,6 +280,7 @@ test("the skip link is no stop while the Tools panel covers the chat, and leads 
 test("an ended session has no message to skip to: the link says main content and leads there", async () => {
   await open(1024, 640);
   await conversation(1);
+  await page.getByRole("button", { name: "Session menu" }).click();
   await page.getByRole("button", { name: "End session" }).click();
   await page.getByRole("button", { name: "Yes" }).click();
   await page.locator("#composer").waitFor({ state: "detached" });

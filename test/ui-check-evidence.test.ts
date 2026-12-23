@@ -60,7 +60,7 @@ async function openLive(): Promise<string> {
   const item = page.locator(`#sidebar [data-session="${id}"]`);
   await item.locator(".status", { hasText: "idle" }).waitFor();
   await item.getByRole("link").click();
-  await page.locator(".session-actions").getByRole("button", { name: "Hand off" }).waitFor();
+  await page.getByRole("button", { name: "Session menu" }).waitFor();
   return id;
 }
 

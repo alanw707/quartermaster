@@ -7,7 +7,7 @@ import { chatLink } from "../state/preview.ts";
 import { Markdown } from "./markdown.tsx";
 import { ReplyText } from "./reply-text.tsx";
 import { DialogLine } from "./dialog.tsx";
-import { callSubject, FullOutput, jobId, ToolCard, type ToolResult } from "./tool-card.tsx";
+import { callFailed, callSubject, FullOutput, jobId, ToolCard, type ToolResult } from "./tool-card.tsx";
 import { Thinking, Turns, type Role, type Row, type TurnMark } from "./turns.tsx";
 import { usageCost, usageWords } from "../state/working-line.ts";
 
@@ -33,6 +33,7 @@ export class ChatCallIndex {
   readonly results = new Map<string, ToolResult>();
   readonly jobOrigins = new Map<string, { callId: string; subject: string; id: number }>();
   readonly approvals = new Set<string>();
+  readonly failures = new Set<string>();
 
   add(item: any): void {
     if (item?.kind === "session_end" || item?.kind === "continued") this.origins.clear();
@@ -51,6 +52,7 @@ export class ChatCallIndex {
       if (!call) return;
       const result: ToolResult = item.inner ? { ...item, name: item.inner } : item;
       this.results.set(item.toolCallId, result);
+      if (callFailed(call.name, call.args, result)) this.failures.add(item.toolCallId);
       const command = (call.args as { command?: unknown } | undefined)?.command;
       if (!result.isError && call.name === "shell" && result.name === "shell" && result.backgroundJob && typeof command === "string") {
         this.origins.set(result.backgroundJob.id, { callId: item.toolCallId, subject: shellSummary(call.name, call.args) ?? describeCommand(command).main });
@@ -59,16 +61,19 @@ export class ChatCallIndex {
   }
 }
 
-type ChatCalls = Pick<ChatCallIndex, "results" | "jobOrigins" | "approvals">;
+type ChatCalls = Pick<ChatCallIndex, "results" | "jobOrigins" | "approvals" | "failures">;
 
-export function jobRow(row: Row, { results, jobOrigins, approvals }: ChatCalls): Row {
-  if (!row.callId) return row;
-  const result = results.get(row.callId);
+/** A call's row with what its result says: whether it failed, and the background job it started or checked. */
+export function resultRow(row: Row, { results, jobOrigins, approvals, failures }: ChatCalls): Row {
+  const { callId } = row;
+  if (!callId) return row;
+  if (row.tool && failures.has(callId)) row = { ...row, failed: true };
+  const result = results.get(callId);
   const job = result?.backgroundJob;
   if (!job || result.isError) return row;
   if (row.toolName === "shell" && result.name === "shell") return { ...row, jobActivity: true };
-  const origin = jobOrigins.get(row.callId);
-  if (row.toolName === "job" && result.name === "job" && job.quietPoll && origin?.id === job.id && !approvals.has(row.callId)) {
+  const origin = jobOrigins.get(callId);
+  if (row.toolName === "job" && result.name === "job" && job.quietPoll && origin?.id === job.id && !approvals.has(callId)) {
     return { ...row, quietPollFor: origin.callId };
   }
   return row;
@@ -77,7 +82,7 @@ export function jobRow(row: Row, { results, jobOrigins, approvals }: ChatCalls):
 /** A recorded exchange: each item in order, a tool call's result inside its card, a turn at a time (turns.tsx). */
 export function ExchangeList({ items, mark }: { items: readonly any[]; mark?: TurnMark }) {
   const calls = indexChatCalls(items);
-  return <Turns running={false} mark={mark} rows={items.map((item, n) => jobRow(itemRow(item, n,
+  return <Turns running={false} mark={mark} rows={items.map((item, n) => resultRow(itemRow(item, n,
     <ExchangeItem key={n} item={item} results={calls.results} jobSubject={calls.jobOrigins.get(item.toolCallId)?.subject} />), calls))} />;
 }
 

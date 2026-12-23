@@ -106,8 +106,8 @@ test("the form offers Work in for a git folder only, this folder by default whil
   await workIn().waitFor();
   await page.getByRole("button", { name: "Start", exact: true }).click();
   await page.getByLabel("Message").waitFor();
-  expect(await page.locator(".session-head .facts").getAttribute("title")).toContain(`in ${box.work}`);
-  expect(await page.locator(".session-head .branch").count()).toBe(0);
+  expect(await page.locator("#session-menu .facts").textContent()).toContain(`in ${box.work}`);
+  expect(await page.locator("#session-menu .branch").count()).toBe(0);
 }, 60_000);
 
 test("with another session here that has changed files, a new worktree is the default and says why; the session's facts name it, and its end offers its removal", async () => {
@@ -126,13 +126,13 @@ test("with another session here that has changed files, a new worktree is the de
   await page.getByRole("button", { name: "Start", exact: true }).click();
   await page.getByLabel("Message").waitFor();
 
-  // The head names the branch; the details, the worktree.
-  const branch = (await page.locator(".session-head .branch").textContent())!.replace(" · ", "");
+  // The session menu names the branch and the worktree.
+  const branch = (await page.locator("#session-menu .branch").textContent())!.replace(" · ", "");
   expect(branch).toMatch(/^qm\/[0-9a-f]{6}$/);
   const short = branch.slice(3);
   const path = join(box.home, "worktrees", `work-${short}`);
-  expect(await page.locator(".session-head .facts").getAttribute("title")).toContain(`in ${path}`);
-  await page.getByText("Session details").click();
+  expect(await page.locator("#session-menu .facts").textContent()).toContain(`in ${path}`);
+  await page.getByRole("button", { name: "Session menu" }).click();
   expect(await page.locator("#worktree").textContent()).toContain(`worktree ${path} on branch ${branch}, of ${box.work}`);
   expect(existsSync(path)).toBe(true);
 

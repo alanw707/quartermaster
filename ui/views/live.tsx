@@ -4,7 +4,6 @@
  * a message, interrupt the running turn, hand off or end the session.
  */
 import { EarlierMessages } from "../components/history.tsx";
-import { endStatus } from "../state/session-words.ts";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { useSignal, type Signal } from "@preact/signals";
 import { fail, go } from "../state/route.ts";
@@ -14,8 +13,7 @@ import { memo } from "../memo.ts";
 import { ContinueOffer } from "../components/continue-offer.tsx";
 import { WorktreeOffer } from "../components/worktree-offer.tsx";
 import { Composer } from "../components/composer.tsx";
-import { StartFacts } from "../components/common.tsx";
-import { callRow, ChatCallIndex, ExchangeItem, itemRole, itemRow, jobRow, UsageRow, Who } from "../components/exchange.tsx";
+import { callRow, ChatCallIndex, ExchangeItem, itemRole, itemRow, resultRow, UsageRow, Who } from "../components/exchange.tsx";
 import { elapsed, Thinking, Turns, type Row } from "../components/turns.tsx";
 import { ReplyText } from "../components/reply-text.tsx";
 import { PermissionPrompt } from "../components/permission-prompt.tsx";
@@ -50,9 +48,8 @@ export function LiveView({ id }: { id: string }) {
   return session ? <Live session={session} /> : null;
 }
 
-/** An open session, rendered: its head, the Exchange (the only part that scrolls) and its footer (milestone six). */
+/** An open session, rendered: the Exchange (the only part that scrolls) and its footer (milestone six). */
 export function Live({ session }: { session: LiveSession }) {
-  const ended = session.ended.value;
   const continuedIn = session.continuedIn.value;
   const ready = session.handoff.value;
   // An extension's dialog waiting (ticket 04): one at a time, the oldest first.
@@ -63,7 +60,8 @@ export function Live({ session }: { session: LiveSession }) {
   return (
     <div class="live-layout" data-executing={session.busy.value && !session.awaitingSnapshot.value && !session.asking.value && !session.gate.value && !dialog ? "" : undefined}
       data-tools-open={drawerOpen.value ? "" : undefined}>
-      <SessionHead session={session} ended={ended} />
+      {/* The tab shows the name; this one is for screen readers, as the page's heading. */}
+      <h2 class="session-heading" data-conversation={session.id}>{sessionName(session.id, session.session)}</h2>
       <RunBar session={session} />
       <div class="live-body">
         <div class="activity-lane" role="region" aria-label="Live activity"><ActivityCard key={session.id} session={session} /></div>
@@ -120,116 +118,6 @@ function JumpLatest({ jump }: { jump: Signal<(() => void) | undefined> }) {
 /** A folder cut from the left when long, so its last parts, the ones that tell it apart, stay. */
 export function shortFolder(path: string, max = 40): string {
   return path.length <= max ? path : `…${path.slice(path.length - max + 1)}`;
-}
-
-/**
- * The session's head, one line: `Session <id> · <model> · <folder>`, with Hand off and End
- * session at its right. The start's facts (project files, permission level, extensions) are
- * behind Session details.
- */
-function SessionHead({ session, ended }: { session: LiveSession; ended: string | undefined }) {
-  const s = session.session;
-  const title = sessionName(s.id, s);
-  const folder = session.start?.chatOnly ? "Chat only · No project access" : s.cwd ?? "?";
-  const worktree = session.start?.worktree;
-  const status = ended === undefined ? (s.status === "running" ? undefined : s.status) : endStatus(ended);
-  return (
-    <div class="session-head">
-      <div class="head-line">
-        <h2 data-conversation={s.id} title={title}>{title}</h2>
-        {/* The header's facts: the status is kept up to date as the session ends. */}
-        <span class="facts" title={`${s.provider ?? "?"}, ${s.model ?? "?"} in ${folder}`}>
-          {` · ${s.model ?? "?"} · `}
-          <span class="folder">{shortFolder(folder)}</span>
-          {worktree && <span class="branch" title={`worktree of ${worktree.repo}`}>{` · ${worktree.branch}`}</span>}
-          {status && ` · ${status}`}
-        </span>
-        {session.start && (
-          <details class="head-details" onKeyDown={(event) => {
-            // Escape closes Session details and gives the focus back to its summary (#111).
-            const details = event.currentTarget;
-            if (event.key !== "Escape" || !details.open) return;
-            event.preventDefault();
-            event.stopPropagation();
-            details.open = false;
-            details.querySelector("summary")?.focus();
-          }}>
-            {/* Not "Details": the tab bar's Details opens the drawer, a different thing. */}
-            <summary title="Model, project and access settings">Session details</summary>
-            <div class="head-details-body">
-              <p class="start-facts">{`${s.provider ?? "?"}, ${s.model ?? "?"} in ${folder}`}</p>
-              <StartFacts start={session.start} />
-            </div>
-          </details>
-        )}
-      </div>
-      {/* What is done to the session as a whole, apart from the message being written. */}
-      {session.running && (
-        <div class="session-actions">
-          {session.start?.chatOnly ? <button type="button" onClick={() => go({ view: "new", fromChat: s.id })}>Start project work</button> : <button
-            type="button"
-            disabled={session.busy.value}
-            title={session.busy.value ? "Available when the turn ends" : "Draft a Handoff and start the next session from it"}
-            onClick={() => void session.handOff()}
-          >
-            Hand off
-          </button>}
-          <EndSession session={session} />
-        </div>
-      )}
-    </div>
-  );
-}
-
-/**
- * End session, asked in place: the first press turns it into "End session? Yes No" (no browser
- * confirm: the app runs in a webview), as the sidebar's Delete does. The focus follows the control.
- */
-function EndSession({ session }: { session: LiveSession }) {
-  const [asking, setAsking] = useState(false);
-  const button = useRef<HTMLButtonElement>(null);
-  const yes = useRef<HTMLButtonElement>(null);
-  const pressed = useRef(false);
-  // Before the next paint, so a key pressed right after the question appears already reaches it (#111).
-  useLayoutEffect(() => {
-    if (pressed.current) (asking ? yes : button).current?.focus();
-  }, [asking]);
-  const ask = (now: boolean) => {
-    pressed.current = true;
-    setAsking(now);
-  };
-  if (!asking) {
-    return (
-      <button ref={button} type="button" class="danger" onClick={() => ask(true)}>
-        End session
-      </button>
-    );
-  }
-  return (
-    <span class="end-confirm" role="group" aria-label="End session?" onKeyDown={(event) => {
-      if (event.key !== "Escape") return;
-      // Not also the composer's or a panel's Escape: this one only takes back the question (#111).
-      event.preventDefault();
-      event.stopPropagation();
-      ask(false);
-    }}>
-      End session?
-      <button
-        ref={yes}
-        type="button"
-        class="danger"
-        onClick={() => {
-          setAsking(false);
-          void session.end();
-        }}
-      >
-        Yes
-      </button>
-      <button type="button" onClick={() => ask(false)}>
-        No
-      </button>
-    </span>
-  );
 }
 
 /** Stable keys for entries, so an entry removed from the middle does not shift the rest. */
@@ -451,7 +339,7 @@ function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void
     };
     const kept = rowsMade.get(entry);
     if (kept && sameFacts(kept.facts, facts)) return kept.row;
-    const made = jobRow(rowOf(entry, <Entry key={keyOf(entry)} session={session} entry={entry} result={facts.result}
+    const made = resultRow(rowOf(entry, <Entry key={keyOf(entry)} session={session} entry={entry} result={facts.result}
       running={facts.running} asking={facts.asking} jobSubject={facts.origin?.subject} />), calls);
     const row = facts.pending ? { ...made, pending: facts.pending } : made;
     rowsMade.set(entry, { facts, row });

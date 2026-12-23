@@ -6,6 +6,7 @@
  */
 import { useLayoutEffect, useRef } from "preact/hooks";
 import { endStatus } from "../state/session-words.ts";
+import { SessionMenu } from "./session-menu.tsx";
 import { activeShells } from "./terminal.tsx";
 import { drawerOpen } from "../state/drawer.ts";
 import { currentSessionId, go, route } from "../state/route.ts";
@@ -17,6 +18,7 @@ export function TabBar() {
   const sessions = [...openSessions.value.values()];
   const current = route.value.route;
   const shown = current.view === "live" ? current.id : undefined;
+  const live = shown === undefined ? undefined : openSessions.value.get(shown);
   const strip = useRef<HTMLDivElement>(null);
   const closing = useRef(false);
   const tabStop = sessions.some(s => s.id === shown) ? shown : sessions[0]?.id;
@@ -76,6 +78,8 @@ export function TabBar() {
           </select>
         </label>
       )}
+      {/* Keyed, so another session's menu never shows this one's question or stays open over it. */}
+      {live && <SessionMenu key={live.id} session={live} />}
       {/*
        * A toggle, not a fifth tab (critique inspector#1): a panel icon and a raised look when
        * open, no underline. With no session shown, the drawer has only Proposals to show, and

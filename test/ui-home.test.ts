@@ -63,7 +63,7 @@ test("a new session starts in the default folder with its first message; an old 
     await page.getByText("Working on it.", { exact: true }).waitFor();
     expect(fake.requests).toHaveLength(1);
     expect(fake.requests[0]!.json.tools.length).toBeGreaterThan(0);
-    await button("Hand off").waitFor();
+    await button("Session menu").waitFor();
     // The message was sent, not kept: the next new session starts empty.
     await page.getByRole("link", { name: "New session" }).click();
     expect(await input.inputValue()).toBe("");
@@ -84,16 +84,17 @@ test("a new session starts in the default folder with its first message; an old 
     await toggle.press("Enter");
     expect(await toggle.getAttribute("aria-expanded")).toBe("false");
     await page.setViewportSize({width:1280,height:800});
+    await button("Session menu").click();
     expect(await button("Hand off").count()).toBe(0);
     await button("Start project work").click();
     await folder.fill(box.work);
     await button("Start").click();
-    await button("Hand off").waitFor();
+    await button("Session menu").waitFor();
     const record = box.records().find(r => r[0]?.cwd === box.work)!;
     expect(record.some(e => e.type === "chat_link")).toBe(true);
     expect(JSON.stringify(record)).not.toContain("private idea");
     const source = record.find(e => e.type === "chat_link")!.source;
-    await page.getByText("Session details", {exact:true}).click();
+    await button("Session menu").click();
     const link = page.getByRole("link", { name: "Open source chat" });
     expect(await link.getAttribute("data-session-link")).toBe(String(source));
     await link.click();

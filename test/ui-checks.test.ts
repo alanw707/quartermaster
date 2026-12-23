@@ -56,7 +56,7 @@ async function openLive(permissionLevel: string): Promise<string> {
   const item = page.locator(`#sidebar [data-session="${id}"]`);
   await item.locator(".status", { hasText: "idle" }).waitFor();
   await item.getByRole("link").click();
-  await page.locator(".session-actions").getByRole("button", { name: "Hand off" }).waitFor();
+  await page.getByRole("button", { name: "Session menu" }).waitFor();
   return id;
 }
 
@@ -129,7 +129,7 @@ test("the footer line and the Checks tab show a passing and a failing check besi
   writeFileSync(join(box.work, "go.txt"), "go");
 
   // Checked again: verified, and the mark goes.
-  // From the tab itself (with the drawer open, the narrow head puts Session details over the head's Verify).
+  // From the tab itself.
   await drawer.getByRole("button", { name: "Run checks" }).and(page.locator(":not([disabled])")).click();
   await footLine().filter({ hasText: /^Verified$/ }).waitFor();
   await mark.waitFor({ state: "detached" });

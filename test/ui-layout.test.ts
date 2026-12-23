@@ -194,6 +194,7 @@ test("an ended session offers Continue; continued, it takes messages in its tab,
   expect(readFileSync(box.recordFiles()[0]!, "utf8")).toContain('"session_resumed"');
 
   // Ended again in its tab, it offers Continue there, and continues in the same tab.
+  await page.getByRole("button", { name: "Session menu" }).click();
   await page.getByRole("button", { name: "End session" }).click();
   await page.getByRole("group", { name: "End session?" }).getByRole("button", { name: "Yes" }).click();
   // The live line, not the first ending's, which the history shows above it.
@@ -252,7 +253,7 @@ test("Activity is a wide transient strip above Chat and hands completed work to 
       const doc = node.ownerDocument;
       await new Promise<void>(resolve => doc.defaultView!.requestAnimationFrame(() => resolve()));
       const rect = (selector: string) => doc.querySelector(selector)!.getBoundingClientRect().toJSON() as { x: number; y: number; width: number; height: number };
-      return [rect(".activity-card"), rect(".live-body"), rect(".session-head"), rect(".exchange-pane"), rect(".live-foot"), rect(".exchange-content")] as const;
+      return [rect(".activity-card"), rect(".live-body"), rect("#tabbar"), rect(".exchange-pane"), rect(".live-foot"), rect(".exchange-content")] as const;
     });
     expect(await card.count()).toBe(1);
     expect(position.width).toBeLessThan(body.width);
@@ -529,7 +530,7 @@ test("the new-session form preselects the settings' provider and model, lists re
 
   await page.getByRole("button", { name: "Start", exact: true }).click();
   await page.getByLabel("Message").waitFor();
-  expect(await page.locator(".session-head .facts").getAttribute("title")).toContain(`anthropic, claude-sonnet-4-5 in ${box.work}`);
+  expect(await page.locator("#session-menu .facts").textContent()).toContain(`anthropic, claude-sonnet-4-5 in ${box.work}`);
 }, 30_000);
 
 test("in a plain browser the folder is typed: no dialog button is offered", async () => {
@@ -919,6 +920,7 @@ test("a session's header shows its project files and its permission level; yolo 
   expect(record).toContain('"how":"yolo"');
 
   // The past view of the ended session says the same; an "ask" session says its level plainly, and a folder with no project files lists none.
+  await page.getByRole("button", { name: "Session menu" }).click();
   await page.getByRole("button", { name: "End session", exact: true }).click();
   await page.getByRole("group", { name: "End session?" }).getByRole("button", { name: "Yes" }).click();
   // Attached: the live session-end line folds into the finished turn (ADR-0017).
@@ -1134,7 +1136,7 @@ test("auto-continue keeps one conversation, its earlier messages and the unsent 
   expect(resumed).toMatchObject([{ role: "user" }]);
   expect(JSON.stringify(resumed)).toContain("Check the keyboard.");
   expect(JSON.stringify(resumed)).not.toContain("Working on it.");
-  expect(await page.locator(".session-head h2").innerText()).toBe("Update the menu");
+  expect(await page.locator(".session-heading").textContent()).toBe("Update the menu");
   expect(JSON.stringify(fake.requests.map(r => r.json))).not.toContain("Keep the whitespace.");
 }, 30_000);
 
@@ -1169,10 +1171,12 @@ test("the selected session stays visible as space changes and tabs support keybo
   expect(await inView()).toBe(true);
   expect(await last.textContent()).toContain("Document the keyboard flow");
   await page.locator("#drawer-toggle").click();
-  for (const width of [720, 410, 360]) {
+  for (const width of [1024, 720, 410, 360]) {
     await page.setViewportSize({ width, height: 750 });
     await settle();
     expect(await inView()).toBe(true);
+    // A tab scrolled out of the strip never widens the page.
+    expect(await page.evaluate("document.documentElement.scrollWidth - innerWidth")).toBe(0);
   }
   const picker = page.getByRole("combobox", { name: "Switch open session" });
   await picker.selectOption(ids[1]!);

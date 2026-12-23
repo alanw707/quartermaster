@@ -107,6 +107,7 @@ Open **Tools** beside the session tabs. With the panel open, press F1 or use the
 - **Browser** opens the project folder. Filter the current folder or enter a relative path. Preview Markdown and plain text up to 4 MiB, or images, audio and video up to 512 MiB. Playback depends on installed codecs. Choose **Files** to return to the project root.
 - For websites, enter a full HTTP or HTTPS address, or localhost with a port. Bare filenames stay local. The desktop preview blocks popups and downloads. Sites can refuse embedding in the web-only version.
 - **Terminal** starts a real shell in the project directory on your computer. Commands run with your permissions, independently of agent approvals. Switching tools keeps the shell running. The dot marks an open shell. Choose **End terminal** to stop it. This requires the desktop host.
+- **The sessions list** takes one Tab stop per session. The Right arrow goes on to pin, rename and delete; the Left arrow goes back.
 - **Live activity** keeps up to two tasks above the conversation while workers, background commands or project checks run. Click to open Workers for details and history. A reply ending does not end a task. Elapsed time and time since output are separate; quiet commands may still be running. Counts are observations, not a verification verdict. Use Checks to review project results.
 - **Analysis** groups usage, changes, checks, request inspection, handoff, worker activity and proposals. See [Inspector and Context Usage API categories](context-usage.md) for how request tokens are grouped.
 
@@ -153,7 +154,7 @@ Quartermaster never compacts a session's context (ADR-0002). When a session gets
 - If drafting fails, you can retry or take a Handoff built by fixed rules from the record. At the context limit, the rule-built Handoff is used without asking.
 - Sessions linked by Handoffs form a Session Chain. `qm cost <session> --chain` shows every session of the chain with totals per provider and unit, and the app shows the chain on each session's view.
 - Automatic continuation keeps the same desktop tab, title and draft. The app reads older messages from local records for display. A fresh model session starts from the Handoff and any new directions, without replaying the transcript.
-- In the app, the live view's **Hand off** button does the same, and the Handoff's panel lets you edit it, choose the settings, and start the new session or leave it.
+- In the app, **Hand off** in the session menu (**⋯** beside the tabs) does the same, and the Handoff's panel lets you edit it, choose the settings, and start the new session or leave it.
 
 The automatic trigger and auto-continue are set under `handoff` in the settings (see Settings):
 
