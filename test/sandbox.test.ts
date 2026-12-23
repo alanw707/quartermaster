@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { sandbox as makeBox, type Sandbox } from "./harness.ts";
-import { closeFolder, neverOpened, openedFolders, openFor } from "../src/sandbox.ts";
+import { looksRefused,closeFolder, neverOpened, openedFolders, openFor } from "../src/sandbox.ts";
 import { discardSpareShells, shellInvocation, startShell } from "../src/shell-invocation.ts";
 import { chooseShell } from "../src/tools/shell.ts";
 import { projectSettingProblem, DEFAULT_SETTINGS } from "../src/settings.ts";
@@ -85,6 +85,13 @@ test("a Git hook writes nothing outside either; where it cannot start, the commi
   expect(made).toContain("Git hooks may not run");
   expect(log).not.toContain("one");
 }, 60_000);
+
+test("each way Windows words a refusal is known as one", () => {
+  // As Git's own shell says it, when Windows refuses it the memory its programs share.
+  expect(looksRefused("sh.exe: *** fatal error - CreateFileMapping S-1-5-21-1.1, Win32 error 5.  Terminating.")).toBe(true);
+  expect(looksRefused("Access to the path is denied.")).toBe(true);
+  expect(looksRefused("fatal error, Win32 error 53")).toBe(false);
+});
 
 test("off by default: the same command goes through, and no folder is touched", async () => {
   const [out] = await commands(`Set-Content '${join(outside, "made.txt")}' yes; Get-Content '${join(outside, "made.txt")}'`);
