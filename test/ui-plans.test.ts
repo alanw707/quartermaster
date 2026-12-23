@@ -37,7 +37,7 @@ async function openLive(): Promise<string> {
 test("a workflow is set up by talking: the model asks, shows the plan, changes it when told, and only Start runs it", async () => {
   const id = await openLive();
   const workflow = (name: string) => ({ kind: "workflow", name: "CSV export", goal: "Add CSV export to reports", steps: [
-    { name, instructions: "Read the report code.", approval: true }, { name: "Build", instructions: "Add the export.", workers: [{ brief: "Write its tests", access: "write", files: ["test/**"] }] },
+    { name, instructions: "Read the report code.", approval: true }, { name: "Build", instructions: "Add the export, then run `bun test`.", checks: "all", workers: [{ brief: "Write its tests", access: "write", files: ["test/**"] }] },
   ] });
   fake.script({ chunks: ["Should the file use commas or semicolons? I would use commas."] }, reply(workflow("Look")), reply(workflow("Inspect"), "Renamed."));
   await page.getByRole("button", { name: "Run workflows, goals and workers" }).click();
@@ -61,6 +61,9 @@ test("a workflow is set up by talking: the model asks, shows the plan, changes i
   await card.waitFor();
   expect(await page.locator("#live").innerText()).not.toContain('"kind"');
   expect(await card.innerText()).toContain("stops for your approval");
+  // This project has no checks set up, so none are promised; commands read as code.
+  expect(await card.innerText()).not.toContain("runs all checks");
+  expect(await card.locator("code").allTextContents()).toEqual(["bun test"]);
   await composer().fill("Call the first step Inspect");
   await composer().press("Enter");
   await card.filter({ hasText: "Inspect" }).waitFor();
