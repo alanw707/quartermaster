@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { chromium } from "playwright-core";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { discardSpareShells, releaseShells, shellInvocation, spareShell, startShell, warmShell } from "../src/shell-invocation.ts";
+import { startProcess } from "../src/shell-process.ts";
 import { chooseShell } from "../src/tools/shell.ts";
 import { eventually, sandbox, serve, type Sandbox, type Served } from "./harness.ts";
 
@@ -156,6 +157,24 @@ test("shells stopped while their start is held up start no others", async () => 
     process.env.QM_SHELL_WARMUP = "0";
   }
 });
+
+test("stopping shells that are still being written to leaves the others running", async () => {
+  core = await serve(box);
+  const argv = shellInvocation(chooseShell("powershell")!, "").argv;
+  const open = () => startProcess(argv, box.work, { ...process.env });
+  // One process starts them all, so a fault in writing to one must not end it.
+  const other = await open();
+  for (let n = 0; n < 24; n++) {
+    const stopped = await open();
+    stopped.write("#" + "x".repeat(n % 3 === 0 ? 2_000_000 : 200) + "\n", false);
+    stopped.kill();
+    stopped.write("1\n".repeat(50), n % 2 === 0);
+    await stopped.exited;
+  }
+  other.write("Write-Output still-here\nexit\n", true);
+  expect(await new Response(other.stdout).text()).toContain("still-here");
+  expect(await other.exited).toBe(0);
+}, 60_000);
 
 test("commands started at the same moment each end, with their own output", async () => {
   const shell = chooseShell("powershell")!;

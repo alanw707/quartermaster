@@ -98,9 +98,10 @@ export function runShellHost(sandboxed: boolean): void {
     if (!own) return;
     if (data.do === "cancel") return own.cancels[data.pipe]?.();
     try {
-      own.child.stdin.write(data.text);
-      if (data.end) own.child.stdin.end();
-      else void own.child.stdin.flush();
+      // Each can also fail later, as a promise. Unheard, that would end this process and every other shell in it.
+      const gone = () => {};
+      Promise.resolve(own.child.stdin.write(data.text)).catch(gone);
+      Promise.resolve(data.end ? own.child.stdin.end() : own.child.stdin.flush()).catch(gone);
     } catch {
       // The process has gone: its exit says so.
     }
