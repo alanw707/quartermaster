@@ -568,7 +568,9 @@ test("Ctrl+K also finds settings and tools: Enter opens the first, and any setti
   await openLive();
   const search = page.getByRole("searchbox", { name: "Find sessions" });
   const found = page.getByRole("group", { name: "Go to" });
-  await page.keyboard.press("Control+k");
+  // The box takes the focus a frame after the keys; a key pressed before that would be lost to it.
+  const find = async () => { await page.evaluate("document.activeElement?.blur()"); await page.keyboard.press("Control+k"); await page.locator("#find-session:focus").waitFor(); };
+  await find();
   await search.fill("terminal");
   await found.getByRole("button", { name: /^Terminal/ }).waitFor();
   await search.press("Enter");
@@ -576,7 +578,7 @@ test("Ctrl+K also finds settings and tools: Enter opens the first, and any setti
   expect(await search.inputValue()).toBe("");
 
   // By what it does, not only its name; Down reaches the results.
-  await page.keyboard.press("Control+k");
+  await find();
   await search.fill("dark");
   await search.press("ArrowDown");
   expect(await page.evaluate("document.activeElement.textContent")).toBe("AppearanceSettings");
@@ -590,7 +592,7 @@ test("Ctrl+K also finds settings and tools: Enter opens the first, and any setti
 
   // On a narrow screen the tool shows in place of the sessions list.
   await page.setViewportSize({ width: 750, height: 640 });
-  await page.keyboard.press("Control+k");
+  await find();
   await search.fill("browser");
   await search.press("Enter");
   await search.waitFor({ state: "hidden" });
