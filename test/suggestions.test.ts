@@ -5,6 +5,7 @@ import { chromium, type Browser } from "playwright-core";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { eventually, sandbox, serve, type Sandbox, type Served } from "./harness.ts";
 import { suggestionIn, suggestionPrompt } from "../src/suggest.ts";
+import { planRequest } from "../src/plan-draft.ts";
 import { checkRecord } from "../src/rebuild-check.ts";
 import type { SessionEvent } from "../src/record.ts";
 
@@ -100,6 +101,10 @@ test("only a short single line is a suggestion, and only after a finished reply"
   expect(suggestionPrompt([asked, reply("hello")])).toContain("hello");
   expect(suggestionPrompt([asked, reply("hel", "aborted")])).toBeUndefined();
   expect(suggestionPrompt([asked])).toBeUndefined();
+  // Setting up a run: the developer's words go, not the instructions sent with them; a plan's next step is its Start.
+  const planning = { role: "user", content: [{ type: "text", text: planRequest({ kind: "goal" }, "Make it faster", undefined, []) }] };
+  expect(suggestionPrompt([planning, reply("Which page?")])).toBe("Developer's last message:\nMake it faster\n\nAgent's reply:\nWhich page?");
+  expect(suggestionPrompt([planning, reply('Here.\n```qm-plan\n{"kind":"goal","goal":"x","criteria":["y"]}\n```')])).toBeUndefined();
 });
 
 test("in the app it shows in the empty box: Tab takes it without sending, Escape and typing put it away", async () => {

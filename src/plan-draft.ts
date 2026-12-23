@@ -22,6 +22,11 @@ export const pickWords = (pick: PlanPick, request: string): string =>
   request.trim() || (pick.kind === "goal" ? "Help me set a goal." : pick.kind === "workers" ? "Help me delegate some work."
     : pick.name ? `Help me start the ${pick.name} workflow.` : "Help me make a new workflow.");
 
+/** Where the developer's words end and how to answer them begins. */
+const ASIDE = "[Quartermaster] ";
+/** The developer's own words in a message, without the planning instructions sent with them. */
+export const wordsOf = (text: string): string => text.split("\n\n" + ASIDE)[0]!;
+
 const MEANING: Record<Plan["kind"], string> = {
   goal: "A goal: rounds of work in this session, checked after each round, until every success criterion is met or the token budget is spent.",
   workers: "Delegation: one to four independent jobs run by workers at the same time. Each worker sees only its brief and the shared goal text, not this conversation.",
@@ -33,7 +38,7 @@ export function planRequest(pick: PlanPick, request: string, template: Plan | un
   const base = template && draftOf(template);
   return [
     pickWords(pick, request),
-    `[Quartermaster] The developer wants to set up a run before it starts. ${MEANING[pick.kind]}`,
+    `${ASIDE}The developer wants to set up a run before it starts. ${MEANING[pick.kind]}`,
     "Do not do the work and do not edit files now. Look at the project first where that answers a question.",
     "Ask only for what you need, cannot find out, and would change the plan: at most three short questions in one message, each with the answer you would choose. If nothing is missing, ask nothing.",
     `When you know enough, end your reply with the plan as JSON in one fenced block marked ${PLAN_FENCE}. The app shows it as a card with a Start button, so do not repeat it in prose, do not tell the developer to copy it, and do not start the work yourself. If they ask for a change, send the whole new block.`,

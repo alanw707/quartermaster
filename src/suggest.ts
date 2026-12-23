@@ -1,4 +1,5 @@
 import type { Api, AssistantMessage, Message, Model } from "@mariozechner/pi-ai";
+import { planIn, wordsOf } from "./plan-draft.ts";
 import type { Connection } from "./gateway.ts";
 import { textOf } from "./message-text.ts";
 
@@ -23,8 +24,9 @@ export function suggestionPrompt(messages: readonly unknown[]): string | undefin
   if (reply?.role !== "assistant" || reply.stopReason !== "stop") return undefined;
   const said = textOf(reply.content).trim();
   const asked = list.findLast((message) => message.role === "user");
-  if (!said || !asked) return undefined;
-  return `Developer's last message:\n${tail(textOf(asked.content).trim())}\n\nAgent's reply:\n${tail(said)}`;
+  // A reply that ends in a plan (ADR-0037) says what is next itself: Start.
+  if (!said || !asked || planIn(said)) return undefined;
+  return `Developer's last message:\n${tail(wordsOf(textOf(asked.content)).trim())}\n\nAgent's reply:\n${tail(said)}`;
 }
 
 /** The characters sent, for counting locally when the provider reports no usage. */
