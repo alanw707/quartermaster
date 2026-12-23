@@ -78,10 +78,10 @@ async function writingSession(): Promise<string> {
 async function newSession(folder: string) {
   await page.goto(core!.open);
   await page.getByRole("link", { name: "New session" }).click();
-  await page.getByLabel("Project folder").waitFor();
+  await page.getByLabel("Project folder", { exact: true }).waitFor();
   await page.getByLabel("Provider").selectOption("anthropic");
   await page.getByLabel("Model").selectOption("claude-sonnet-4-5");
-  await page.getByLabel("Project folder").fill(folder);
+  await page.getByLabel("Project folder", { exact: true }).fill(folder);
 }
 
 const workIn = () => page.getByRole("radiogroup", { name: "Work in" });
@@ -98,11 +98,11 @@ test("the form offers Work in for a git folder only, this folder by default whil
   expect(await workIn().locator(".hint").textContent()).toContain("No other running session here has changed files, so this folder is the default.");
 
   // A folder outside git: nothing to choose.
-  await page.getByLabel("Project folder").fill(plain);
+  await page.getByLabel("Project folder", { exact: true }).fill(plain);
   await workIn().waitFor({ state: "detached" });
 
   // Started in the folder, as chosen: no worktree.
-  await page.getByLabel("Project folder").fill(box.work);
+  await page.getByLabel("Project folder", { exact: true }).fill(box.work);
   await workIn().waitFor();
   await page.getByRole("button", { name: "Start", exact: true }).click();
   await page.getByLabel("Message").waitFor();

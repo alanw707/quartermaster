@@ -340,12 +340,12 @@ test("an ended session is deleted from its item: Delete, then Delete? Yes; No ke
     expect(await item(kept).locator(":focus").getAttribute("aria-label")).toContain(action);
   }
   await page.keyboard.press("ArrowRight");
-  expect(await page.evaluate(`document.activeElement.getAttribute("aria-label")`)).toMatch(/^Delete session /);
+  expect(await page.evaluate(`document.activeElement.getAttribute("aria-label")`)).toMatch(/^Delete session: /);
   expect(await page.evaluate(`getComputedStyle(document.activeElement).opacity`)).toBe("1");
   await page.keyboard.press("Enter");
   await item(kept).getByText("Delete?").waitFor();
   await item(kept).getByRole("button", { name: "No" }).click();
-  await item(kept).getByRole("button", { name: /^Delete session / }).waitFor();
+  await item(kept).getByRole("button", { name: /^Delete session: / }).waitFor();
   expect(existsSync(record(kept))).toBe(true);
 
   // Left goes back to the link, and Tab from there to the next session: one stop each.
@@ -362,7 +362,7 @@ test("an ended session is deleted from its item: Delete, then Delete? Yes; No ke
   await item(shown).locator("a").click();
   await page.locator(`h2[data-conversation="${shown}"]`).waitFor();
   await item(shown).hover();
-  await item(shown).getByRole("button", { name: /^Delete session / }).click();
+  await item(shown).getByRole("button", { name: /^Delete session: / }).click();
   await item(shown).getByRole("button", { name: "Yes" }).click();
   await item(shown).waitFor({ state: "detached" });
   await page.getByRole("heading", { name: "Sessions", exact: true }).waitFor();

@@ -72,5 +72,5 @@ test("a blocked goal is told at once, as the goal's question", async () => {
   await page.evaluate("heard.length = 0");
   fake.script({ chunks: ["BLOCKED: Which phases?"] });
   await send("goal: next phase");
-  expect((await heard("Which phases?")).at(-1)).toBe("! Goal: Awaiting your answer. Which phases?");
+  expect(await heard("Which phases?")).toEqual(["Working.", "! Goal: Awaiting your answer. Which phases?"]);
 }, 30_000);

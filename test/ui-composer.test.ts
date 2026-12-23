@@ -257,7 +257,7 @@ test("↑ in an empty composer walks back through the session's messages, ↓ fo
 
   // Another tab and back: the walk is where it was.
   await page.getByRole("link", { name: "New session" }).click();
-  await page.getByLabel("Project folder").waitFor();
+  await page.getByLabel("Project folder", { exact: true }).waitFor();
   await page.locator(`#tabs [data-session="${id}"]`).locator("button[aria-pressed]").click();
   expect(await composer().inputValue()).toBe("first message");
   await composer().focus();

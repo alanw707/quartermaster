@@ -81,7 +81,7 @@ async function liveSession(message: string, permissions: "ask" | "allow-edits"):
   await page.getByLabel("Provider").selectOption("anthropic");
   await page.getByLabel("Model").locator("option[value='claude-sonnet-4-5']").waitFor({ state: "attached" });
   await page.getByLabel("Model").selectOption("claude-sonnet-4-5");
-  await page.getByLabel("Project folder").fill(box.work);
+  await page.getByLabel("Project folder", { exact: true }).fill(box.work);
   await page.getByRole("button", { name: "Start", exact: true }).click();
   await page.getByLabel("Message").fill(message);
   await page.getByRole("button", { name: "Send" }).click();

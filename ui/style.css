@@ -133,8 +133,8 @@ a.new-session:hover { background: light-dark(#2836a6, #2c3560); border-color: li
 .session-item .when { position: relative; font-variant-numeric: tabular-nums; color: var(--muted); font-size: var(--text-xs); white-space: nowrap; }
 .session-item .status { flex: none; width: .5rem; height: .5rem; overflow: hidden; white-space: nowrap; line-height: 0; font-size: 0; }
 .session-item:is(.waiting,.interrupted,.running) .status { width: .8rem; height: 1rem; color: var(--warn); }
-#sidebar .session-item:is(.waiting,.interrupted,.running) .status::before { content: "!"; font: bold .85rem/1rem var(--font-ui); text-align: center; width: auto; height: auto; background: none; box-shadow: none; }
-#sidebar .session-item.running .status::before { content: "▶"; color: var(--running); font-size: .65rem; }
+#sidebar .session-item:is(.waiting,.interrupted,.running) .status::before { content: "!" / ""; font: bold .85rem/1rem var(--font-ui); text-align: center; width: auto; height: auto; background: none; box-shadow: none; }
+#sidebar .session-item.running .status::before { content: "▶" / ""; color: var(--running); font-size: .65rem; }
 .session-item .touch-meta { display: none; }
 .session-item .when { margin-left: var(--s-1); }
 .session-item.worker:not(.current) .title { color: var(--muted); }
@@ -518,8 +518,8 @@ td.warning { color: var(--warn); }
 .card > details > summary { cursor: pointer; }
 .card > details > summary, .card > .job-pending { display: flex; gap: var(--s-2); align-items: baseline; white-space: nowrap; min-width: 0; padding: 0.0625rem 0; list-style: none; }
 .card > details > summary::-webkit-details-marker { display: none; }
-.card > details > summary::before { content: "▸"; font-size: var(--text-xs); flex: none; }
-.card > details[open] > summary::before { content: "▾"; }
+.card > details > summary::before { content: "▸" / ""; font-size: var(--text-xs); flex: none; }
+.card > details[open] > summary::before { content: "▾" / ""; }
 .card > details > summary:hover { color: var(--text); }
 .job-polls { margin-inline-start: var(--s-3); }
 .job-polls > summary { cursor: pointer; width: fit-content; }
@@ -704,7 +704,7 @@ dialog.dialog::backdrop { background: light-dark(rgb(0 0 0 / 0.3), rgb(0 0 0 / 0
 .dialog .answer input { flex: 1; min-width: 12rem; }
 /* A select's options: a list of choices, not boxes that look like fields; a chevron says each one answers. */
 .dialog .options button { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); text-align: left; background: none; border-color: transparent; padding: var(--s-2) var(--s-3); }
-.dialog .options button::after { content: "›"; color: var(--muted); }
+.dialog .options button::after { content: "›" / ""; color: var(--muted); }
 .dialog .options button:hover, .dialog .options button:focus-visible { background: var(--surface-hover); }
 .dialog .options button:focus-visible { outline-offset: -2px; }
 .dialog h3 { margin: var(--s-1) 0 var(--s-2); font-size: var(--text-lg); }
@@ -759,7 +759,7 @@ dialog.dialog::backdrop { background: light-dark(rgb(0 0 0 / 0.3), rgb(0 0 0 / 0
 .exchange-content > .turn:not(:first-child), #exchange > .turn:not(:first-child) { margin-top: var(--s-6); }
 details.worked > summary { list-style: none; cursor: pointer; color: var(--muted); font-size: var(--text-xs); width: fit-content; }
 details.worked > summary::-webkit-details-marker { display: none; }
-details.worked > summary::after { content: "›"; display: inline-block; margin-left: 0.4em; transition: transform 120ms; }
+details.worked > summary::after { content: "›" / ""; display: inline-block; margin-left: 0.4em; transition: transform 120ms; }
 details.worked[open] > summary::after { transform: rotate(90deg); }
 details.worked > summary:hover { color: var(--text); }
 .worked-items { display: flex; flex-direction: column; gap: var(--s-2); margin: var(--s-2) 0 var(--s-1); padding-left: var(--s-3); border-left: 1px solid var(--line); }
@@ -1067,7 +1067,7 @@ details.item.thinking .markdown { margin-top: var(--s-1); color: var(--muted); f
 .foot-line .verification-line { min-width: 0; overflow-wrap: anywhere; text-align: left; padding: var(--s-2) var(--s-1) 0; background: none; border: none; min-height: 0; font-size: var(--text-xs); line-height: 1.4; color: var(--muted); font-variant-numeric: tabular-nums; }
 .foot-line .verification-line:hover { color: var(--text); background: none; }
 .foot-line .verification-line.failing { color: var(--warn); }
-.foot-line .verification-line.verified::before { content: "✓ "; color: var(--ok); }
+.foot-line .verification-line.verified::before { content: "✓ " / ""; color: var(--ok); }
 p.not-verified { margin: calc(-1 * var(--s-2)) 0 0; font-size: var(--text-xs); }
 p.not-verified button.link { background: none; border: none; padding: 0; min-height: 1.5rem; color: var(--warn); font-size: inherit; text-align: left; }
 p.not-verified button.link:hover { text-decoration: underline; background: none; }
@@ -1276,7 +1276,9 @@ p.not-verified button.link:hover { text-decoration: underline; background: none;
   #drawer { position: absolute; inset: 2.4rem 0 0 auto; width: min(100%, 36rem); z-index: 20; background: var(--bg); box-shadow: var(--shadow-raised); }
 }
 @media (forced-colors: active) {
-  .tab.current, .drawer-tabs button[aria-selected="true"], .composer-box:focus-within { outline: 2px solid Highlight; outline-offset: -2px; }
+  :is(.tab.current, .session-item.current, .settings-pages :is([aria-pressed="true"], [aria-current="page"]), .drawer-tabs button[aria-selected="true"], .composer-box:focus-within) { outline: 2px solid Highlight; outline-offset: -2px; }
+  /* The colours are what the parts of a bar are told apart by. */
+  :is(.context-bar, .context-bar .seg, .swatch, .bar) { forced-color-adjust: none; }
 }
 
 /* The drawer is often narrower than the seven columns of the turn table.

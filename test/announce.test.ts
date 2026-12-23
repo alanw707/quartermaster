@@ -6,6 +6,7 @@ test("a reply is spoken without markdown's marks, its code blocks named, and a l
     .toBe("Result One test fails in a.ts; see the docs. first second");
   expect(spokenReply("Run this:\n\n```ts\nconst secret = 1;\n```\n\nThen stop.")).toBe("Run this: Code block. Then stop.");
   expect(spokenReply("Unfinished:\n\n```\nnever closed")).toBe("Unfinished: Code block.");
+  expect(spokenReply("One **fails**.\n\n| Test | Result |\n|---|---|\n| login | failed |\n\nFix it?")).toBe("One fails. Test, Result. login, failed. Fix it?");
   const long = spokenReply("word ".repeat(200));
   expect(long).toEndWith("word… The rest is in the conversation.");
   expect(long.length).toBeLessThan(450);

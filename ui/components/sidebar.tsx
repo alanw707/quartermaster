@@ -160,7 +160,7 @@ export function Sidebar() {
           <div class="folder-group" key={(filtering ? "filter:" + query + ":" : "") + folder} onKeyDown={event => rowKeys(event, ":scope > .folder > summary, :scope > .folder-actions button")}>
           <details open class="folder">
             <FolderHeading folder={folder} label={prefs.folders[folder.toLowerCase()] ?? labels.get(folder) ?? folder} />
-            <ul>
+            <ul aria-label={`Sessions in ${prefs.folders[folder.toLowerCase()] ?? labels.get(folder) ?? folder}`}>
               {nodes.map((node) => (
                 <Node key={node.session.id} node={node} current={current} reveal={filtering} />
               ))}
@@ -321,7 +321,7 @@ function Item({ entry, current, worker = false }: { entry: ListEntry; current: b
         <Pin entry={entry} />
         <RenameButton kind="session" id={key} name={label} />
         {entry.status === "running"
-          ? !worker && entry.live && <button class="delete-session" type="button" tabIndex={-1} aria-label={`Delete session ${sessionName(entry.id)}`}
+          ? !worker && entry.live && <button class="delete-session" type="button" tabIndex={-1} aria-label={`Delete session: ${sessionName(entry.id)}`}
             title="Stop and move this session to Trash" onClick={() => askTrash({ chief: entry.id }, sessionName(entry.id))}><TrashIcon /></button>
           : !(entry.status === "interrupted" && !entry.recoverable) && <DeleteControl id={entry.id} onProblem={setProblem} />}
       </div>
@@ -466,7 +466,7 @@ function DeleteControl({ id, onProblem }: { id: string; onProblem: (message: str
         tabIndex={-1}
         class="delete-session"
         title="Move this session to Trash"
-        aria-label={`Delete session ${sessionName(id)}`}
+        aria-label={`Delete session: ${sessionName(id)}`}
         onClick={() => {
           const target = { chief: id };
           const entries = trashGroup(listed.value, target);

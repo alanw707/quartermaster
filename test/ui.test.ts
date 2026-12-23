@@ -298,7 +298,7 @@ test("a session started from the form streams its reply and shows the turn's usa
   await page.getByLabel("Provider").selectOption("anthropic");
   await page.getByLabel("Model").locator("option[value='claude-sonnet-4-5']").waitFor({ state: "attached" });
   await page.getByLabel("Model").selectOption("claude-sonnet-4-5");
-  await page.getByLabel("Project folder").fill(box.work);
+  await page.getByLabel("Project folder", { exact: true }).fill(box.work);
   await page.getByRole("button", { name: "Start" }).click();
 
   await page.getByLabel("Message").fill("say hello");
@@ -348,7 +348,7 @@ test("a write asked about in a session from the app is allowed from the page, an
   await page.getByLabel("Provider").selectOption("anthropic");
   await page.getByLabel("Model").locator("option[value='claude-sonnet-4-5']").waitFor({ state: "attached" });
   await page.getByLabel("Model").selectOption("claude-sonnet-4-5");
-  await page.getByLabel("Project folder").fill(box.work);
+  await page.getByLabel("Project folder", { exact: true }).fill(box.work);
   await page.getByRole("button", { name: "Start" }).click();
   // No turn running: no Interrupt (live#6), rather than a faded one.
   await page.getByLabel("Message").waitFor();
@@ -495,7 +495,7 @@ async function liveSession(message: string, reply: string): Promise<void> {
   await page.getByLabel("Provider").selectOption("anthropic");
   await page.getByLabel("Model").locator("option[value='claude-sonnet-4-5']").waitFor({ state: "attached" });
   await page.getByLabel("Model").selectOption("claude-sonnet-4-5");
-  await page.getByLabel("Project folder").fill(box.work);
+  await page.getByLabel("Project folder", { exact: true }).fill(box.work);
   await page.getByRole("button", { name: "Start" }).click();
   await page.getByLabel("Message").fill(message);
   await page.getByRole("button", { name: "Send" }).click();
@@ -526,7 +526,7 @@ test("a Handoff drafted from the app is edited, started on another model, and th
   expect(await page.locator(".facts").first().textContent()).toEndWith(" · ended with a Handoff");
   // The defaults are the old session's; another model is offered with its context limit.
   expect(await page.getByLabel("Model").inputValue()).toBe("claude-sonnet-4-5");
-  expect(await page.getByLabel("Project folder").inputValue()).toBe(box.work);
+  expect(await page.getByLabel("Project folder", { exact: true }).inputValue()).toBe(box.work);
   expect(await page.locator("#start-permissions").textContent()).toStartWith("Edits go ahead; commands ask first");
   expect(await page.getByLabel("Model").locator("option[value='claude-haiku-4-5']").textContent()).toBe("claude-haiku-4-5 (200,000 tokens)");
 

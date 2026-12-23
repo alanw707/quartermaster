@@ -136,7 +136,7 @@ test("Settings keeps the loaded folder and the typed path when a folder cannot b
   }, other);
   await page.goto(core.open);
   await openSettingsPage(page, "Settings");
-  const field = page.getByLabel("Project folder");
+  const field = page.getByLabel("Project folder", { exact: true });
   const status = page.locator(".settings-folder [role=status]");
   await field.fill(box.work);
   await page.getByRole("button", { name: "Load", exact: true }).click();

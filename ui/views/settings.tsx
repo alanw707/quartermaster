@@ -441,7 +441,7 @@ function Row({ row, cwd, onSaved, hidden, active }: {
     void send({ value });
   };
   const clear = (from: "user" | "project") => void send({ layer: from, clear: true });
-  const label = `Value for ${row.key}`;
+  const label = settingName(row.key);
   return (
     <tr hidden={hidden} data-key={row.key} class={row.source === "project" ? "from-project" : undefined}>
       <td>
@@ -467,7 +467,7 @@ function Row({ row, cwd, onSaved, hidden, active }: {
               onKeyDown={(event) => { if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); set(); } }} />
           )}
           {cwd && !personal && (
-            <select disabled={saving} class="change-layer" aria-label={`Layer for ${row.key}`} value={layer}
+            <select disabled={saving} class="change-layer" aria-label={`Where ${settingName(row.key)} is saved`} value={layer}
               onChange={(event) => { setLayer(event.currentTarget.value as "user" | "project"); setNotice(""); }}>
               <option value="user">in your file</option>
               <option value="project">in the project's file</option>

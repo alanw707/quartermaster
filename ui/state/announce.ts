@@ -29,13 +29,13 @@ const READ_OUT = 400;
 export function spokenReply(markdown: string): string {
   const plain = markdown
     .replace(/^(```|~~~)[^\n]*\n[\s\S]*?(^\1[^\n]*$|$(?![\s\S]))/gm, "Code block. ")
-    .replace(/^\s*\|?[\s:|-]*-{3,}[\s:|-]*$/gm, "")
+    // A table's rows, each a phrase of its own; the line under its headings is only drawing.
+    .replace(/^\s*\|?[\s:|-]*-{3,}[\s:|-]*$\n?/gm, "")
+    .replace(/^\s*\|(.*)\|\s*$/gm, (_row, cells: string) => cells.split("|").map((cell) => cell.trim()).filter(Boolean).join(", ") + ".")
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/^\s{0,3}(#{1,6}|>|[-*+])\s+/gm, "")
     .replace(/(\*\*|__|`|~~)/g, "")
-    .replace(/\s*\|\s*/g, ", ")
     .replace(/\s+/g, " ")
-    .replace(/(^|\s), |, (?=$)/g, "$1")
     .trim();
   if (plain.length <= READ_OUT) return plain;
   const cut = plain.slice(0, READ_OUT);
