@@ -75,7 +75,7 @@ export function SessionsView() {
       </section>}
       <div class="record-search">
         <input type="search" placeholder="Filter by title, folder, model or status" aria-label="Filter session records" value={search} onInput={event => setSearch(event.currentTarget.value)} />
-        <span role="status">{rows.length} of {list.sessions.length} records</span>
+        <span role="status">{rows.length} of {list.sessions.length} {list.sessions.length === 1 ? "record" : "records"}</span>
       </div>
       {!rows.length && <p>No matching sessions. <button type="button" onClick={() => setSearch("")}>Clear search</button></p>}
       <div class="record-table" role="region" aria-label="Session records" tabIndex={0}>

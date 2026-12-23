@@ -94,7 +94,8 @@ const SLOW_START_MS = 1000;
  * as another is ready before the next command.
  */
 const SLOW_SPARES = 3;
-let wanted = 1;
+/** Two at first: how long a start takes here is not known yet, and a second one begun only once the first is late comes too late. */
+let wanted = 2;
 /** The pids of spares waiting, stopped at once as qm exits. */
 const waitingPids = new Set<number>();
 let exitHooked = false;

@@ -153,7 +153,7 @@ test("a session with no checks shows no Verification line, and its changed turn 
   expect(await footLine().count()).toBe(0);
   await page.locator("#drawer-toggle").click();
   await page.locator("#drawer").locator("#analysis-view").selectOption("checks");
-  await page.locator("#drawer").getByText('No checks in this session. Name them under "checks" in .quartermaster/config.json').waitFor();
+  await page.locator("#drawer").getByText('No checks in this session. List them under "checks" in .quartermaster/config.json').waitFor();
 }, 60_000);
 
 test("Checks loads a visual capture only when expanded and keeps its console evidence", async () => {

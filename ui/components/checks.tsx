@@ -102,7 +102,7 @@ export function ChecksPanel({ id }: { id: string }) {
       </section>}
       {view.evidence?.map((action,i)=><BrowserEvidence id={id} key={action.toolCallId ?? i} action={action} />)}
       {view.checks.length === 0 ? (
-        <p class="muted">No checks in this session. Name them under "checks" in .quartermaster/config.json, and sessions started after run them.</p>
+        <p class="muted">No checks in this session. List them under "checks" in .quartermaster/config.json, and new sessions can run them.</p>
       ) : (
         <p class={`checks-verdict ${view.verified ? "verified" : "not-verified"}`}>{view.verified ? "Verified" : `Not verified: ${view.whyNot.join("; ")}`}</p>
       )}

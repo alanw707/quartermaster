@@ -58,7 +58,7 @@ test("a story can precede two folders, link an unsent draft, survive a restart a
     expect(fake.requests.length).toBe(0);
     await navigate("Storage & maintenance");
     await page.getByLabel(/Show ended conversations/).selectOption("30");
-    await page.getByText(/session records ·/).waitFor();
+    await page.getByText(/session records? ·/).waitFor();
     await page.close();
     await core.stop();
     core = await serve(box);
