@@ -7,7 +7,7 @@ import type { Sandbox } from "./harness.ts";
  * `gh.json`, which the test writes, and keeps every call's arguments in it. The repository's remote names
  * github.com, and Git's `insteadOf` sends it to a bare folder, so commits and pushes are real.
  */
-export type FakeGitHub = { signedOut?: boolean; pull?: any; log?: string; calls: { args: string[]; input: string }[] };
+export type FakeGitHub = { signedOut?: boolean; pull?: any; log?: string; runGoing?: boolean; older?: boolean; calls: { args: string[]; input: string }[] };
 
 if (import.meta.main) {
   const [file, ...args] = process.argv.slice(2) as [string, ...string[]];
@@ -33,7 +33,10 @@ if (import.meta.main) {
     };
     save();
     console.log(state.pull.url);
-  } else if (call === "run view") process.stdout.write(state.log ?? "");
+  } else if (call === "run view" && state.runGoing) fail("run 5 is still in progress; logs will be available when it is complete");
+  else if (args[0] === "api" && state.older && args.includes("--allow-escape-sequences")) fail("unknown flag: --allow-escape-sequences");
+  else if (args.at(-1) === "repos/acme/app/actions/jobs/7/logs") process.stdout.write(state.log ?? "");
+  else if (call === "run view") process.stdout.write(state.log ?? "");
   else fail(`the fake gh does not know: ${args.join(" ")}`);
 }
 

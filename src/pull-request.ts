@@ -269,6 +269,21 @@ export function logExcerpt(log: string, chars = LOG_CHARS): string {
   return text.length <= chars ? text : `…${text.slice(-chars)}`;
 }
 
+/**
+ * A failed job's log. `gh run view` gives the failed step alone, but nothing until the whole run has ended;
+ * GitHub itself gives a finished job's log while the others still run, which is when a fix is asked for.
+ */
+async function failedLog(root: string, { repo, id }: NonNullable<PullCheck["job"]>): Promise<string> {
+  const step = await gh(root, ["run", "view", "--repo", repo, "--job", id, "--log-failed"]);
+  if (step.code === 0 && step.out.trim()) return step.out;
+  const path = `repos/${repo}/actions/jobs/${id}/logs`;
+  const whole = await gh(root, ["api", "--allow-escape-sequences", path]);
+  if (whole.code === 0) return whole.out;
+  // An older `gh` prints colours without being told to, and does not know the flag.
+  const older = /unknown flag/i.test(whole.err) ? await gh(root, ["api", path]) : whole;
+  return older.code === 0 ? older.out : "";
+}
+
 /** The message that asks the model to fix the failed checks, with the part of each log that says why. */
 export async function failuresMessage(place: PullPlace, pull: Pull): Promise<string> {
   const failed = pull.checks.filter((check) => check.state === "failed");
@@ -276,8 +291,7 @@ export async function failuresMessage(place: PullPlace, pull: Pull): Promise<str
   const parts = await Promise.all(failed.slice(0, JOBS_READ).map(async (check) => {
     const head = `${check.name}${check.url ? ` (${check.url})` : ""}`;
     if (!check.job) return `${head}\nIts log is not on GitHub Actions.`;
-    const log = await gh(place.root, ["run", "view", "--repo", check.job.repo, "--job", check.job.id, "--log-failed"]);
-    const text = log.code === 0 ? logExcerpt(log.out) : "";
+    const text = logExcerpt(await failedLog(place.root, check.job));
     if (!text) return `${head}\nIts log could not be read yet.`;
     const fence = "`".repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map((run) => run[0].length + 1)));
     return `${head}\n${fence}text\n${text}\n${fence}`;
