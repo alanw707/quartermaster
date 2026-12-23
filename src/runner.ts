@@ -587,7 +587,8 @@ export class Session {
     const { continuing: _continuing, ...retained } = options;
     this.options = retained;
     if (options.onWorker) {
-      this.jobs.backgroundAfterMs = 12000;
+      // `QM_BACKGROUND_AFTER_MS` is for tests that need a long command to stay in the foreground on a slow machine.
+      this.jobs.backgroundAfterMs = Number(process.env.QM_BACKGROUND_AFTER_MS) || 12000;
       this.jobs.onChange = jobs => { if (!this.ended) this.emit({ type: "background_jobs", jobs }); };
     }
     const { connection } = options;
