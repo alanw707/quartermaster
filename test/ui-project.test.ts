@@ -68,7 +68,7 @@ async function start(fields: Record<string, unknown> = {}): Promise<{ id: string
   return { id: body.id, cwd: body.session.cwd };
 }
 
-const group = (folder: string) => page.locator("#sidebar details.folder", { has: page.locator(`summary[title="${folder.replace(/\\/g, "\\\\")}"]`) });
+const group = (folder: string) => page.locator("#sidebar .folder-group", { has: page.locator(`summary[title="${folder.replace(/\\/g, "\\\\")}"]`) });
 const changed = (id: string) => page.locator(`#sidebar [data-session="${id}"] a[title*="changed files this turn"]`);
 
 test("a folder's heading shows its branch, a worktree's says whose worktree it is, and a folder outside git shows neither", async () => {
@@ -91,7 +91,7 @@ test("a folder's heading shows its branch, a worktree's says whose worktree it i
 
   // Revealing actions must not push the branch or the sessions below it down.
   const heading = tree.locator(".folder-head");
-  const actions = heading.locator(".sidebar-edit");
+  const actions = tree.locator(".folder-actions .sidebar-edit");
   const geometry = () => tree.evaluate(folder => [".folder-head", ".folder-git", ".session-item"].map(selector => {
     const { top, height } = folder.querySelector(selector)!.getBoundingClientRect();
     return { top, height };

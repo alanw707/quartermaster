@@ -38,7 +38,7 @@ export function Planner({ initial }: { initial: NonNullable<typeof dialog.value>
   const sessions = [...openSessions.value.values()].filter((s) => s.running);
   const session = sessions.find((s) => s.id === selected);
   const run = session?.run.value;
-  const load = () => api<Library>((session ? endpoint(session.id) : "") + "/templates");
+  const load = () => api<Library>((session ? endpoint(session.id) : "/api") + "/templates");
   useLayoutEffect(() => {
     const node = ref.current!;
     node.showModal();

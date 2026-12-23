@@ -1,6 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { bundleUi } from "./bundle-ui.ts" with { type: "macro" };
-import { addComposerRoutes } from "./composer-api.ts";
+import { addComposerRoutes, readyShell } from "./composer-api.ts";
 import { addContextRoutes } from "./context-api.ts";
 import { addInspectorRoutes } from "./inspector-api.ts";
 import { addHandoffRoutes } from "./handoff-api.ts";
@@ -168,6 +168,8 @@ export function startCore(options: ServeOptions = {}): Core {
 
   host = `127.0.0.1:${server.port}`;
   origin = `http://${host}`;
+  // Windows can hold a shell's start up for seconds: spent now, not at the first command. A head start only.
+  try { readyShell(); } catch { /* a settings file that cannot be read is said where it is used */ }
   let stopping: Promise<void> | undefined;
   return {
     address: origin,

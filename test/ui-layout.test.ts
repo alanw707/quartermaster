@@ -262,7 +262,8 @@ test("Activity is a wide transient strip above Chat and hands completed work to 
     expect(position.y).toBeGreaterThanOrEqual(header.y + header.height);
     expect(exchange.height).toBeGreaterThan(0);
     expect(exchange.y + exchange.height).toBeLessThanOrEqual(footer.y + 1);
-    expect(position.y + position.height).toBeLessThanOrEqual(exchange.y + 1);
+    expect(position.y).toBeGreaterThanOrEqual(exchange.y + exchange.height - 1);
+    expect(position.y + position.height).toBeLessThanOrEqual(footer.y + 1);
     expect(Math.abs(position.width - content.width)).toBeLessThanOrEqual(32);
   };
 

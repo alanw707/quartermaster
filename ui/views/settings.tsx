@@ -554,7 +554,7 @@ function Prompts({ cwd }: { cwd: string }) {
         ))}
 
       </ul>
-      <pre id="preview-system">{p.systemPrompt}</pre>
+      <pre id="preview-system" tabIndex={0} role="region" aria-label="System prompt">{p.systemPrompt}</pre>
       <PromptParts preview={p} />
       <h3>Tool definitions</h3>
       {p.tools.map((tool: any) => (
@@ -562,7 +562,7 @@ function Prompts({ cwd }: { cwd: string }) {
           <h4>
             {tool.name} <PromptSource source={p.toolSources[tool.name]} />
           </h4>
-          <pre class="tool-definition">{JSON.stringify(tool, null, 2)}</pre>
+          <pre class="tool-definition" tabIndex={0} role="region" aria-label={`Definition of ${tool.name}`}>{JSON.stringify(tool, null, 2)}</pre>
         </div>
       ))}
       <h3>Prompt files</h3>

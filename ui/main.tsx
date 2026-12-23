@@ -20,7 +20,9 @@
 import { render } from "preact";
 import { takeToken } from "./api.ts";
 import { App } from "./app.tsx";
-import { go } from "./state/route.ts";
+import { currentSessionId, go } from "./state/route.ts";
+import { openSessions } from "./state/sessions.ts";
+import { shellReady } from "./state/shell-ready.ts";
 import { followSessionList } from "./state/session-list.ts";
 
 // The wordmark, New session and the other places (Suggestions, Providers, Settings) are in the sidebar.
@@ -47,4 +49,6 @@ if (takeToken()) {
     if (!event.repeat) followSessionList();
   }, true);
   window.addEventListener("qm-refresh", followSessionList);
+  // Back from another window, most likely to write: the shell that waited may have been let go meanwhile.
+  window.addEventListener("focus", () => shellReady(openSessions.value.get(currentSessionId.value ?? "")?.session.cwd));
 } else go({ view: "error", message: "This page needs the address qm serve printed, with its token." });
