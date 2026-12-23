@@ -1673,6 +1673,17 @@ button:is(.welcome-action,.changed-value):hover:not(:disabled) { color: var(--ac
 #new-session-form :is(input[type="text"],select,button), #settings :is(.change-value,.change-layer,.setting-editor button), .settings-search input { min-height: var(--control); box-sizing: border-box; }
 #new-session-form .field { margin-block: var(--s-4); }
 #new-session-form .start-row button { min-width: 7rem; }
+/* Provider, model and thinking on one line: they seldom change between sessions. */
+.start-choices { display: flex; flex-wrap: wrap; align-items: end; gap: var(--s-2) var(--s-4); }
+#new-session-form .start-choices .field { display: grid; grid-template-columns: auto; justify-items: start; gap: var(--s-1); margin: 0; min-width: 0; }
+#new-session-form .start-choices :is(label, .field-name):not(.pill) { min-width: 0; font-size: var(--text-xs); color: var(--muted); }
+#new-session-form .start-choices .field > select { width: auto; max-width: min(20rem, 100%); }
+#new-session-form .recent-folders { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s-2); }
+#new-session-form .recent-folders ul { margin: 0; min-width: 0; }
+#new-session-form .recent-folders button { overflow-wrap: anywhere; }
+@container workspace (max-width: 36rem) { #new-session-form .folder-choices { margin-inline-start: 0; } }
+.start-choices .field.choice .hint { grid-column: 1; }
+.start-choices .pill span { line-height: calc(var(--control) - 2 * var(--s-1) - 2px); }
 #settings .settings-sections button:focus-visible { outline-offset: -2px; }
 #settings .setting-name { display: block; font-family: var(--font-ui); font-size: var(--text-md); font-weight: 600; color: var(--text); }
 #settings code.setting-key { display: block; font-size: var(--text-xs); margin-top: var(--s-1); color: var(--muted); white-space: normal; overflow-wrap: anywhere; }
@@ -2009,6 +2020,10 @@ button.open-external:hover {background:var(--accent-soft)}
 .project-hub summary { cursor:pointer; color:var(--accent); }
 .story-text { white-space:pre-wrap; overflow-wrap:anywhere; }
 
+.find-places { display: grid; margin-bottom: var(--s-2); }
+.find-places button { display: flex; justify-content: space-between; gap: var(--s-2); min-height: var(--hit); padding: var(--s-1) var(--s-2); border: 0; background: none; font-size: var(--text-sm); text-align: left; overflow-wrap: anywhere; }
+.find-places button:hover { background: var(--surface-hover); }
+.find-places .muted { font-size: var(--text-xs); flex: none; }
 .needs-review { margin:.25rem var(--s-2); color:var(--accent); text-align:left; }
 
 /* Medium split panes can fit value + source together. Keep the editor full-width. */

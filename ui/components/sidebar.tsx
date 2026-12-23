@@ -34,6 +34,7 @@ import {
 import { folderLabels } from "../state/session-words.ts";
 import { currentSessionId, go, route } from "../state/route.ts";
 import { openSessions } from "../state/sessions.ts";
+import { findPlaces, searchSettings, type Place } from "../state/places.ts";
 import { LibraryButton } from "./studio.tsx";
 import { UpdateBanner } from "./update-banner.tsx";
 import { collapsed, SidebarToggle } from "./panes.tsx";
@@ -46,6 +47,8 @@ export function Sidebar() {
   const all = conversationList.value;
   const prefs = sidebar.value;
   const waiting = needsAttention;
+  const places = findPlaces(search, currentSessionId.value !== undefined);
+  const visit = (open: Place["open"]) => { setSearch(""); open(); };
   const filtering = !!query || attention;
   const open = openSessions.value;
   const current = currentSessionId.value;
@@ -111,7 +114,7 @@ export function Sidebar() {
         <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
           <circle cx="8.5" cy="8.5" r="5.8"/><path d="m13 13 4.6 4.6"/>
         </svg>
-        <input type="search" id="find-session" aria-label="Find sessions" aria-keyshortcuts="Control+k" placeholder="Find sessions" value={search}
+        <input type="search" id="find-session" aria-label="Find sessions, settings and tools" aria-keyshortcuts="Control+k" placeholder="Find anything" value={search}
           onInput={e => setSearch(e.currentTarget.value)}
           onKeyDown={e => {
             if (e.isComposing) return;
@@ -120,6 +123,11 @@ export function Sidebar() {
               e.preventDefault();
               const link = Array.from(document.querySelectorAll<HTMLAnchorElement>(".sidebar-sessions li[data-session] > a")).find(a => direct.has(a.parentElement!.dataset.session!));
               if (link) { setSearch(""); link.click(); }
+              else if (places[0]) visit(places[0].open);
+            }
+            if (e.key === "ArrowDown" && query) {
+              const first = document.querySelector<HTMLElement>(".find-places button, .sidebar-sessions li[data-session] > a");
+              if (first) { e.preventDefault(); first.focus(); }
             }
           }}/>
         {!search && <kbd aria-hidden="true">Ctrl K</kbd>}
@@ -128,6 +136,12 @@ export function Sidebar() {
         {attention ? "Show all sessions" : "Needs you · " + needs}
       </button>}
       {query && <span role="status" class="session-count">{direct.size === 0 ? "No sessions found" : direct.size === 1 ? "1 match" : `${direct.size} matches`}</span>}
+      {query.length > 1 && <div class="find-places" role="group" aria-label="Go to">
+        {places.map(place => <button key={place.kind + place.label} type="button" onClick={() => visit(place.open)}>
+          <span>{place.label}</span><span class="muted">{place.kind}</span>
+        </button>)}
+        <button type="button" onClick={() => visit(() => searchSettings(search))}><span>Search settings for “{search.trim()}”</span></button>
+      </div>}
       {entries.length < all.length && <button class="needs-review" onClick={() => go({view:"sessions"})}>{all.length - entries.length} older · View history</button>}
       {/* The sessions scroll on their own, so the banner and the links below stay in view. */}
       <div class="sidebar-sessions">

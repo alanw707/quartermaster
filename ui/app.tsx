@@ -134,6 +134,8 @@ export function App() {
   const [nav, setNav] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => { setNav(false); }, [seq]);
+  // A tool opened from the compact sidebar's search shows beside the conversation, not under the list.
+  useLayoutEffect(() => { if (drawerOpen.value) setNav(false); }, [drawerOpen.value]);
   useLayoutEffect(() => {
     const compact = matchMedia("(max-width: 60rem)");
     // A queued media-query change may arrive after Ctrl+K opened the compact sidebar.

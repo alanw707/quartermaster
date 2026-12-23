@@ -567,8 +567,8 @@ test("the new-session form offers the model's thinking levels and context window
   expect(await thinking.getByRole("radio").evaluateAll((radios) => radios.map((radio) => (radio as any).value))).toEqual(["off", "minimal", "low", "medium", "high"]);
   expect(await thinking.getByRole("radio", { name: "High", exact: true }).isChecked()).toBe(true);
   expect(await thinking.locator(".hint").textContent()).toContain("Extra high is not one of this model's levels");
-  // One window: it is said, not asked.
-  expect(await page.locator(".field.fixed").textContent()).toBe("Context window1M tokens");
+  // One window: the model's own line says it, and nothing is asked.
+  expect(await page.getByLabel("Model").locator("option:checked").textContent()).toContain("1,000,000 tokens");
   expect(await page.getByRole("radiogroup", { name: "Context window" }).count()).toBe(0);
 
   // A model that does not think has no levels to pick.
@@ -1368,7 +1368,18 @@ test("a failed sidebar rename does not hide an overlapping successful pin", asyn
   expect(await core.json("/api/sidebar")).toEqual({ pins: [id], sessions: { [id]: "Release checklist" }, folders: {} });
 }, 30000);
 
-test("the first-run buttons keep a gap and a common left edge at every width", async () => {
+test("a first run with no provider asks for that alone; connected, its buttons keep a gap and a common left edge at every width", async () => {
+  await box.run(["logout", "anthropic"]);
+  core = await serve(box);
+  await page.goto(core.open);
+  const connect = page.locator(".session-welcome button");
+  await connect.first().waitFor();
+  expect(await connect.allTextContents()).toEqual(["Connect a provider"]);
+  await connect.click();
+  await page.getByRole("button", { name: "Back to new session" }).waitFor();
+  await core.stop();
+
+  await box.run(["login", "anthropic"], "sk-ant-test-0000-not-a-real-key\n");
   core = await serve(box);
   await page.goto(core.open);
   const buttons = page.locator(".session-welcome button");
@@ -1379,7 +1390,7 @@ test("the first-run buttons keep a gap and a common left edge at every width", a
       const { left, right, top, bottom } = b.getBoundingClientRect();
       return { left, right, top, bottom };
     }));
-    expect(boxes).toHaveLength(3);
+    expect(boxes).toHaveLength(2);
     for (const [i, b] of boxes.entries()) {
       const before = boxes[i - 1];
       if (!before) continue;

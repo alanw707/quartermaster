@@ -12,7 +12,7 @@ import { api, post } from "../api.ts";
 import { canPickFolder, pickFolder } from "../state/folder-picker.ts";
 import { go } from "../state/route.ts";
 import { messageOf } from "../format.ts";
-import { SETTINGS_SECTIONS, settingsFolder, settingsSection } from "../state/settings.ts";
+import { SECTION_WORDS, SETTINGS_SECTIONS, settingsFolder, settingsSearch, settingsSection } from "../state/settings.ts";
 import { Extensions, Mcp, Memory, Skills, Switch } from "./settings-extensible.tsx";
 import { Appearance } from "./settings-appearance.tsx";
 import { ErrorLine, FilePath, Source, useFresh } from "../components/settings-parts.tsx";
@@ -41,7 +41,9 @@ export function SettingsView() {
       () => setRecent([]),
     );
   }, []);
-  const [search, setSearch] = useState("");
+  // What Ctrl+K was asked to look for here, taken once.
+  const [search, setSearch] = useState(() => settingsSearch.peek());
+  useEffect(() => { settingsSearch.value = ""; }, []);
   const [jump, setJump] = useState<string>();
   const section = settingsSection.value;
   // Wait for the destination's asynchronous data, but never activate a control.
@@ -305,19 +307,8 @@ function General({ cwd, search, setSearch, jump }: { cwd: string; search: string
   const deep = rows.find(row => row.key === "history.summarise");
   const showFlags = (policy && matches.has(policy)) || (deep && matches.has(deep));
   const count = matches.size;
-  // Search static control labels only. Never index loaded prompts, logs, keys or memory text.
-  const keywords: Record<Exclude<typeof settingsSection.value, "general">, string> = {
-    appearance: "theme design colour color accent dark light mode watch log prompt book transit layout density compact bubbles time gutter marks",
-    extensions: "addons plugins tools tools.core extensions.off enable disable built-in write to",
-    mcp: "servers tools integrations mcp.off enable disable refresh all catalogue status write to",
-    memory: "memories verification verify approve edit retire supersede search pinned proposals conflict expired",
-    network: "logs connections diagnostics requests duration status errors",
-    permissions: "permission rules access safety approvals allow deny remove prefix commands",
-    prompts: "system instructions templates preview copy custom file project user append_system.md system.md persona",
-    skills: "commands instructions skills.off enable disable refresh write to",
-  };
   const sections = search.trim() ? SETTINGS_SECTIONS.filter(({id, label}) => id !== "general" &&
-    words.every(word => (label.toLowerCase() + " " + keywords[id]).includes(word))) : [];
+    words.every(word => (label.toLowerCase() + " " + SECTION_WORDS[id]).includes(word))) : [];
   const showProviders = search.trim() && words.every(word => "providers login log in accounts api key credentials authentication sign in models".includes(word));
   const items = search.trim() ? nested.filter(item => words.every(word => item.label.toLowerCase().includes(word))).slice(0, NESTED_LIMIT) : [];
   const links = sections.length + Number(!!showProviders) + items.length;

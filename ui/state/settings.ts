@@ -26,3 +26,18 @@ export const settingsFolder = signal("");
 
 /** The section shown. */
 export const settingsSection = signal<SettingsSection>("general");
+
+/** A search to open the General section with, from the sidebar's search. */
+export const settingsSearch = signal("");
+
+/** Words a section is found by. Its static control labels only: never loaded prompts, logs, keys or memory text. */
+export const SECTION_WORDS: Record<Exclude<SettingsSection, "general">, string> = {
+  appearance: "theme design colour color accent dark light mode watch log prompt book transit layout density compact bubbles time gutter marks",
+  extensions: "addons plugins tools tools.core extensions.off enable disable built-in write to",
+  mcp: "servers tools integrations mcp.off enable disable refresh all catalogue status write to",
+  memory: "memories verification verify approve edit retire supersede search pinned proposals conflict expired",
+  network: "logs connections diagnostics requests duration status errors",
+  permissions: "permission rules access safety approvals allow deny remove prefix commands",
+  prompts: "system instructions templates preview copy custom file project user append_system.md system.md persona",
+  skills: "commands instructions skills.off enable disable refresh write to",
+};
