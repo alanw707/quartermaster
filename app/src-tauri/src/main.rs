@@ -15,6 +15,8 @@
 
 #[cfg(windows)]
 mod graphics;
+#[cfg(windows)]
+mod shell_helper;
 mod tools;
 
 use std::sync::{mpsc, Mutex, OnceLock};
@@ -70,6 +72,16 @@ fn show_failure(window: &WebviewWindow, detail: &str) {
 }
 
 fn main() {
+    // Started as the core's shell helper: that alone, before anything of the app.
+    #[cfg(windows)]
+    {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        if let [flag, pipe, rest @ ..] = &args[..] {
+            if flag == shell_helper::FLAG {
+                return shell_helper::serve(pipe, rest.first().is_some_and(|arg| arg == "sandboxed"));
+            }
+        }
+    }
     #[cfg(windows)]
     let graphics = graphics::Startup::prepare();
     tauri::Builder::default()
@@ -109,9 +121,14 @@ fn main() {
 
             // Raw output: stdout arrives in whatever pieces the pipe gives, and is
             // buffered here until the address line is whole.
-            let (mut events, child) = app
-                .shell()
-                .sidecar("qm")?
+            let core = app.shell().sidecar("qm")?;
+            // Started from here, not by the core: the core is a large program, and would hold up every first shell.
+            #[cfg(windows)]
+            let core = match shell_helper::offer() {
+                Some(pipe) => core.env("QM_SHELL_PIPE", pipe),
+                None => core,
+            };
+            let (mut events, child) = core
                 .args(["serve"])
                 .env("QM_WINDOW_GRAPHICS", selected)
                 .env("QM_APP_PID", std::process::id().to_string())

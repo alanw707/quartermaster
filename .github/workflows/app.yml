@@ -106,7 +106,7 @@ jobs:
     needs: build
     if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: windows-latest
-    timeout-minutes: 12
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -146,6 +146,25 @@ jobs:
         run: |
           $env:QM_CLI = (Resolve-Path portable/qm.exe).Path
           bun scripts/check-desktop-studio.ts
+      # The app starts the shells (docs/adr/0038): the shell tests again, through the packaged app.
+      - name: Check the shells the packaged app starts
+        run: |
+          $env:QM_SHELL_HELPER = (Resolve-Path portable/quartermaster.exe).Path
+          bun test --timeout 30000 test/shell-link.test.ts test/shell-start.test.ts test/shell-spare.test.ts test/shell-wait.test.ts test/sandbox.test.ts
+      # The installer as a user runs it, silently: it must stay quick, and leave a working app and nothing behind.
+      - name: Time the installer
+        run: |
+          $setup = (Resolve-Path out/*-setup.exe).Path
+          $folder = Join-Path $env:LOCALAPPDATA Quartermaster
+          $took = Measure-Command { Start-Process $setup /S -Wait }
+          Write-Host "Installed in $([math]::Round($took.TotalSeconds, 1)) s, $([math]::Round((Get-Item $setup).Length / 1MB)) MB download"
+          foreach ($exe in "qm.exe", "quartermaster.exe") {
+            if ((Get-FileHash "$folder/$exe").Hash -ne (Get-FileHash "portable/$exe").Hash) { throw "The installer did not install the expected $exe" }
+          }
+          & "$folder/qm.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw "The installed qm.exe does not run" }
+          if ($took.TotalSeconds -gt 60) { throw "The installer took over a minute" }
+          Start-Process "$folder/uninstall.exe" /S -Wait
 
   publish:
     needs: [build, smoke]
