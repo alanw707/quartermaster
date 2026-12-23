@@ -8,6 +8,7 @@ So `quartermaster.exe`, about 12 MB, starts them. `quartermaster.exe --shell-hel
 - **Nothing new is asked of PowerShell.** The same arguments as before (`-Command -`), with the source on stdin, never on the command line or encoded (see `src/shell-invocation.ts`). Nothing is hidden: the helper is a child of the app, under its own name.
 - **It can always do without.** With no `quartermaster.exe` beside `qm.exe`, or a helper that cannot start, does not answer within 5 s, or is stopped, `shell-host.ts` is used, and no helper is tried again in that run.
 - **The pipe** has a random 128-bit name, refuses other computers, and takes one connection, after which nobody else can join. The helper ends with that connection, and after a minute if none comes. The core takes `QM_SHELL_PIPE` out of its environment before any command runs.
+- **One hidden console, in UTF-8.** The first shell brings it and the helper and the later ones share it. PowerShell reads its commands in the console's code page, so on a computer set to code page 437 an accented letter in a command would arrive as two others.
 - **The sandbox** (ADR-0035) has a helper of its own, which lowers itself before it starts anything.
 
 Not tested against Cortex XDR itself: nobody here has it.

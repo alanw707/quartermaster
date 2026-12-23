@@ -148,6 +148,10 @@ jobs:
           bun scripts/check-desktop-studio.ts
       # The app starts the shells (docs/adr/0038): the shell tests again, through the packaged app.
       - name: Check the shells the packaged app starts
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+          TMPDIR: ${{ runner.temp }}
         run: |
           $env:QM_SHELL_HELPER = (Resolve-Path portable/quartermaster.exe).Path
           bun test --timeout 30000 test/shell-link.test.ts test/shell-start.test.ts test/shell-spare.test.ts test/shell-wait.test.ts test/sandbox.test.ts

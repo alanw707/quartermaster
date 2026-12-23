@@ -39,6 +39,10 @@ extern "system" {
     fn WriteFile(file: Handle, buffer: *const u8, size: u32, written: *mut u32, overlapped: *mut Overlapped) -> i32;
     fn GetLastError() -> u32;
     fn GetCurrentProcess() -> Handle;
+    fn AttachConsole(process: u32) -> i32;
+    fn SetConsoleCP(page: u32) -> i32;
+    fn SetConsoleOutputCP(page: u32) -> i32;
+    fn SetConsoleCtrlHandler(handler: Option<unsafe extern "system" fn(u32) -> i32>, add: i32) -> i32;
 }
 
 #[link(name = "advapi32")]
@@ -223,12 +227,39 @@ fn pump(mut from: impl Read + Send + 'static, kind: u8, id: u32, to: Arc<Teller>
     })
 }
 
-fn start(id: u32, asked: Start, shells: &Shells, teller: &Arc<Teller>) {
+/// Ctrl+C reaches every process of the console: the core decides what it ends. Not the null handler, which
+/// the shells would inherit.
+unsafe extern "system" fn ignore(_event: u32) -> i32 {
+    1
+}
+
+/// Joins the hidden console of the first shell, for every later one to share, and sets it to UTF-8: a shell reads
+/// its commands in its console's code page, which on most computers has no room for every letter. Done while the
+/// shell is still loading, before it reads anything.
+fn share_console(shell: u32) -> bool {
+    const UTF_8: u32 = 65001;
+    for _ in 0..100 {
+        unsafe {
+            if AttachConsole(shell) != 0 {
+                SetConsoleCtrlHandler(Some(ignore), 1);
+                SetConsoleCP(UTF_8);
+                SetConsoleOutputCP(UTF_8);
+                return true;
+            }
+        }
+        // Its console is not made yet.
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    false
+}
+
+/// Starts one shell. `shared` is whether this process has the console they share, which the first brings.
+fn start(id: u32, asked: Start, shells: &Shells, teller: &Arc<Teller>, shared: &mut bool) {
     let spawned = Command::new(&asked.argv[0])
         .args(&asked.argv[1..])
         .current_dir(&asked.cwd)
-        // This program has no console, so without it each shell would open a window of its own.
-        .creation_flags(CREATE_NO_WINDOW)
+        // This program starts with no console, so without it the first shell would open a window.
+        .creation_flags(if *shared { 0 } else { CREATE_NO_WINDOW })
         .env_clear()
         .envs(asked.env)
         .stdin(Stdio::piped())
@@ -239,6 +270,9 @@ fn start(id: u32, asked: Start, shells: &Shells, teller: &Arc<Teller>) {
         Ok(child) => child,
         Err(error) => return teller.tell(FAILED, id, format!("{}: {error}", asked.argv[0]).as_bytes()),
     };
+    if !*shared {
+        *shared = share_console(child.id());
+    }
     let (input, written) = channel::<(Vec<u8>, bool)>();
     let unwanted = [Arc::new(Mutex::new(false)), Arc::new(Mutex::new(false))];
     let (mut stdin, stdout, stderr) = (child.stdin.take().unwrap(), child.stdout.take().unwrap(), child.stderr.take().unwrap());
@@ -343,7 +377,7 @@ pub fn serve(name: &str, sandboxed: bool) {
     let (starts, asked) = channel::<(u32, Start)>();
     let (to, all) = (teller.clone(), shells.clone());
     std::thread::spawn(move || {
-        let mut first = true;
+        let (mut first, mut shared) = (true, false);
         for (id, start_it) in asked {
             if let Some(why) = &refused {
                 to.tell(FAILED, id, format!("the sandbox could not be set up ({why})").as_bytes());
@@ -355,7 +389,7 @@ pub fn serve(name: &str, sandboxed: bool) {
                 std::thread::sleep(Duration::from_millis(ms));
             }
             first = false;
-            start(id, start_it, &all, &to);
+            start(id, start_it, &all, &to, &mut shared);
         }
     });
 
