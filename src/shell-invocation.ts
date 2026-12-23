@@ -69,7 +69,7 @@ const POWERSHELL_TRAILER = [
 
 /**
  * A spare PowerShell. PowerShell takes about 400 ms to start (Git Bash about
- * 50), so as a turn starts and after each PowerShell command one more is started with the same argv
+ * 50), so as a turn starts and after each PowerShell command more are started with the same argv
  * and environment, has run the preamble, and is left waiting on its stdin; the
  * next command is written to it instead of waiting for a start. It waits in the
  * temporary folder, not a session's, so it never holds a folder someone may
@@ -82,20 +82,13 @@ const POWERSHELL_TRAILER = [
  * (`releaseShells`) and when the process exits; one left behind by a crash
  * reads the end of its stdin once the pipe closes and exits without running anything.
  */
-type Spare = { key: string; process: Promise<ShellProcess>; timer?: ReturnType<typeof setTimeout>; late?: ReturnType<typeof setTimeout> };
+type Spare = { key: string; process: Promise<ShellProcess>; timer?: ReturnType<typeof setTimeout> };
 /** The PowerShells waiting, oldest first. */
 let spares: Spare[] = [];
 /** How long a spare waits for a command before it is stopped. */
 const SPARE_IDLE_MS = 10 * 60 * 1000;
-/** A start longer than this was held up by the system. */
-const SLOW_START_MS = 1000;
-/**
- * How many are kept waiting while starts are held up: enough for the commands one reply asks for. Otherwise one,
- * as another is ready before the next command.
- */
-const SLOW_SPARES = 3;
-/** Two at first: how long a start takes here is not known yet, and a second one begun only once the first is late comes too late. */
-let wanted = 2;
+/** How many are kept waiting: a reply often asks for two commands, one straight after the other. */
+const SPARES = 2;
 /** The pids of spares waiting, stopped at once as qm exits. */
 const waitingPids = new Set<number>();
 let exitHooked = false;
@@ -119,8 +112,6 @@ const moveInto = (cwd: string) =>
 
 async function stopSpare(stopped: Spare): Promise<void> {
   clearTimeout(stopped.timer);
-  // Not wanted any more: its slow start asks for no others.
-  clearTimeout(stopped.late);
   try {
     const process = await stopped.process;
     waitingPids.delete(process.pid);
@@ -136,7 +127,7 @@ async function stopSpare(stopped: Spare): Promise<void> {
 /** Start PowerShells until as many wait as are wanted, all of one kind. */
 function prepareSpares(argv: string[], env: Record<string, string | undefined>, key: string, sandbox: boolean): void {
   for (const other of spares.filter((each) => each.key !== key)) discard(other);
-  while (spares.length < wanted) prepareSpare(argv, env, key, sandbox);
+  while (spares.length < SPARES) prepareSpare(argv, env, key, sandbox);
 }
 
 /** Its idle time starts over. */
@@ -158,18 +149,10 @@ function prepareSpare(argv: string[], env: Record<string, string | undefined>, k
     void process.exited.catch(() => {}).then(() => waitingPids.delete(process.pid));
     // A spare never keeps the process alive.
     process.hold(false);
-    noteStart(process.startMs);
     return process;
   });
   const made: Spare = { key, process: started };
   spares.push(made);
-  // Still starting after a second: it is held up, and more are started now, not once it is ready, which may be too late.
-  made.late = setTimeout(() => {
-    noteStart(SLOW_START_MS);
-    prepareSpares(argv, env, key, sandbox);
-  }, SLOW_START_MS);
-  (made.late as { unref?: () => void }).unref?.();
-  void started.catch(() => {}).then(() => clearTimeout(made.late));
   // One that cannot start is forgotten: the next command starts its own, and says why it cannot.
   started.catch(() => { spares = spares.filter((each) => each !== made); });
   keepWaiting(made);
@@ -179,11 +162,6 @@ function prepareSpare(argv: string[], env: Record<string, string | undefined>, k
       for (const pid of waitingPids) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
     });
   }
-}
-
-/** The system's hold on starts comes and goes: more are kept waiting while it lasts. */
-function noteStart(ms: number): void {
-  wanted = ms >= SLOW_START_MS ? SLOW_SPARES : 1;
 }
 
 /** Stop the spare shells that wait. Resolves once they have exited. */
@@ -227,7 +205,7 @@ export function warmShell(shell: Pick<ShellChoice, "name" | "program" | "sandbox
 function startDirect(argv: string[], cwd: string, env: Record<string, string | undefined>): ShellProcess {
   const child = Bun.spawn(argv, { cwd, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
   return {
-    pid: child.pid, startMs: 0, stdout: child.stdout, stderr: child.stderr, exited: child.exited,
+    pid: child.pid, stdout: child.stdout, stderr: child.stderr, exited: child.exited,
     get exitCode() { return child.exitCode; },
     write: () => {}, kill: () => child.kill(), hold: (on) => (on ? child.ref() : child.unref()),
   };
@@ -271,7 +249,6 @@ async function startPowerShell(invocation: { argv: string[]; stdin: string }, cw
   const started = taken ?? (await startProcess(invocation.argv, cwd, env, sandbox));
   // The spare has run the preamble already: only the move into the folder and the command follow it.
   started.write(taken ? moveInto(cwd) + invocation.stdin.slice(POWERSHELL_PREAMBLE.length + 1) : invocation.stdin, true);
-  if (!taken) noteStart(started.startMs);
   prepareSpares(invocation.argv, env, key, sandbox);
   return started;
 }

@@ -204,7 +204,7 @@ export async function serve(options: ServeOptions): Promise<void> {
  * read on each load so a change in Settings, or by hand, shows on the next.
  */
 function withAppearance(page: string): string {
-  let appearance = DEFAULT_APPEARANCE;
-  try { appearance = loadSettings().settings.desktop.appearance; } catch { /* A broken file keeps today's look; Settings says what is wrong. */ }
-  return page.replace("<html ", `<html${appearanceAttributeText(appearance)} `);
+  let appearance = DEFAULT_APPEARANCE, zoom = 1;
+  try { ({ appearance, zoom } = loadSettings().settings.desktop); } catch { /* A broken file keeps today's look; Settings says what is wrong. */ }
+  return page.replace("<html ", `<html${appearanceAttributeText(appearance)}${zoom === 1 ? "" : ` data-zoom="${zoom}"`} `);
 }

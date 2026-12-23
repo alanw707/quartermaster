@@ -2111,7 +2111,7 @@ button.open-external:hover {background:var(--accent-soft)}
   --text: light-dark(#16202e, #e4e8ef); --muted: light-dark(#59616f, #98a2b3);
   --line: light-dark(#d8dbd4, #263248); --raised-line: light-dark(#d8dbd4, #33425e); --control-line: light-dark(#7f857c, #5d6c88);
   --accent: light-dark(#8a5112, #c8923a); --accent-hover: light-dark(#713f0c, #d6a457); --accent-fg: light-dark(#ffffff, #1a1206); --accent-soft: light-dark(#f3ead6, #2a2412);
-  --running: light-dark(#246656, #5cc9ad); --bad: light-dark(#c4352b, #f07a6f);
+  --running: light-dark(#246656, #5cc9ad); --bad: light-dark(#b52f26, #f07a6f);
   /* Signal yellow, apart from the brass of the actions: what needs you never reads as one more button. */
   --warn: light-dark(#5c5200, #ffe14d); --warn-bg: light-dark(#fbf5d2, #262200); --warn-line: light-dark(#c9a800, #8a7a1a);
   --side-text: #d9dee8; --side-muted: #adb6c8; --side-line: #33425e; --side-hover: #24344f; --side-active: #2f4266; --side-input: #17233a;
@@ -2125,7 +2125,7 @@ button.open-external:hover {background:var(--accent-soft)}
   --warn: light-dark(#6e4500, #e0b45c); --warn-bg: light-dark(#f5ecd6, #2a2214); --warn-line: light-dark(#b8862b, #7a5f2a);
   --line: light-dark(#dcd8cd, #2e2d2a); --raised-line: light-dark(#dcd8cd, #46443f); --control-line: light-dark(#807b6e, #77756e);
   --accent: light-dark(#1b1b1b, #ece9e1); --accent-hover: light-dark(#3a3a3a, #ffffff); --accent-fg: light-dark(#ffffff, #141414); --accent-soft: light-dark(#ebe4d2, #33302a);
-  --running: light-dark(#186534, #5fd08a); --bad: light-dark(#b8372e, #f07a6f);
+  --running: light-dark(#186534, #5fd08a); --bad: light-dark(#ac3229, #f07a6f);
   --radius: 4px;
 }
 :is(:root[data-design=transit], [data-look=transit]) {
@@ -2135,7 +2135,7 @@ button.open-external:hover {background:var(--accent-soft)}
   --text: light-dark(#141a26, #e5e9f2); --muted: light-dark(#596072, #9aa5bd);
   --line: light-dark(#dfe1dc, #23304d); --raised-line: light-dark(#dfe1dc, #34446a); --control-line: light-dark(#7b8295, #5a6b92);
   --accent: light-dark(#2c5bc7, #6f9cf2); --accent-hover: light-dark(#234aa6, #8fb2f5); --accent-fg: light-dark(#ffffff, #0b1222); --accent-soft: light-dark(#e3e9f6, #18233d);
-  --running: light-dark(#186a46, #4fcf93); --bad: light-dark(#c93c3c, #f07a7a);
+  --running: light-dark(#186a46, #4fcf93); --bad: light-dark(#b63232, #f07a7a);
   --radius: 10px;
   --side-text: #dfe4ef; --side-muted: #a3aecb; --side-line: #26365c; --side-hover: #1a2a4b; --side-active: #24375f; --side-input: #101b33;
 }

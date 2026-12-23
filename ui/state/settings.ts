@@ -32,7 +32,7 @@ export const settingsSearch = signal("");
 
 /** Words a section is found by. Its static control labels only: never loaded prompts, logs, keys or memory text. */
 export const SECTION_WORDS: Record<Exclude<SettingsSection, "general">, string> = {
-  appearance: "theme design colour color accent dark light mode watch log prompt book transit layout density compact bubbles time gutter marks",
+  appearance: "zoom size bigger larger smaller text font theme design colour color accent dark light mode watch log prompt book transit layout density compact bubbles time gutter marks",
   extensions: "addons plugins tools tools.core extensions.off enable disable built-in write to",
   mcp: "servers tools integrations mcp.off enable disable refresh all catalogue status write to",
   memory: "memories verification verify approve edit retire supersede search pinned proposals conflict expired",

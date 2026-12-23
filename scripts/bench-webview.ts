@@ -48,7 +48,7 @@ async function nativePort(pid: number, exe: string): Promise<number> {
   return port;
 }
 
-export async function desktopWindow(box: Sandbox, provider: string, system: boolean, endpoints: Record<string, string> = {}, reuseProfile = false) {
+export async function desktopWindow(box: Sandbox, provider: string, system: boolean, endpoints: Record<string, string> = {}, reuseProfile = false, settings: object = { updates: { check: false } }) {
   assert.ok(process.platform === "win32" && process.env.QM_CLI, "Point QM_CLI at the extracted qm.exe on Windows");
   const exe = join(dirname(resolve(process.env.QM_CLI)), "quartermaster.exe");
   const software = process.env.QM_TEST_DISABLE_GPU === "1";
@@ -56,7 +56,7 @@ export async function desktopWindow(box: Sandbox, provider: string, system: bool
   const port = debugPort();
   const profile = join(box.home, reuseProfile ? "test-webview-warm" : "test-webview-" + port);
   mkdirSync(profile, { recursive: true });
-  writeFileSync(join(box.home, "config.json"), JSON.stringify({ updates: { check: false } }));
+  writeFileSync(join(box.home, "config.json"), JSON.stringify(settings));
   const token = crypto.randomUUID();
   const app = Bun.spawn([exe, ...(system ? ["--system-graphics"] : [])], {
     cwd: box.work, windowsHide: true, stdin: "ignore", stdout: "ignore", stderr: "ignore",
@@ -117,7 +117,8 @@ export async function desktopWindow(box: Sandbox, provider: string, system: bool
     if (!hosted) console.log("WebView2 connected in", Date.now() - started, "ms");
     const context = browser.contexts()[0]!;
     const page = context.pages()[0] ?? await context.waitForEvent("page", { timeout: 10000 });
-    await page.locator("#sidebar").waitFor();
+    // Present, not shown: a small or zoomed window opens with the list folded away.
+    await page.locator("#sidebar").waitFor({ state: "attached" });
     const origin = new URL(page.url()).origin;
     assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
     const api: Served["api"] = (path, init = {}) => {

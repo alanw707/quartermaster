@@ -284,7 +284,7 @@ function General({ cwd, search, setSearch, jump }: { cwd: string; search: string
   const overrides = (view.settings as SettingRow[]).filter(row => row.source === "project" && fileOnly.test(row.key));
   // Appearance has its own section.
   // The permission level is no choice here (ADR-0032); one a file sets is listed, so it can be cleared.
-  const rows = (view.settings as SettingRow[]).filter(row => !fileOnly.test(row.key) && (row.key !== "permissionLevel" || row.source !== "default" || row.layers.user !== undefined) && !row.key.startsWith("desktop.appearance."));
+  const rows = (view.settings as SettingRow[]).filter(row => !fileOnly.test(row.key) && (row.key !== "permissionLevel" || row.source !== "default" || row.layers.user !== undefined) && row.key !== "desktop.zoom" && !row.key.startsWith("desktop.appearance."));
   const words = search.toLowerCase().trim().split(/\s+/);
   // Keep hidden rows mounted so filtering never drops an unfinished edit.
   const matches = new Set(rows.filter(row => {

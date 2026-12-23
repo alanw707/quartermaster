@@ -7,7 +7,7 @@
 
 type TauriInternals = { invoke(command: string, args?: Record<string, unknown>): Promise<unknown> };
 
-const tauri = (): TauriInternals | undefined => (globalThis as { __TAURI_INTERNALS__?: TauriInternals }).__TAURI_INTERNALS__;
+export const tauri = (): TauriInternals | undefined => (globalThis as { __TAURI_INTERNALS__?: TauriInternals }).__TAURI_INTERNALS__;
 
 /** Whether the system folder dialog can be shown (the page is in the desktop app). */
 export function canPickFolder(): boolean {
