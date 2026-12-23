@@ -166,11 +166,17 @@ export function App() {
       expanded.value = false;
       if (compact.matches) { drawerOpen.value = false; setNav(true); }
       else setCollapsed(false);
-      requestAnimationFrame(() => {
+      const take = () => {
         const input = document.querySelector<HTMLInputElement>("#find-session");
-        input?.focus();
-        input?.select();
-      });
+        if (!input || document.activeElement === input) return;
+        input.focus();
+        input.select();
+      };
+      // At once when the search is on screen, or after the render that shows it: a letter typed right
+      // after the shortcut belongs to the search. The frame is a last resort, and never reselects.
+      take();
+      queueMicrotask(take);
+      requestAnimationFrame(take);
     };
     compact.addEventListener("change", resize);
     document.addEventListener("keydown", find);

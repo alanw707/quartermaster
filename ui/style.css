@@ -572,7 +572,7 @@ table.diff tr.fold td { color: var(--muted); font-style: italic; }
 /* Settings (ticket 12): every value, prompt and rule from the project marked. Its look only; ticket 11 brings its tabs. */
 .settings-folder { margin: var(--s-2) 0; }
 /* Loading a folder is not the screen's primary action. */
-.settings-folder button[type="submit"]:not(:disabled) { background: var(--surface); border-color: var(--control-line); color: inherit; font-weight: inherit; }
+:is(.settings-folder, .settings-search) button[type="submit"]:not(:disabled) { background: var(--surface); border-color: var(--control-line); color: inherit; font-weight: inherit; }
 .settings-sections { display: flex; flex-wrap: wrap; gap: var(--s-1); border-bottom: 1px solid var(--line); margin: var(--s-3) 0; }
 .settings-sections button { background: none; border: 0; border-radius: 0; padding: var(--s-2) var(--s-3); font: inherit; color: var(--muted); cursor: pointer; }
 .settings-sections button[aria-pressed="true"] { color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); font-weight: 600; }
@@ -911,7 +911,7 @@ details.item.thinking .markdown { margin-top: var(--s-1); color: var(--muted); f
 #settings { container: preferences / inline-size; overflow-wrap: anywhere; }
 #settings > h2 { margin: var(--s-1) 0 var(--s-3); font-size: var(--text-xl); }
 .settings-folder, .settings-search, .setting-editor, .setting-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
-.settings-folder input { min-width: 0; flex: 1 1 14rem; }
+.settings-folder input { min-width: 0; max-width: 40rem; flex: 1 1 14rem; }
 .settings-folder .muted, .settings-search span, .setting-help, .setting-actions { font-size: var(--text-sm); }
 .settings-search { margin: var(--s-4) 0 var(--s-2); }
 .settings-search input { flex: 1 1 10rem; min-width: 0; max-width: 25rem; }
@@ -1069,7 +1069,7 @@ details.item.thinking .markdown { margin-top: var(--s-1); color: var(--muted); f
 .foot-line .verification-line.failing { color: var(--warn); }
 .foot-line .verification-line.verified::before { content: "✓ "; color: var(--ok); }
 p.not-verified { margin: calc(-1 * var(--s-2)) 0 0; font-size: var(--text-xs); }
-p.not-verified button.link { background: none; border: none; padding: 0; min-height: 0; color: var(--warn); font-size: inherit; text-align: left; }
+p.not-verified button.link { background: none; border: none; padding: 0; min-height: 1.5rem; color: var(--warn); font-size: inherit; text-align: left; }
 p.not-verified button.link:hover { text-decoration: underline; background: none; }
 .checks-verdict { font-size: var(--text-sm); margin: 0 0 var(--s-2); }
 .checks-verdict.verified { color: var(--ok-text); }
@@ -1685,7 +1685,7 @@ button:is(.welcome-action,.changed-value):hover:not(:disabled) { color: var(--ac
 #new-session-form .start-row button { min-width: 7rem; }
 /* Provider, model and thinking on one line: they seldom change between sessions. */
 .start-choices { display: flex; flex-wrap: wrap; align-items: end; gap: var(--s-2) var(--s-4); }
-#new-session-form .start-choices .field { display: grid; grid-template-columns: auto; justify-items: start; gap: var(--s-1); margin: 0; min-width: 0; }
+#new-session-form .start-choices .field { display: grid; grid-template-columns: minmax(0, 1fr); max-width: 100%; justify-items: start; gap: var(--s-1); margin: 0; min-width: 0; }
 #new-session-form .start-choices :is(label, .field-name):not(.pill) { min-width: 0; font-size: var(--text-xs); color: var(--muted); }
 #new-session-form .start-choices .field > select { width: auto; max-width: min(20rem, 100%); }
 #new-session-form .recent-folders { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s-2); }
@@ -1820,7 +1820,8 @@ button:is(.welcome-action,.changed-value):hover:not(:disabled) { color: var(--ac
 .live-foot .foot-line:has(.working-line:not(.last)) .foot-hint { display: none; }
 .live-foot .foot-line:has(.working-line:not(.last)) .jump-latest[aria-hidden] { width: 0; min-width: 0; padding-inline: 0; border: 0; overflow: hidden; white-space: nowrap; margin-inline-start: calc(-1 * var(--s-3)); }
 @container turn-status (max-width: 26rem) {
-  .working-line:not(.last) .context-figure .bar { display: none; }
+  .working-line .context-figure .bar { display: none; }
+  .working-line.last { display: flex; flex-wrap: wrap; column-gap: .35em; }
   .working-line:not(.last) { flex-wrap: wrap; }
   .working-line .work-detail { order: 1; flex-basis: 100%; white-space: normal; }
 }
@@ -1957,7 +1958,7 @@ body.sizing iframe {pointer-events:none}
   .shell-dot {background:Highlight}
 }
 
-button.open-external {display:inline-grid;place-items:center;vertical-align:middle;min-height:1.5rem;min-width:1.5rem;line-height:1;color:var(--accent);background:transparent;border:0;padding:0;margin-inline:.125rem;font-family:inherit}
+button.open-external {display:inline-grid;place-items:center;vertical-align:middle;min-height:1.5rem;min-width:1.5rem;line-height:1;color:var(--accent);background:transparent;border:0;padding:0;margin-inline:-.125rem -.3rem;font-family:inherit}
 button.open-external:hover {background:var(--accent-soft)}
 
 .guide-tips kbd {white-space:nowrap}
@@ -1990,11 +1991,12 @@ button.open-external:hover {background:var(--accent-soft)}
 /* Keep the common path above the fold without shrinking text or tap targets. */
 .start-modes { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2); margin-bottom:var(--s-3); }
 .start-modes [aria-pressed=true] { color:var(--accent); border-color:var(--accent); }
-.home-question { width:100%; max-width:var(--column); box-sizing:border-box; resize:vertical; }
+#view .home-question { width:100%; max-width:min(100%, var(--column)); box-sizing:border-box; resize:vertical; }
 #view:has(#settings-general, #new-session-form) { padding-top:.25rem; }
 #settings:has(#settings-general) > h2 { margin-block:.25rem; }
 #settings .settings-folder, #settings > .facts, #settings .settings-sections, #settings .settings-search { margin-block:.125rem; }
 #settings .settings-sections button { padding:.25rem .625rem; }
+#settings:not(:has(#settings-general)) > :is(.settings-folder, .settings-search) { margin-block:var(--s-3); }
 #settings-table td { padding-block:.375rem; }
 @container preferences (min-width: 52rem) {
   #settings:has(#settings-general) > h2 { float:left; margin:0 1rem 0 0; }
@@ -2010,7 +2012,9 @@ button.open-external:hover {background:var(--accent-soft)}
   #new-session-form .recent-folders ul { display:flex; flex-wrap:wrap; gap:.25rem .75rem; }
 }
 
-.project-hub { max-width:var(--column); margin:auto; overflow-wrap:anywhere; }
+.project-hub { max-width:var(--column); overflow-wrap:anywhere; }
+.project-hub > h2 { font-size:1.625rem; letter-spacing:-.025em; line-height:1.24; margin-block:var(--s-2) var(--s-3); }
+.storage-filters { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2) var(--s-4); margin-block:var(--s-3); }
 .project-hub fieldset { border:0; margin:0; padding:0; min-inline-size:0; }
 .project-hub :is(form,article,details) { margin-block:var(--s-3); }
 .project-hub form { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2); }
@@ -2173,10 +2177,10 @@ button.open-external:hover {background:var(--accent-soft)}
 /* A custom accent fills buttons with the colour as picked on a light page (src/appearance.ts), so a pale pick stays
    pale; text and links keep the shade that reads. Watch's ink composer button stays ink (it is more specific). */
 /* Secondary submit buttons (Load, memory search) are left out: they stay secondary. */
-:root[data-accent][data-accent] :is(button[type="submit"]:not(:disabled), [data-dialog="confirm"] .answer > button:first-child, .prompt .answer > p > button:first-child, button.primary:not(:disabled), a.new-session, .welcome-action, .changed-value):not(:is(.settings-folder, .memory-search) *) {
+:root[data-accent][data-accent] :is(button[type="submit"]:not(:disabled), [data-dialog="confirm"] .answer > button:first-child, .prompt .answer > p > button:first-child, button.primary:not(:disabled), a.new-session, .welcome-action, .changed-value):not(:is(.settings-folder, .settings-search, .memory-search) *) {
   background: light-dark(var(--accent-pick-fill), var(--accent-pick-d)); border-color: light-dark(var(--accent-pick-fill), var(--accent-pick-d)); color: light-dark(var(--accent-pick-fill-ink), var(--accent-pick-ink-d));
 }
-:root[data-accent][data-accent][data-accent][data-accent] :is(button[type="submit"]:not(:disabled), [data-dialog="confirm"] .answer > button:first-child, .prompt .answer > p > button:first-child, button.primary:not(:disabled), a.new-session, .welcome-action, .changed-value):not(:is(.settings-folder, .memory-search) *):hover {
+:root[data-accent][data-accent][data-accent][data-accent] :is(button[type="submit"]:not(:disabled), [data-dialog="confirm"] .answer > button:first-child, .prompt .answer > p > button:first-child, button.primary:not(:disabled), a.new-session, .welcome-action, .changed-value):not(:is(.settings-folder, .settings-search, .memory-search) *):hover {
   background: light-dark(var(--accent-pick-fill-hover), var(--accent-pick-hover-d)); border-color: light-dark(var(--accent-pick-fill-hover), var(--accent-pick-hover-d));
 }
 /* A pale fill on a pale card keeps an edge that shows. */
@@ -2282,8 +2286,7 @@ button.open-external:hover {background:var(--accent-soft)}
 
 /* Settings → Appearance. */
 .appearance { display: flex; flex-direction: column; gap: var(--s-5); max-width: 46rem; }
-.appearance h2 { margin: 0; font-size: var(--text-lg); }
-.appearance > p { margin: calc(-1 * var(--s-4)) 0 0; }
+.appearance > p { margin: 0; }
 .look-choice { border: 0; margin: 0; padding: 0; min-width: 0; }
 .look-choice legend { font-weight: 600; padding: 0; margin-bottom: var(--s-2); }
 .look-segments { display: flex; flex-wrap: wrap; gap: var(--s-2); align-items: center; }

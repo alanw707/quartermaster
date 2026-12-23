@@ -94,8 +94,8 @@ export function SettingsView() {
   const pending = typed.trim() !== cwd;
   return (
     <div id="settings">
-      <h2>Settings</h2>
-      {section === "appearance" ? <p class="facts">Appearance is yours, the same in every project.</p> : section !== "network" && <>
+      <h2>{section === "general" ? "Settings" : SETTINGS_SECTIONS.find(({ id }) => id === section)!.label}</h2>
+      {section !== "appearance" && section !== "network" && <>
       <form
         class="settings-folder"
         aria-busy={loading}

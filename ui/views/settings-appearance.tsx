@@ -169,9 +169,8 @@ export function Appearance() {
   const layout = [name(shown.messages), name(shown.steps), shown.marks === "none" ? "No marks" : name(shown.marks), name(shown.density), shown.times ? "Times" : undefined].filter(Boolean).join(" · ");
 
   return (
-    <section class="appearance" aria-labelledby="appearance-title">
-      <h2 id="appearance-title">Appearance</h2>
-      <p class="muted">Changes show at once here and in Quartermaster's other open windows, and every window opens in them.</p>
+    <section class="appearance" aria-label="Appearance">
+      <p class="muted">The same in every project. Changes show at once here and in Quartermaster's other open windows, and every window opens in them.</p>
 
       <Preview times={shown.times} />
 

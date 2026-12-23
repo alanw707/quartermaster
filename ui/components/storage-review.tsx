@@ -118,9 +118,11 @@ export function SessionSizes({ rows, refresh, interrupted }: { rows: Row[]; refr
       <button type="button" onClick={() => setEmpty(undefined)}>Cancel</button>{" "}
       <button type="button" disabled={busy || confirmation !== "EMPTY"} onClick={() => void emptyTrash(empty.revision)}>Permanently delete all trashed sessions</button>
     </fieldset>}
+    <div class="storage-filters">
     <label><input type="checkbox" checked={older} onChange={e => setOlder(e.currentTarget.checked)} /> Review unpinned sessions ended over 90 days ago</label>
-    {older && <p>Excludes workers and saved drafts. Age alone does not mean a session is safe to remove.</p>}
     <label>Find by session ID <input type="search" value={filter} onInput={e => setFilter(e.currentTarget.value.trim())} /></label>
+    </div>
+    {older && <p>Excludes workers and saved drafts. Age alone does not mean a session is safe to remove.</p>}
     {!groups.size && <p>No matching sessions.</p>}
     {[...groups].map(([name, items]) => {
       const visible = items.filter(row => row.id.includes(filter));
