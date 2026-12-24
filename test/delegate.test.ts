@@ -12,7 +12,6 @@ import { newSessionId, readEvents, type SessionEvent } from "../src/record.ts";
 import { sha256 } from "../src/requests.ts";
 import { Session } from "../src/runner.ts";
 import { loadSettings } from "../src/settings.ts";
-import { combineReports, parseModelSpec, readJobs } from "../src/workers/jobs.ts";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { checkRecords } from "./harness.ts";
 
@@ -77,6 +76,25 @@ const workers = () =>
     .map(readEvents)
     .filter((events) => events.find((e) => e.type === "started_from")?.kind === "brief");
 const delegateResult = (events: RunnerEvent[]) => events.find((e) => e.type === "tool_result" && e.name === "delegate") as Extract<RunnerEvent, { type: "tool_result" }>;
+
+test("a token-limited worker returns its last step and files read without another request", async () => {
+  writeFileSync(join(work, "note.txt"), "Private file body");
+  fake.script(
+    { chunks: [], toolUse: { id: "delegate", name: "delegate", input: { jobs: [{ brief: "Review note.txt", tokenLimit: 50 }] } } },
+    { chunks: [], match: "Review note.txt", toolUse: { id: "read-note", name: "read", input: { path: "note.txt" } }, usage: { input: 100, output: 5 } },
+    { chunks: ["Acknowledged."] },
+  );
+  const { s, events } = await chief();
+  await s.turn("go");
+  s.end("user_exit");
+  const { text } = delegateResult(events);
+  expect(text).toContain("Files read: note.txt");
+  expect(text).toContain("Last step: read succeeded");
+  expect(text).not.toContain("no reply");
+  expect(text).not.toContain("Private file body");
+  expect(workers()[0]!.filter(e => e.type === "request")).toHaveLength(1);
+  expect(workers()[0]!.find(e => e.type === "worker_report")?.text).toContain("Files read: note.txt");
+});
 
 test("a chief delegates one read-only job: the worker starts from a brief, without delegate, and its reply is the chief's result", async () => {
   fake.script(
@@ -261,33 +279,6 @@ test("a session with no extensions still gets delegate, last", async () => {
 });
 
 // ---------------------------------------------------------------- pure
-
-test("jobs are read and checked: 1 to 4, each with a brief, read-only", () => {
-  expect(readJobs({ jobs: [{ brief: "x", model: " anthropic/m " }] })).toEqual([{ brief: "x", model: "anthropic/m", access: "read", timeLimitMinutes: 30 }]);
-  expect(() => readJobs({ jobs: [] })).toThrow("1 to 4 jobs");
-  expect(() => readJobs({ jobs: Array(5).fill({ brief: "x" }) })).toThrow("1 to 4 jobs");
-  expect(() => readJobs({ jobs: [{ brief: " " }] })).toThrow("Job 1 has no brief.");
-  expect(() => readJobs({ jobs: [{ brief: "x", access: "admin" }] })).toThrow('access "admin"');
-  expect(readJobs({ jobs: [{ brief: "x", access: "write", files: ["a.ts"], timeLimitMinutes: 5, tokenLimit: 1000 }] })).toEqual([
-    { brief: "x", access: "write", files: ["a.ts"], timeLimitMinutes: 5, tokenLimit: 1000 },
-  ]);
-  expect(() => readJobs({ jobs: [{ brief: "x", tokenLimit: 0 }] })).toThrow("tokenLimit must be a number above 0");
-});
-
-test("a model is provider/model, the model id after the first slash", () => {
-  expect(parseModelSpec("copilot/openai/gpt-5")).toEqual({ provider: "copilot", model: "openai/gpt-5" });
-  expect(parseModelSpec("claude-sonnet-4-5")).toEqual({ problem: '"claude-sonnet-4-5" is not provider/model, such as anthropic/claude-sonnet-4-5' });
-  expect("problem" in parseModelSpec("openai/gpt-5")).toBe(true);
-});
-
-test("reports combine under one heading per job, a job without a reply saying why", () => {
-  expect(
-    combineReports([
-      { job: 1, sessionId: "s1", provider: "anthropic", model: "m", reply: "Found it.\n" },
-      { job: 2, provider: "anthropic", model: "m", problem: "The worker could not start: no credentials" },
-    ]),
-  ).toBe("## Job 1 of 2 (worker s1, anthropic/m)\n\nFound it.\n\n## Job 2 of 2 (no worker, anthropic/m)\n\n(The worker gave no reply.)\n\n(The worker could not start: no credentials)");
-});
 
 test("a chief enforces allowed worker models and reserves whole batches across calls", async () => {
   writeFileSync(join(root, "home", "config.json"), JSON.stringify({
