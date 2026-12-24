@@ -146,6 +146,8 @@ jobs:
         run: |
           $env:QM_CLI = (Resolve-Path portable/qm.exe).Path
           bun scripts/check-desktop-studio.ts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          bun scripts/check-desktop-first-command.ts
       # The app starts the shells (docs/adr/0038): the shell tests again, through the packaged app.
       - name: Check the shells the packaged app starts
         env:

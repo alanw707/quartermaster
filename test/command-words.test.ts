@@ -29,6 +29,44 @@ test("what deletes or sends something is told first, whatever else the script do
   expect(commandWords("git reset --hard; bun test")).toBe("Throw away local changes");
 });
 
+test("nothing hides what a script changes: not a pipe, a familiar command beside it, another shell or a mild name", () => {
+  const cases: [string, string][] = [
+    ["Get-ChildItem *.log | Remove-Item", "Delete files"],
+    ["Get-Content x | Set-Content y.txt", "Write y.txt"],
+    ["Get-Content a.txt; [IO.File]::Delete('x')", "Change files"],
+    ["$x = Get-Content $env:TEMP/list.txt; Remove-Item $x", "Delete files"],
+    ["cmd /c rmdir /s /q build", "Delete build"],
+    ["bash -c 'rm -rf dist'", "Delete dist"],
+    ["powershell -Command \"Remove-Item dist\"", "Delete dist"],
+    ["sudo rm -rf dist", "Delete dist"],
+    ["find . -name '*.tmp' -delete", "Delete files"],
+    ["git status; terraform destroy -auto-approve", "Run terraform destroy"],
+    ["bun test; terraform apply", "Run the tests and more"],
+    ["cd x; npm publish; git status", "Publish a package"],
+    ["git checkout -- .", "Throw away local changes"],
+    ["git branch -D feature", "Delete a branch or tag"],
+    ["git status; git stash drop", "Drop stashed changes"],
+    ["gh repo delete a/b", "Delete something on GitHub"],
+    ["docker rm -f web", "Stop or delete containers"],
+    ["Invoke-RestMethod -Method Delete https://api.example.com/items/1", "Send a delete request to api.example.com"],
+    ["Invoke-RestMethod -Method Post https://api.example.com/items", "Send data to api.example.com"],
+    ["Get-Date; Stop-Service sql", "Run Stop-Service"],
+  ];
+  for (const [command, words] of cases) expect([command, commandWords(command)]).toEqual([command, words]);
+});
+
+test("text a script carries, and its comments, are not commands it runs", () => {
+  expect(commandWords("@'\ngit push\nrm -rf x\n'@ | Set-Content notes.txt")).toBe("Write notes.txt");
+  expect(commandWords("cat > a.sh <<'EOF'\nrm -rf x\nEOF\nbun test")).toBe("Run the tests");
+  expect(commandWords("# git push comes later\ngit status")).toBe("See what has changed");
+});
+
+test("a very long or odd script is read at once", () => {
+  const at = performance.now();
+  for (const command of ["$a = ".repeat(20_000), "if (".repeat(20_000), "a | ".repeat(20_000), "'".repeat(50_001)]) commandWords(command);
+  expect(performance.now() - at).toBeLessThan(1000);
+});
+
 test("one plain command that no rule knows says it best itself", () => {
   for (const command of ["terraform plan", "echo arbitrary", "Write-Output 'hello'; exit 3", ""]) expect(commandWords(command)).toBeUndefined();
 });

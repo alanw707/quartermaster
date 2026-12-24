@@ -152,17 +152,31 @@ export function callRow(call: { name: string; skillName?: string; inner?: string
 export const DELIVERY = { steer: "steer", followUp: "queued", nextTurn: "next turn" } as const;
 
 /** One item. `results` (or the item's own `result`) are those shown in their call's card (`indexChatCalls`); such a result renders nothing of its own. */
+/** The pictures sent with a message, if any. */
+function Screenshots({ item }: { item: any }) {
+  const images = item.images ?? (item.image ? [item.image] : []);
+  return images.length === 0 ? null : (
+    <div class={`chat-screenshots${images.length > 1 ? " multi" : ""}`}>
+      {images.map((image: any, i: number) => (
+        <img key={i} class="chat-screenshot" src={chatImageSrc(image)} alt={`Attached screenshot ${i + 1}`} loading="lazy" />
+      ))}
+    </div>
+  );
+}
+
 export function ExchangeItem({ item, results, result = results?.get(item.toolCallId), live, running, asking, jobSubject }: { item: any; results?: ReadonlyMap<string, ToolResult>; result?: ToolResult; live?: string; running?: boolean; asking?: boolean; jobSubject?: string }) {
   switch (item.kind) {
     case "user":
       // An extension's or memory's note to the model is no part of the talk: a quiet line, its words a click away.
-      if (item.by || item.source === "extension" || item.source === "memory") {
+      // A workflow step's instructions are Quartermaster's own, and stay in sight below.
+      if (item.source !== "quartermaster" && item.by !== "quartermaster" && (item.by || item.source === "extension" || item.source === "memory")) {
         const label = item.label ?? item.by ?? "";
         return (
           <details class="item meta model-note" data-source={item.source ?? "extension"}>
             <summary>{`Note to the model from ${label.replace(/ \(.*\)$/, "")}`}</summary>
             <Who text={label} />
             <pre>{String(item.text ?? "")}</pre>
+            <Screenshots item={item} />
           </details>
         );
       }
@@ -175,16 +189,7 @@ export function ExchangeItem({ item, results, result = results?.get(item.toolCal
           {item.changedBy && item.typed !== undefined && <div class="typed meta">{`typed: ${item.typed}`}</div>}
           {item.text && <pre onClick={chatLink}>{String(item.text).split(/(https?:\/\/[^\s<>"`]+[^\s<>"`.,;:!?)\]])/gi).map((part,i)=>i%2===0 ? part :
             <><a href={part} target="_blank" rel="noopener noreferrer" title={"Open in Browser panel · "+part}>{part}</a><button type="button" class="open-external" title={"Open in external browser · "+part} aria-label={"Open in external browser · "+part}>↗</button></>)}</pre>}
-          {(() => {
-            const images = item.images ?? (item.image ? [item.image] : []);
-            return images.length > 0 && (
-              <div class={`chat-screenshots${images.length > 1 ? " multi" : ""}`}>
-                {images.map((image: any, i: number) => (
-                  <img key={i} class="chat-screenshot" src={chatImageSrc(image)} alt={`Attached screenshot ${i + 1}`} loading="lazy" />
-                ))}
-              </div>
-            );
-          })()}
+          <Screenshots item={item} />
         </div>
       );
     case "thinking":

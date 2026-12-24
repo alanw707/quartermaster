@@ -35,9 +35,9 @@ function alive(pid: number): boolean {
 }
 
 test("activity summaries use the purpose of a whole script, even when its first line is not useful", () => {
-  expect(jobPurpose("$env:QM_CLI = 'qm.exe'\nbun run typecheck && bun test test/ui-composer.test.ts")).toBe("Typecheck and tests");
-  expect(jobPurpose("bun run build:app")).toBe("Desktop app build");
-  expect(jobPurpose("@'\nawait desktopFixtures(box).launch()\n'@ | bun -")).toBe("Desktop app smoke test");
+  expect(jobPurpose("$env:QM_CLI = 'qm.exe'\nbun run typecheck && bun test test/ui-composer.test.ts")).toBe("Run the tests");
+  expect(jobPurpose("bun run build:app")).toBe("Build the project");
+  expect(jobPurpose("bun test; git push --force")).toBe("Push the commits");
   expect(jobPurpose("echo arbitrary")).toBe("Shell task");
 });
 

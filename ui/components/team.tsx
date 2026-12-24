@@ -122,7 +122,10 @@ export function ActivityCard({ session }: { session: LiveSession }) {
   // Keep the two visible tasks until each finishes.
   const candidates = [...project, ...workers.slice(0, 1), ...commands.slice(0, 1), ...workers.slice(1), ...commands.slice(1)];
   const retained = visible.current.flatMap(key => candidates.find(t => t.key === key) ?? []);
-  const tasks = [...retained, ...candidates.filter(t => !visible.current.includes(t.key))].slice(0, 2);
+  const ordered = [...retained, ...candidates.filter(t => !visible.current.includes(t.key))];
+  // The one the reply waits on is always among them: the conversation leaves it to be told here.
+  const awaited = ordered.findIndex(t => t.waiting && t.key.startsWith("job-"));
+  const tasks = awaited > 1 ? [ordered[0]!, ordered[awaited]!] : ordered.slice(0, 2);
   visible.current = tasks.map(t => t.key);
   return <button type="button" class="activity-card team-strip" onClick={openDetails}>
     <span class="activity-heading"><Beacon active={active} /><strong>Activity · {total} active</strong></span>

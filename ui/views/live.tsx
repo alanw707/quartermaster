@@ -5,7 +5,7 @@
  */
 import { EarlierMessages } from "../components/history.tsx";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import { useSignal, type Signal } from "@preact/signals";
+import { useComputed, useSignal, type Signal } from "@preact/signals";
 import { fail, go } from "../state/route.ts";
 import { ActivityCard } from "../components/team.tsx";
 import { addedAt, openSession, openSessions, type LiveEntry, type LiveSession } from "../state/sessions.ts";
@@ -326,7 +326,9 @@ function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void
   const { calls, runs, pending, asking } = useCalls(session);
   // Each entry's row is made once and kept while what it shows is the same, so
   // a turn whose rows are all unchanged is not drawn again (`Turns`).
-  const jobs = new Set(session.backgroundJobs.value.filter(job => job.endedAt === undefined).map(job => job.id));
+  // Which run, not what they print: a job's output is no reason to go through the log again.
+  const running = useComputed(() => session.backgroundJobs.value.filter(job => job.endedAt === undefined).map(job => job.id).join()).value;
+  const jobs = useMemo(() => new Set(running.split(",").map(Number)), [running]);
   const rows = entries.flatMap((entry, n) => {
     const item = entry.kind === "exchange" ? entry.item : entry.kind === "tool" ? entry : undefined;
     const callId: string | undefined = item?.toolCallId;
