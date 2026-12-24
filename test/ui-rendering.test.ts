@@ -204,6 +204,14 @@ test("a finished turn folds its work into one 'Worked for' line between the mess
 
   // Opened from its line, the work shows.
   await worked.locator("> summary").click();
+  // With times on, the gutter line beside it stays upright: only the fold arrow turns.
+  expect(await worked.locator("> summary").evaluate(el => {
+    const root = el.ownerDocument.documentElement;
+    root.dataset.times = "";
+    const turned = el.ownerDocument.defaultView!.getComputedStyle(el, "::before").transform;
+    delete root.dataset.times;
+    return turned;
+  })).toBe("none");
   expect(await card.isVisible()).toBe(true);
   expect(await card.locator(".subject").textContent()).toBe("notes.txt");
   const thinking = worked.locator("details.thinking");
@@ -383,8 +391,8 @@ test("a continued session's exchange marks the break where it was continued", as
   await marker.waitFor();
   // The session's end and the marker sit between turns; each turn's items sit in its section (ADR-0017).
   const items = await page.locator("#exchange > .item, #exchange > .turn .item").allTextContents();
-  const at = items.indexOf("continued");
-  expect(items[at - 1]).toBe("Session ended by user");
+  const at = items.indexOf("Session ended by user · continued");
+  expect(at).toBeGreaterThan(0);
   expect(items.slice(at).join("\n")).toContain("After the break.");
   expect(items.slice(0, at).join("\n")).not.toContain("After the break.");
 }, 30_000);

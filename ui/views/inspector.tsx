@@ -13,7 +13,7 @@ import { Link, useLoad } from "../components/common.tsx";
 import { callLine } from "../components/tool-card.tsx";
 import { fillPercent } from "../state/bars.ts";
 
-import { instructionLabel, partLabel, requestsPath, type RequestList } from "../state/requests.ts";
+import { instructionLabel, partLabel, partWords, requestsPath, type RequestList } from "../state/requests.ts";
 export { partLabel, requestsPath, type RequestList };
 
 /** A call as the record has it, in a few words; a call through the lookup named by the tool it used. */
@@ -313,9 +313,9 @@ function ToolResultsSection({ id }: { id: string }) {
 function cacheLine(cache: any, parts: any[]): string {
   if (!cache.reported) return `Cache: ${cache.label}.`;
   const inside = cache.endsInside;
-  const label = (position: number) => `part ${position} (${partLabel(parts[position]?.category ?? "?")})`;
+  const label = (position: number) => `part ${position} (${partWords(parts[position]?.category ?? "?")})`;
   const where =
-    cache.parts === 0 ? (inside ? "no part cached whole" : "nothing read from cache") : `it covers parts 0 to ${cache.endsAfter}, the last a ${partLabel(parts[cache.endsAfter]?.category ?? "?")}`;
+    cache.parts === 0 ? (inside ? "no part cached whole" : "nothing read from cache") : `it covers parts 0 to ${cache.endsAfter}, the last a ${partWords(parts[cache.endsAfter]?.category ?? "?")}`;
   const partly = inside
     ? `${cache.parts === 0 ? "; it" : " and"} ends inside ${label(inside.position)}, about ${count(inside.cachedTokens)} of its ${count(parts[inside.position]?.estimatedTokens ?? 0)} estimated tokens cached`
     : "";

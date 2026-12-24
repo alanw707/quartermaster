@@ -13,7 +13,7 @@ import { memo } from "../memo.ts";
 import { ContinueOffer } from "../components/continue-offer.tsx";
 import { WorktreeOffer } from "../components/worktree-offer.tsx";
 import { Composer } from "../components/composer.tsx";
-import { callRow, ChatCallIndex, ExchangeItem, itemRole, itemRow, resultRow, UsageRow, Who } from "../components/exchange.tsx";
+import { callRow, ChatCallIndex, endedThenContinued, ExchangeItem, itemRole, itemRow, resultRow, UsageRow, Who } from "../components/exchange.tsx";
 import { elapsed, Thinking, Turns, type Row } from "../components/turns.tsx";
 import { ReplyText } from "../components/reply-text.tsx";
 import { PermissionPrompt } from "../components/permission-prompt.tsx";
@@ -332,6 +332,7 @@ function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void
   const rows = entries.flatMap((entry, n) => {
     const item = entry.kind === "exchange" ? entry.item : entry.kind === "tool" ? entry : undefined;
     const callId: string | undefined = item?.toolCallId;
+    if (endedThenContinued(item, itemOf(entries[n + 1]))) return [];
     // A wait on a running job is told in Activity, beside the job itself; here it is told once it says something.
     if (callId !== undefined && !calls.results.has(callId) && !asking.has(callId) && item?.name === "job" && item.arguments?.stop !== true && jobs.has(Number(item.arguments?.id)) && runs(entry, n)) return [];
     const facts: RowFacts = {
@@ -345,7 +346,7 @@ function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void
     };
     const kept = rowsMade.get(entry);
     if (kept && sameFacts(kept.facts, facts)) return kept.row;
-    const made = resultRow(rowOf(entry, <Entry key={keyOf(entry)} session={session} entry={entry} result={facts.result}
+    const made = resultRow(rowOf(entry, <Entry key={keyOf(entry)} session={session} entry={entry} after={itemOf(entries[n - 1])} result={facts.result}
       running={facts.running} asking={facts.asking} jobSubject={facts.origin?.subject} />), calls);
     const row = facts.pending ? { ...made, pending: facts.pending } : made;
     rowsMade.set(entry, { facts, row });
@@ -524,6 +525,8 @@ function WorkingLine({ session }: { session: LiveSession }) {
 }
 
 
+const itemOf = (entry: LiveEntry | undefined): any => entry?.kind === "exchange" ? entry.item : undefined;
+
 /** What a live entry is to its turn (turns.tsx): a recorded item as the record says, the rest by kind; timed as it arrived. */
 function rowOf(entry: LiveEntry, node: preact.ComponentChildren): Row {
   const key = keyOf(entry);
@@ -567,11 +570,11 @@ const sameFacts = (a: RowFacts, b: RowFacts) =>
   a.result === b.result && a.origin === b.origin && a.approved === b.approved && a.running === b.running && a.asking === b.asking && a.pending === b.pending && a.waiting === b.waiting;
 
 /** One entry, drawn again only when it or what it shows changed. A call's output is read only while it has no result. */
-const Entry = memo(function Entry({ session, entry, result, running, asking, jobSubject }: { session: LiveSession; entry: LiveEntry; result?: ToolResult; running: boolean; asking: boolean; jobSubject?: string }) {
+const Entry = memo(function Entry({ session, entry, result, running, asking, jobSubject, after }: { session: LiveSession; entry: LiveEntry; result?: ToolResult; running: boolean; asking: boolean; jobSubject?: string; after?: any }) {
   switch (entry.kind) {
     case "exchange":
       // A `delegate` card lists its workers itself (components/workers.tsx), each cancellable while it runs.
-      return <ExchangeItem item={entry.item} result={result} running={running} asking={asking} jobSubject={jobSubject} live={entry.item?.kind === "tool_call" && !result ? session.outputs.value.get(entry.item.toolCallId) : undefined} />;
+      return <ExchangeItem item={entry.item} after={after} result={result} running={running} asking={asking} jobSubject={jobSubject} live={entry.item?.kind === "tool_call" && !result ? session.outputs.value.get(entry.item.toolCallId) : undefined} />;
     case "reply":
       return (
         <div class="item reply">
