@@ -205,7 +205,8 @@ export function createLookup(
     const tool = typeof name === "string" ? byName.get(name) : undefined;
     if (!tool) throw new Error(`There is no tool named "${String(name)}" behind tool_search. Search for the tool you need first, and use a name it gives.`);
     // validateToolArguments may coerce in place, so it is given a copy.
-    const copy = structuredClone(given ?? {});
+    const cloned = structuredClone(given ?? {});
+    const copy = tool.prepareArguments ? tool.prepareArguments(cloned) : cloned;
     const checked = validateToolArguments(tool, { type: "toolCall", id: "", name: tool.name, arguments: copy as Record<string, any> });
     return { name: tool.name, arguments: checked };
   };

@@ -14,7 +14,7 @@
  */
 import type { BackgroundJob } from "../../src/job-display.ts";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { approxTokens, count, describeCommand, redirectsOutput, shellSummary } from "../format.ts";
+import { approxTokens, count, describeCommand, redirectsOutput, shellWords } from "../format.ts";
 import { autoCollapseOutput, details, isDetailsKey, resetDetails, toggleDetails } from "../state/details.ts";
 import { failed as failedCall, foundNothing, shellOutput } from "../state/exploration.ts";
 import { changesNothing, noChangeWords } from "../state/no-change.ts";
@@ -189,7 +189,7 @@ function subject(name: string, args: Args): string | undefined {
 export const callFailed = (name: string, args: unknown, result: ToolResult | undefined) =>
   failedCall(name, argsOf(args), result) || (name === "job" && (result?.backgroundJob?.exitCode ?? 0) !== 0);
 
-export const callSubject = (name: string, args: unknown) => shellSummary(name, args) ?? subject(name, argsOf(args));
+export const callSubject = (name: string, args: unknown) => shellWords(name, args) ?? subject(name, argsOf(args));
 
 /**
  * A finished call in a few words, as its card's line reads: "Read notes.txt",
@@ -344,8 +344,8 @@ export function ToolCard({
   // The task mark the user chose in Appearance (#121): a background command keeps its job number wherever it shows.
   const mark = name === "shell" && result?.backgroundJob && !result.isError ? result.backgroundJob.id : id;
   const command = name === "shell" ? str(a.command) : undefined;
-  // In the model's words when it gave them; the command itself is on hover and inside.
-  const does = shellSummary(name, a);
+  // In words, the model's when it gave them; the command itself is on hover and inside.
+  const does = shellWords(name, a);
   const more = command !== undefined && !does ? describeCommand(command).more : 0;
   const state = status(name, a, previous, result, running, asking);
   const stage: Stage = result ? "done" : running ? "running" : "asked";
@@ -365,7 +365,8 @@ export function ToolCard({
     {mark !== undefined && <TaskMark n={mark} />}
     {does ? <span class="does" title={command}>{does}</span> : <span class="tool-name">{skillName ? skillVerb : name === "job" && a.stop === true ? stage === "running" ? "Stopping job" : "Stop job" : verb(name, previous, stage)}</span>}
     {!does && (skillName || about !== undefined) && (
-      <code class="subject" title={command ?? about}>
+      // A job is known by what it is for, in words; anything else by its path, pattern or command.
+      name === "job" ? <span class="does">{about}</span> : <code class="subject" title={command ?? about}>
         {skillName ?? about}
       </code>
     )}

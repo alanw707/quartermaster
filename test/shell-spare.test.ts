@@ -99,8 +99,8 @@ test.skipIf(!hasPowerShell)("discarding stops the spare", async () => {
 test.skipIf(!hasPowerShell)("the shell tool's commands use the spare", async () => {
   const cwd = folder();
   const tool = shellTool({ cwd }, shell);
-  await tool.execute("a", { command: "Write-Output first" });
+  await tool.execute("a", { summary: "", command: "Write-Output first" });
   const waiting = (await spare())!;
-  const result = await tool.execute("b", { command: "Write-Output $PID" });
+  const result = await tool.execute("b", { summary: "", command: "Write-Output $PID" });
   expect((result.content[0] as { text: string }).text).toContain(String(waiting.pid));
 });

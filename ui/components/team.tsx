@@ -126,7 +126,7 @@ export function ActivityCard({ session }: { session: LiveSession }) {
   visible.current = tasks.map(t => t.key);
   return <button type="button" class="activity-card team-strip" onClick={openDetails}>
     <span class="activity-heading"><Beacon active={active} /><strong>Activity · {total} active</strong></span>
-    <span class="activity-counts">{agents.length} {agents.length === 1 ? "worker" : "workers"} · {jobs.length} {jobs.length === 1 ? "command" : "commands"}{checks && " · checks"}</span>
+    <span class="activity-counts">{[agents.length && `${agents.length} ${agents.length === 1 ? "worker" : "workers"}`, jobs.length && `${jobs.length} ${jobs.length === 1 ? "command" : "commands"}`, checks && "checks"].filter(Boolean).join(" · ")}</span>
     <span class="activity-tasks">{tasks.map(task => <span class="activity-task" key={task.key} data-task={task.key} data-executing={active && !task.waiting ? "" : undefined}>
       <span class="activity-label" title={task.label}>{task.mark !== undefined && <TaskMark n={task.mark} />}{task.label}</span>
       <small title={task.detail}>{task.start !== undefined && <><Elapsed start={task.start}/> · </>}{task.detail}</small>

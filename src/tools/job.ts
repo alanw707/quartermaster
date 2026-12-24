@@ -1,4 +1,5 @@
 import { Type } from "@mariozechner/pi-ai";
+import { commandWords } from "../command-words.ts";
 import type { UndescribedTool } from "./context.ts";
 
 /**
@@ -80,7 +81,7 @@ export function jobPurpose(command: string): string {
   if (/\bgh\s+release\b/i.test(command)) return "GitHub release";
   if (/\b(?:bun|npm|pnpm|yarn)\s+(?:ci|install)\b/i.test(command)) return "Dependency install";
   if (/\bgit\s+(?:log|status|diff|show)\b/i.test(command)) return "Repository inspection";
-  return "Shell task";
+  return commandWords(command) ?? "Shell task";
 }
 
 /** One session's jobs. */
