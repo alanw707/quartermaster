@@ -307,20 +307,6 @@ function General({ cwd, search, setSearch, jump }: { cwd: string; search: string
   const links = sections.length + Number(!!showProviders) + items.length;
   return (
     <section id="settings-general" aria-label="General">
-      <details class="config-paths"><summary>Configuration files</summary>
-      <p class="settings-file">
-        Your file: <FilePath path={view.files.user} exists={view.exists.user} />
-      </p>
-      {view.files.project && (
-        <p class="settings-file">
-          The project's file: <FilePath path={view.files.project} exists={view.exists.project} />
-        </p>
-      )}
-      {overrides.length > 0 && <div class="context-overrides">
-        <p><Source layer="project" /> Context overrides from the project file</p>
-        {overrides.map(row => <p key={row.key}><code>{row.key}</code> · {shown(row.value)}</p>)}
-      </div>}
-      </details>
       {view.notices.map((notice: string) => (
         <p class="notice">{notice}</p>
       ))}
@@ -341,6 +327,20 @@ function General({ cwd, search, setSearch, jump }: { cwd: string; search: string
           </select>}
         <span role="status" class="muted">{count === rows.length ? count + " settings" : count + " of " + rows.length}{links > 0 && " · Links: " + links}</span>
       </div>
+      <details class="config-paths"><summary>Configuration files</summary>
+      <p class="settings-file">
+        Your file: <FilePath path={view.files.user} exists={view.exists.user} />
+      </p>
+      {view.files.project && (
+        <p class="settings-file">
+          The project's file: <FilePath path={view.files.project} exists={view.exists.project} />
+        </p>
+      )}
+      {overrides.length > 0 && <div class="context-overrides">
+        <p><Source layer="project" /> Context overrides from the project file</p>
+        {overrides.map(row => <p key={row.key}><code>{row.key}</code> · {shown(row.value)}</p>)}
+      </div>}
+      </details>
       {links > 0 && <div class="settings-sections" role="group" aria-label="Matching sections">
         {showProviders && <button onClick={() => go({ view: "providers" })}>Open Providers</button>}
         {sections.map(({ id, label }) => <button key={id} onClick={() => {

@@ -82,9 +82,12 @@ export function resultRow(row: Row, { results, jobOrigins, approvals, failures }
 /** A recorded exchange: each item in order, a tool call's result inside its card, a turn at a time (turns.tsx). */
 export function ExchangeList({ items, mark }: { items: readonly any[]; mark?: TurnMark }) {
   const calls = indexChatCalls(items);
-  return <Turns running={false} mark={mark} rows={items.map((item, n) => resultRow(itemRow(item, n,
-    <ExchangeItem key={n} item={item} results={calls.results} jobSubject={calls.jobOrigins.get(item.toolCallId)?.subject} />), calls))} />;
+  return <Turns running={false} mark={mark} rows={items.flatMap((item, n) => endedThenContinued(item, items[n + 1]) ? [] : [resultRow(itemRow(item, n,
+    <ExchangeItem key={n} item={item} after={items[n - 1]} results={calls.results} jobSubject={calls.jobOrigins.get(item.toolCallId)?.subject} />), calls)])} />;
 }
+
+/** A session's end with the break right after it: the break's line tells both. */
+export const endedThenContinued = (item: any, next: any): boolean => item?.kind === "session_end" && next?.kind === "continued";
 
 /** What a recorded item is to its turn (turns.tsx). */
 export function itemRole(item: any): Role {
@@ -164,7 +167,7 @@ function Screenshots({ item }: { item: any }) {
   );
 }
 
-export function ExchangeItem({ item, results, result = results?.get(item.toolCallId), live, running, asking, jobSubject }: { item: any; results?: ReadonlyMap<string, ToolResult>; result?: ToolResult; live?: string; running?: boolean; asking?: boolean; jobSubject?: string }) {
+export function ExchangeItem({ item, after, results, result = results?.get(item.toolCallId), live, running, asking, jobSubject }: { item: any; /** The item before it. */ after?: any; results?: ReadonlyMap<string, ToolResult>; result?: ToolResult; live?: string; running?: boolean; asking?: boolean; jobSubject?: string }) {
   switch (item.kind) {
     case "user":
       // An extension's or memory's note to the model is no part of the talk: a quiet line, its words a click away.
@@ -249,13 +252,15 @@ export function ExchangeItem({ item, results, result = results?.get(item.toolCal
       return <DialogLine item={item} />;
     case "session_end":
       return <div class="item meta">{`Session ${endStatus(item.reason)}`}</div>;
-    case "continued":
-      // Ticket 06: the session was continued after the end above it.
+    case "continued": {
+      // Ticket 06: the session was continued after its end, which this line tells too when it came right before.
+      const label = endedThenContinued(after, item) ? `Session ${endStatus(after.reason)} · ${item.label}` : item.label;
       return (
-        <div class="item continued" role="separator" aria-label={item.label}>
-          <span>{item.label}</span>
+        <div class="item continued" role="separator" aria-label={label}>
+          <span>{label}</span>
         </div>
       );
+    }
     case "lookup_added":
       // Ticket 08's record event, labelled (ticket 11): a source's tools joined the lookup when a search listed them.
       return <div class="item meta lookup-added">{`${item.source}'s tools joined the lookup: ${item.tools.join(", ")}`}</div>;

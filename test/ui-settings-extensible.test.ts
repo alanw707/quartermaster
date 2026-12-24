@@ -135,7 +135,7 @@ test("Skills: each with its source and use; the switch writes skills.off", async
   await page.getByRole("switch", { name: "Skill review" }).click();
   await fileHolds(userConfig(), handEdit({ skills: { off: ["review"] } }));
   await page.locator('[role="switch"][aria-label="Skill review"][aria-checked="false"]').waitFor();
-  await page.locator(".facts", { hasText: "skills.off" }).locator(".source", { hasText: "user" }).waitFor();
+  await page.locator('[data-list="skills.off"]').locator(".source", { hasText: "user" }).waitFor();
 }, 30_000);
 
 test("Skills: each shows manual, discoverable or always on; the always-on switch writes skills.alwaysOn, for your own skills only", async () => {
@@ -156,7 +156,7 @@ test("Skills: each shows manual, discoverable or always on; the always-on switch
   await fileHolds(userConfig(), handEdit({ skills: { alwaysOn: ["ponytail"] } }));
   await page.locator('[role="switch"][aria-label="Load skill ponytail in every new session"][aria-checked="true"]').waitFor();
   expect(await ponytail.locator(".skill-use").textContent()).toBe("Always on: loaded in new sessions");
-  await page.locator(".facts", { hasText: "skills.alwaysOn" }).locator(".source", { hasText: "user" }).waitFor();
+  await page.locator('[data-list="skills.alwaysOn"]').locator(".source", { hasText: "user" }).waitFor();
   await expectSettingsFit(page);
 }, 30_000);
 
@@ -172,7 +172,7 @@ test("Skills: toggling deep in the list keeps the switch in place", async () => 
   const before = await top();
   await toggle.click();
   await page.locator('[aria-label="Skill example-30"][aria-checked="false"]').waitFor();
-  await page.locator(".facts", { hasText: "skills.off" }).getByText("user", { exact: true }).waitFor();
+  await page.locator('[data-list="skills.off"]').getByText("user", { exact: true }).waitFor();
   expect(Math.round(await top())).toBe(Math.round(before));
   expect(await toggle.evaluate(el => el.ownerDocument.activeElement === el)).toBe(true);
   await page.keyboard.press("Space");

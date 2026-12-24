@@ -383,8 +383,8 @@ test("a continued session's exchange marks the break where it was continued", as
   await marker.waitFor();
   // The session's end and the marker sit between turns; each turn's items sit in its section (ADR-0017).
   const items = await page.locator("#exchange > .item, #exchange > .turn .item").allTextContents();
-  const at = items.indexOf("continued");
-  expect(items[at - 1]).toBe("Session ended by user");
+  const at = items.indexOf("Session ended by user · continued");
+  expect(at).toBeGreaterThan(0);
   expect(items.slice(at).join("\n")).toContain("After the break.");
   expect(items.slice(0, at).join("\n")).not.toContain("After the break.");
 }, 30_000);

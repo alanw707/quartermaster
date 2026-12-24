@@ -64,7 +64,7 @@ test("the page opened with the token lists a past session, and opens its exchang
   const row = page.locator(`#sessions tbody tr:has(td:nth-child(2) [data-session-link="${id}"])`);
   await row.waitFor();
   // The provider and unit every cost shares are said once, in the heading.
-  expect(await row.textContent()).toContain("$0.008655");
+  expect(await row.textContent()).toContain("$0.0087");
   expect(await row.textContent()).not.toContain("(anthropic, USD)");
   expect(await page.locator("#sessions th", { hasText: "cost" }).textContent()).toBe("cost (anthropic, USD)");
   // The token does not stay in the address bar.
@@ -152,8 +152,8 @@ test("the inspector opens on a request from the session's request list, with its
   const parts = page.locator("#parts tbody tr:not(.part-breakdown)");
   await parts.first().waitFor();
   expect(await parts.count()).toBe(5);
-  expect(await page.locator("#parts").textContent()).toContain("tool result · Read notes.txt");
-  expect(await page.locator("#parts").textContent()).toContain("model reply → Read notes.txt");
+  expect(await page.locator("#parts").textContent()).toContain("Tool result · Read notes.txt");
+  expect(await page.locator("#parts").textContent()).toContain("Model reply → Read notes.txt");
   expect(await page.locator("#parts").textContent()).toContain("estimated");
   expect(await page.locator("#parts thead th").allTextContents()).toEqual(["#", "part", "≈ saved", "≈ sent", "share", "cache"]);
   expect(await parts.first().locator("td").count()).toBe(6);
@@ -424,9 +424,9 @@ test("a past session's context usage report: per-turn table and bars by category
   expect(await turn.textContent()).toContain("2k · 1.0%");
   expect(await turn.locator(".context").getAttribute("title")).toContain("2,000 tokens sent by request 2");
   expect(await turn.textContent()).toContain("read the notes");
-  expect(await page.locator(".legend").textContent()).toContain("tool results");
+  expect(await page.locator(".legend").textContent()).toContain("Tool results");
   expect(await page.locator(".legend").textContent()).toContain("Base instructions");
-  expect(await page.locator(".legend").textContent()).not.toContain("system prompt (unattributed)");
+  expect(await page.locator(".legend").textContent()).not.toContain("System prompt (unattributed)");
   // The latest context large, and one bar per turn.
   expect(await page.locator("#context-now .context-bar.big").count()).toBe(1);
   expect(await page.locator("#context-now").textContent()).toContain("Context now: 2k of 200k (1.0%)");

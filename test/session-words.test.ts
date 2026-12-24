@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { localTime } from "../ui/format.ts";
+import { localTime, shortFigures } from "../ui/format.ts";
 import { endWords, folderLabels, sharedCostUnit } from "../ui/state/session-words.ts";
 
 /** How the sidebar and the sessions list word a session: its end, its folder's name, its time. */
@@ -39,4 +39,11 @@ test("costs that share a provider and unit say it once, in the heading; mixed on
   expect(sharedCostUnit(["$0.1 (anthropic, USD, counted locally)", "$0.2 (anthropic, USD)"]).unit).toBeUndefined();
   expect(sharedCostUnit(["$0.1 (anthropic, USD) + [3.0 (copilot, credits) = $0.03 (copilot, USD)]", "$0.2 (anthropic, USD)"]).unit).toBeUndefined();
   expect(sharedCostUnit(["no turns"]).unit).toBeUndefined();
+});
+
+test("a cost in a list reads as it does in the chat", () => {
+  expect(shortFigures("$0.000420")).toBe("$0.00042");
+  expect(shortFigures("Total: $0.061800 (anthropic, USD) over 2 sessions")).toBe("Total: $0.062 (anthropic, USD) over 2 sessions");
+  expect(shortFigures("3.000000 (copilot, credits)")).toBe("3 (copilot, credits)");
+  expect(shortFigures("price unknown (gpt-5.1)")).toBe("price unknown (gpt-5.1)");
 });

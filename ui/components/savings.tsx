@@ -34,6 +34,8 @@ export function SavingsLine({ data, session = false }: { data: Report; session?:
   if (!data) return <p class="facts">{data === null ? "Context savings unavailable" : "Estimating context savings…"}</p>;
   const gross = data.preview + data.reference + data.summary;
   const saved = data.retrieval?.net ?? gross;
+  // Nothing saved and nothing missing: said in two words, not as a row of zeros.
+  const none = !gross && !data.missing && !data.retrieval;
   const u = data.usage;
   const input = u ? u.input + u.cached + u.written : 0;
   const used = input + (u?.output ?? 0);
@@ -45,13 +47,13 @@ export function SavingsLine({ data, session = false }: { data: Report; session?:
   const change = (actual: number) => percent(Math.abs(matched) / (actual + matched));
   const reduction = (actual: number) => change(actual) + (matched < 0 ? " more" : "");
   return <details class={session ? "context-savings session-savings" : "context-savings"}>
-    <summary>{session ? "Context savings" : "This request"} · <strong class={!incompleteNet && saved > 0 ? "ok" : undefined}>
+    <summary>{session ? "Context savings" : "This request"} · {none ? <span class="muted">{session ? "none yet" : "nothing saved"}</span> : <><strong class={!incompleteNet && saved > 0 ? "ok" : undefined}>
       {session && comparable && !subset && !data.missing && matched !== 0 &&
         change(input) + (matched > 0 ? " less input · " : " more input · ")}
       {incompleteNet || (data.missing && !saved) ? "Incomplete" : "≈ " + count(Math.abs(saved)) + (saved < 0 ? " extra tokens" : " tokens saved")}
     </strong>{data.requests > 1 && " across " + count(data.requests) + " requests"}
-      {comparable && u && (!session || subset || !matched || data.missing > 0) && <> · ≈ {reduction(used)} {subset ? `on ${u.requests} of ${data.requests} requests` : "overall"}</>}
-      {(data.missing > 0 || subset) && " · partial"}</summary>
+      {comparable && u && matched !== 0 && (!session || subset || data.missing > 0) && <> · ≈ {reduction(used)} {subset ? `on ${u.requests} of ${data.requests} requests` : "overall"}</>}
+      {(data.missing > 0 || subset) && " · partial"}</>}</summary>
     {(session || data.retrieval) && <div class="saving-breakdown">
       {([["Tool previews", data.preview], ["References and repeats", data.reference], ["History summaries", data.summary],
       ] as const).map(([label, amount]) =>

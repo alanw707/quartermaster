@@ -183,10 +183,14 @@ a.new-session:hover { background: light-dark(#2836a6, #2c3560); border-color: li
 .session-menu-trigger { anchor-name: --session-menu; border-bottom: 0; }
 :is(.app-menu-trigger, .session-menu-trigger):hover { color: var(--text); background: var(--surface); }
 :is(#app-menu, #session-menu) { position-anchor: --app-menu; inset: 3rem .5rem auto auto; margin: 0; min-width: 11rem; padding: var(--s-1); border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-side); color: var(--text); box-shadow: 0 6px 20px #0002; }
-#session-menu { position-anchor: --session-menu; max-width: min(26rem, calc(100vw - 1rem)); max-height: 70vh; overflow: auto; overflow-wrap: anywhere; padding: var(--s-2) var(--s-3); font-size: var(--text-sm); }
+#session-menu { position-anchor: --session-menu; box-sizing: border-box; max-width: min(26rem, calc(100vw - 1rem)); max-height: 70vh; overflow: auto; overflow-wrap: anywhere; padding: var(--s-2) var(--s-3); font-size: var(--text-sm); }
 #session-menu p { margin: var(--s-1) 0 0; font-size: var(--text-xs); color: var(--muted); }
 #session-menu .session-actions { margin: 0 calc(-1 * var(--s-2)) var(--s-2); padding-bottom: var(--s-2); border-bottom: 1px solid var(--line); }
-@supports (top: anchor(bottom)) { :is(#app-menu, #session-menu) { top: anchor(bottom); right: anchor(right); } }
+@supports (top: anchor(bottom)) {
+  :is(#app-menu, #session-menu) { top: anchor(bottom); right: anchor(right); }
+  /* Its widest, 26rem, still fits: in a narrow window it leaves its button's edge rather than the window's. */
+  #session-menu { right: max(.5rem, min(anchor(right), 100vw - 26.5rem)); }
+}
 .settings-pages, .settings-pages .settings-sections { display: flex; flex-wrap: wrap; gap: 0 var(--s-1); margin: 0; border: 0; }
 .settings-pages { margin-bottom: var(--s-3); padding-bottom: var(--s-1); border-bottom: 1px solid var(--line); }
 .settings-pages .settings-sections { display: contents; }
@@ -289,7 +293,6 @@ pre { white-space: pre-wrap; word-break: break-word; margin: var(--s-1) 0; font-
 .session-head .facts { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--text-xs); color: var(--muted); }
 .head-details { flex: none; position: relative; font-size: var(--text-xs); }
 .head-details > summary { cursor: pointer; color: var(--muted); list-style: none; }
-.head-details > summary::-webkit-details-marker { display: none; }
 .head-details > summary:hover { color: var(--text); }
 .head-details-body { position: absolute; z-index: 5; top: calc(100% + var(--s-1)); left: 0; width: max-content; max-width: min(36rem, 70vw); background: var(--bg-raised); border: 1px solid var(--raised-line); border-radius: var(--radius); box-shadow: var(--shadow-raised); padding: var(--s-2) var(--s-3); }
 .head-details-body .start-facts { display: block; margin: 0 0 var(--s-1); }
@@ -407,8 +410,7 @@ caption { text-align: left; color: var(--muted); font-size: var(--text-sm); }
 #largest-parts th:nth-child(2) { width: 7.5rem; }
 #largest-parts th:nth-child(3), #largest-parts th:nth-child(4) { width: 5rem; }
 .excerpt { font-family: var(--font-mono); font-size: var(--text-xs); }
-details.largest > summary, details.checks > summary { cursor: pointer; color: var(--muted); font-size: var(--text-sm); }
-details.largest { margin-top: var(--s-3); }
+details.checks > summary { cursor: pointer; color: var(--muted); font-size: var(--text-sm); }
 #requests details.turn { border-top: 1px solid var(--line); }
 #requests details.turn > summary { display: flex; gap: var(--s-2); align-items: baseline; cursor: pointer; padding: var(--s-1) 0; font-size: var(--text-sm); white-space: nowrap; }
 #requests .turn-number { font-weight: 600; }
@@ -442,8 +444,7 @@ td.warning { color: var(--warn); }
 .savings-settings .setting-actions { margin-top: var(--s-2); }
 .savings-flag button.switch { flex: none; min-height: 2rem; }
 .context-savings summary { font-variant-numeric: tabular-nums; }
-.session-savings { padding: var(--s-3); background: var(--bg-raised); border-radius: var(--radius); }
-.session-savings summary { line-height: 1.6; }
+.session-savings { margin-block: 0 var(--s-3); }
 .saving-breakdown > div { display: flex; justify-content: space-between; gap: var(--s-2); margin-top: var(--s-2); font-variant-numeric: tabular-nums; }
 .savings-method { color: var(--muted); font-size: var(--text-sm); }
 .context-savings p { margin-block: var(--s-2); }
@@ -522,9 +523,6 @@ td.warning { color: var(--warn); }
 .card { font-size: var(--text-sm); color: var(--muted); }
 .card > details > summary { cursor: pointer; }
 .card > details > summary, .card > .job-pending { display: flex; gap: var(--s-2); align-items: baseline; white-space: nowrap; min-width: 0; padding: 0.0625rem 0; list-style: none; }
-.card > details > summary::-webkit-details-marker { display: none; }
-.card > details > summary::before { content: "▸" / ""; font-size: var(--text-xs); flex: none; }
-.card > details[open] > summary::before { content: "▾" / ""; }
 .card > details > summary:hover { color: var(--text); }
 .job-polls { margin-inline-start: var(--s-3); }
 .job-polls > summary { cursor: pointer; width: fit-content; }
@@ -574,6 +572,7 @@ table.diff tr.del { background: var(--del-bg); }
 table.diff tr.fold td { color: var(--muted); font-style: italic; }
 
 .item.continued { display: flex; align-items: center; gap: var(--s-3); color: var(--muted); font-size: var(--text-xs); margin: var(--s-2) 0; }
+.item.continued > span { max-width: 80%; text-align: center; }
 .item.continued::before, .item.continued::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
 /* Settings (ticket 12): every value, prompt and rule from the project marked. Its look only; ticket 11 brings its tabs. */
 .settings-folder { margin: var(--s-2) 0; }
@@ -627,7 +626,7 @@ button.memory-open:hover:not(:disabled) { background: none; color: var(--accent)
 .memory-text { white-space: pre-wrap; font-size: var(--text-sm); background: var(--surface); border-radius: var(--radius); padding: var(--s-2) var(--s-3); }
 .memory-form textarea { width: min(100%, 40rem); }
 .item.meta.lookup-added { color: var(--tool); }
-.file-path code { word-break: break-all; }
+.file-path code { overflow-wrap: anywhere; }
 button.small { font-size: var(--text-xs); padding: 0.125rem var(--s-2); }
 .prompt-parts { padding-left: 1.2em; }
 #preview-system, .tool-definition { border: 1px solid var(--line); border-radius: var(--radius); padding: var(--s-2); max-height: 30rem; overflow: auto; }
@@ -771,9 +770,6 @@ dialog.dialog::backdrop { background: light-dark(rgb(0 0 0 / 0.3), rgb(0 0 0 / 0
 :root:not([data-times]) :is(.exchange-content, #exchange) > .turn + .turn { border-top: 1px solid var(--line); margin-top: var(--s-5); padding-top: var(--s-5); }
 .turn > .item.reply { margin-top: var(--s-1); }
 details.worked > summary { list-style: none; cursor: pointer; color: var(--muted); font-size: var(--text-xs); width: fit-content; }
-details.worked > summary::-webkit-details-marker { display: none; }
-details.worked > summary::after { content: "›" / ""; display: inline-block; margin-left: 0.4em; transition: transform 120ms; }
-details.worked[open] > summary::after { transform: rotate(90deg); }
 details.worked > summary:hover { color: var(--text); }
 .worked-items { display: flex; flex-direction: column; gap: .375rem; margin: var(--s-2) 0 var(--s-1); padding-left: var(--s-4); border-left: 2px solid var(--line); }
 /* An inspected turn keeps its reading width and row spacing when it finishes. */
@@ -786,20 +782,15 @@ details.worked > summary:hover { color: var(--text); }
 .worked-items > :is(.item.tool, .job-activity) + .item.thinking { margin-block-start: var(--s-2); }
 /* One line each, as a tool call's: a thought is read by opening it. */
 details.item.thinking > summary { display: flex; gap: var(--s-2); align-items: baseline; min-width: 0; white-space: nowrap; list-style: none; cursor: pointer; }
-details.item.thinking > summary::-webkit-details-marker { display: none; }
-details.item.thinking > summary::before { content: "▸" / ""; flex: none; }
-details.item.thinking[open] > summary::before { content: "▾" / ""; }
 details.item.thinking > summary .about { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 details.item.thinking > summary .thought-label { flex: none; }
 .model-note > summary { cursor: pointer; width: fit-content; display: flex; gap: var(--s-2); align-items: baseline; list-style: none; }
-.model-note > summary::before { content: "▸" / ""; }
-.model-note[open] > summary::before { content: "▾" / ""; }
 .model-note > pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; margin: var(--s-1) 0 0; }
 details.item.thinking > summary:hover { color: inherit; }
 details.item.thinking .markdown { margin-top: var(--s-1); color: var(--muted); font-style: italic; line-height: 1.55; }
 .item.ticker { font-variant-numeric: tabular-nums; }
 .item.thinking .item.ticker { padding: 0; }
-.item.thinking :is(.thought-label, .ticker), .item.thinking.meta, .item.thinking > summary::marker { color: var(--muted); font-weight: 500; }
+.item.thinking :is(.thought-label, .ticker), .item.thinking.meta { color: var(--muted); font-weight: 500; }
 .activity { display: inline-flex; align-items: center; gap: .38em; font-size: var(--text-sm); }
 .activity svg { width: 1.1em; height: 1.1em; align-self: center; }
 @media (prefers-reduced-motion: no-preference) {
@@ -814,7 +805,6 @@ details.item.thinking .markdown { margin-top: var(--s-1); color: var(--muted); f
   }
 }
 @keyframes qm-turn { to { transform: rotate(1turn); } }
-@media (prefers-reduced-motion: reduce) { details.worked > summary::after { transition: none; } }
 
 /* Composer selectors share a target height and a centered chevron. */
 .model-menu { position: relative; min-width: 0; flex: 0 1 auto; }
@@ -1034,7 +1024,6 @@ details.item.thinking .markdown { margin-top: var(--s-1); color: var(--muted); f
 
 /* Live view (critique live#10): a turn's usage among its work is one quiet line; its full account opens under it. */
 .item.meta.usage > summary { width: fit-content; cursor: pointer; list-style: none; font-variant-numeric: tabular-nums; }
-.item.meta.usage > summary::-webkit-details-marker { display: none; }
 .item.meta.usage > summary:hover { color: var(--text); }
 .item.meta.usage > pre { margin: var(--s-1) 0 0; white-space: pre-wrap; }
 
@@ -1137,7 +1126,7 @@ p.not-verified button.link:hover { text-decoration: underline; background: none;
 #sidebar li.workers-of > details > summary { font-weight: 400; font-size: var(--text-xs); color: var(--muted); padding: 0.125rem var(--s-1); }
 #sidebar li.workers-of > details > ul { margin: 0; }
 .session-item.worker .title { font-size: var(--text-xs); }
-.price-coverage { margin: var(--s-2) 0; font-size: var(--text-sm); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.price-coverage { font-size: var(--text-sm); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .price-coverage summary { width: fit-content; max-width: 100%; cursor: pointer; }
 .price-coverage.partial summary { color: var(--warn); }
 .price-coverage p { margin: var(--s-1) 0; }
@@ -1288,7 +1277,8 @@ p.not-verified button.link:hover { text-decoration: underline; background: none;
   .session-head .head-line { flex: 1 1 22rem; }
   .session-head .facts { display: none; }
   .head-details-body { right: 0; left: auto; }
-  .live-layout > .live-foot, .exchange-content { padding-inline: var(--s-3); }
+  /* The answer and the message box keep one left edge. */
+  .live-layout > .live-foot, #live { padding-inline: var(--s-3); }
   .composer-row .segments { max-width: 100%; overflow: auto; }
   .composer-row .model-menu { max-width: calc(100cqw - 3rem); }
 }
@@ -1635,7 +1625,17 @@ button.activity-card:hover, button.team-member:hover { background: var(--surface
 ::placeholder { color: var(--muted); opacity: 1; }
 :where(button, input, textarea, select, summary, a) { scroll-margin: var(--s-3); }
 :where(button, summary) { min-block-size: var(--hit); }
-:where(summary) { cursor: pointer; }
+:where(summary) { cursor: pointer; list-style: none; }
+:where(summary)::-webkit-details-marker { display: none; }
+/* One fold arrow everywhere. "Worked" has its own after the words; a menu, a folder and a turn's figures have none. */
+:where(summary:not(.folder > *, .head-details > *, .worked > *, .working-items > *, .usage > *))::before, .worked > summary::after {
+  content: ""; display: inline-block; flex: none; box-sizing: border-box; width: .4rem; height: .4rem; margin-inline: .1rem .5rem;
+  border: solid; border-width: 0 1.5px 1.5px 0; transform: translateY(-.1rem) rotate(-45deg);
+}
+:where(details[open]) > :where(summary)::before, .worked[open] > summary::after { transform: translateY(-.15rem) rotate(45deg); }
+:is(.card > details, .thinking, .model-note, .turn, .combined-file) > summary::before { margin-inline-end: 0; }
+.worked > summary::after { margin-inline: .5rem .1rem; }
+@media (prefers-reduced-motion: no-preference) { :where(summary)::before, .worked > summary::after { transition: transform .14s ease-out; } }
 :where(button) { min-inline-size: var(--hit); }
 :where(input[type="radio"],input[type="checkbox"]) { accent-color: var(--accent); }
 :where(button, a, summary, select):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -1718,6 +1718,7 @@ button:is(.welcome-action,.changed-value):hover:not(:disabled) { color: var(--ac
 #new-session-form .recent-folders ul { margin: 0; min-width: 0; }
 #new-session-form .recent-folders button { overflow-wrap: anywhere; }
 @container workspace (max-width: 36rem) { #new-session-form .folder-choices { margin-inline-start: 0; } }
+@container workspace (max-width: 24rem) { .pill span { padding-inline: .4rem; } }
 .start-choices .field.choice .hint { grid-column: 1; }
 .start-choices .pill span { line-height: calc(var(--control) - 2 * var(--s-1) - 2px); }
 #settings .settings-sections button:focus-visible { outline-offset: -2px; }
@@ -1759,10 +1760,10 @@ button:is(.welcome-action,.changed-value):hover:not(:disabled) { color: var(--ac
 .usage-overview { display: flex; gap: var(--s-2); flex-wrap: wrap; align-items: baseline; justify-content: space-between; font-variant-numeric: tabular-nums; }
 .usage-overview span { color: var(--muted); }
 .usage-overview strong span { color: var(--text); }
-:is(.output-details, .usage-turns, .archive-requests, .worker-cost-detail, .largest) > summary {
-  padding-block: var(--s-2); line-height: 1.5; color: var(--accent); font-weight: 500;
+:is(.session-savings, .output-details, .usage-turns, .price-coverage, .archive-requests, .worker-cost-detail, .largest) > summary {
+  padding-block: var(--s-2); line-height: 1.5; font-size: var(--text-sm); font-weight: 500;
 }
-.output-details, .usage-turns, .archive-requests, .worker-cost-detail { border-top: 1px solid var(--line); }
+.output-details, .usage-turns, .price-coverage, .archive-requests, .worker-cost-detail, .largest { border-top: 1px solid var(--line); }
 .archive-total { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .past-session .section-head { flex-wrap: wrap; }
 #requests .did a, .record-table td a { display: inline-flex; align-items: center; min-height: 1.5rem; }
@@ -1786,7 +1787,8 @@ button:is(.welcome-action,.changed-value):hover:not(:disabled) { color: var(--ac
   #sessions td { font-size: var(--text-xs); color: var(--muted); border: 0; white-space: normal; padding: 0; min-width: 0; max-width: 100%; overflow-wrap: anywhere; text-align: left; }
   #sessions td:nth-child(2) { order: -2; flex: 1 1 18rem; }
   #sessions td:nth-child(8) { order: -1; color: var(--text); }
-  #sessions td:nth-child(3)::before { content: "From "; }
+  #sessions td:nth-child(3):not(:empty)::before { content: "From "; }
+  #sessions td:empty { display: none; }
   #sessions td:nth-child(6)::before { content: "Turns "; }
   #sessions td:last-child { flex: 1 1 100%; min-width: 0; width: auto; max-width: 100%; direction: ltr; white-space: nowrap; }
   #sessions .record-title { max-width: 100%; color: var(--text); font-size: var(--text-md); }
@@ -1821,17 +1823,12 @@ button:is(.welcome-action,.changed-value):hover:not(:disabled) { color: var(--ac
 .review-details { margin-block-end: var(--s-2); }
 .combined .combined-file { margin-block: var(--s-1); border: 0; }
 .combined-file > summary { min-height: 2.2rem; padding: .25rem .5rem; align-items: center; flex-wrap: wrap; gap: .45rem; border-radius: var(--radius); }
-.combined-file > summary::before { content: ""; display: inline-block; width: .38rem; height: .38rem; border-block-end: 1.5px solid; border-inline-end: 1.5px solid; transform: rotate(-45deg); margin-inline-end: .25rem; }
-.combined-file[open] > summary::before { transform: rotate(45deg); }
 .combined-file > summary code { flex: 1 1 8rem; }
 .combined-file > summary:hover { background: var(--surface-hover); }
 .combined .combined-file.conflict { outline: none; }
 .combined-file.conflict > summary { background: var(--warn-bg); color: var(--warn); }
 .combined-actions button.accept-worker:not(:disabled) { background: var(--accent-soft); color: var(--accent); border-color: transparent; font-weight: 600; }
 .combined-actions button.discard-worker { background: transparent; border-color: transparent; color: var(--bad); }
-@media (prefers-reduced-motion: no-preference) {
-  .combined-file > summary::before { transition: transform .14s ease-out; }
-}
 
 /* Keep the activity row aligned with the composer as controls appear. */
 .live-foot .foot-line { container: turn-status / inline-size; align-items: center; gap: var(--s-1) var(--s-3); padding: var(--s-2) var(--s-1); }
@@ -2018,22 +2015,20 @@ button.open-external:hover {background:var(--accent-soft)}
 .start-modes { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2); margin-bottom:var(--s-3); }
 .start-modes [aria-pressed=true] { color:var(--accent); border-color:var(--accent); }
 #view .home-question { width:100%; max-width:min(100%, var(--column)); box-sizing:border-box; resize:vertical; }
-#view:has(#settings-general, #new-session-form) { padding-top:.25rem; }
-#settings:has(#settings-general) > h2 { margin-block:.25rem; }
-#settings .settings-folder, #settings > .facts, #settings .settings-sections, #settings .settings-search { margin-block:.125rem; }
+#settings .settings-folder, #settings > .facts, #settings .settings-sections, #settings .settings-search { margin-block:var(--s-2); }
 #settings .settings-sections button { padding:.25rem .625rem; }
 #settings:not(:has(#settings-general)) > :is(.settings-folder, .settings-search) { margin-block:var(--s-3); }
 #settings-table td { padding-block:.375rem; }
 @container preferences (min-width: 52rem) {
-  #settings:has(#settings-general) > h2 { float:left; margin:0 1rem 0 0; }
-  #settings > .facts { clear:both; }
-  #settings-general { display:flex; flex-wrap:wrap; align-items:center; gap:.25rem .5rem; }
-  #settings-general > :is(.notice,p,details[open],.settings-sections) { flex-basis:100%; }
-  #settings .settings-search { flex:1 1 12rem; }
+  /* The search and the files behind it share a line; everything else has its own. */
+  #settings-general { display:flex; flex-wrap:wrap; align-items:center; gap:0 var(--s-4); }
+  #settings-general > :not(.settings-search, .config-paths:not([open])) { flex-basis:100%; }
+  #settings .settings-search { flex:0 1 40rem; }
   #settings-table { margin:0; }
 }
 @media (max-height: 720px) {
-  #view:has(#new-session-form) > h2, #new-session-form :is(.field,.start-row), .start-modes { margin-block:.25rem; }
+  #view:has(#new-session-form) { padding-top:var(--s-2); }
+  #new-session-form :is(.field,.start-row), .start-modes { margin-block:var(--s-2); }
   #new-session-form .folder-choices { margin-block:0 .25rem; }
   #new-session-form .recent-folders ul { display:flex; flex-wrap:wrap; gap:.25rem .75rem; }
 }
@@ -2218,8 +2213,8 @@ button.open-external:hover {background:var(--accent-soft)}
 
 /* Watch keeps brass for log numbers and one action at a time: New session on the rail, and Allow when an
    approval waits. Links in the text read as text, underlined; the composer's button is ink. */
-:root[data-design=watch] :is(:where(#view, #drawer) a:not([class], [role]), .activity-link[data-alert], .team-link, .delegate-workers a) { color: var(--text); text-decoration: underline; text-underline-offset: 2px; }
-:root[data-design=watch] :is(:where(#view, #drawer) a:not([class], [role]), .activity-link[data-alert], .team-link, .delegate-workers a):hover { color: var(--accent); }
+:root[data-design=watch] :is(:where(#view, #drawer) a:not([class], [role], .settings-pages a), .activity-link[data-alert], .team-link, .delegate-workers a) { color: var(--text); text-decoration: underline; text-underline-offset: 2px; }
+:root[data-design=watch] :is(:where(#view, #drawer) a:not([class], [role], .settings-pages a), .activity-link[data-alert], .team-link, .delegate-workers a):hover { color: var(--accent); }
 :root[data-design=watch] #view .look-preview-actions button.primary { background: var(--text); border-color: var(--text); color: var(--bg); }
 :root[data-design=watch] .tab.current .tab-title { color: var(--text); }
 :root[data-design=watch] #composer button[type="submit"]:not(:disabled) { background: var(--text); border-color: var(--text); color: var(--bg); }

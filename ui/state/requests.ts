@@ -5,7 +5,7 @@ export const requestsPath = (id: string, n?: number) => `/api/sessions/${encodeU
 export type RequestList = { requests: any[]; turns: { turn: number; message: string | null }[]; limit: { tokens: number | null } };
 
 const PART_LABELS: Record<string, string> = {
-  system_prompt: "system prompt",
+  system_prompt: "System prompt",
   base_instructions: "Base instructions",
   persona: "Persona",
   startup_memory: "Startup memory",
@@ -19,9 +19,11 @@ const PART_LABELS: Record<string, string> = {
   mcp_definitions: "MCP tool definitions",
   mcp_call: "MCP calls",
   mcp_result: "MCP results",
-  tool_definitions: "tool definitions",
-  user_message: "user message",
-  model_reply: "model reply",
-  tool_result: "tool result",
+  tool_definitions: "Tool definitions",
+  user_message: "User message",
+  model_reply: "Model reply",
+  tool_result: "Tool result",
 };
 export const partLabel = (category: string) => PART_LABELS[category] ?? category;
+/** The same inside a sentence. */
+export const partWords = (category: string) => partLabel(category).replace(/^[A-Z](?=[a-z])/, (first) => first.toLowerCase());
