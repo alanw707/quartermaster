@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, readdirSync, realpathSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { qmHome } from "./paths.ts";
 import type { SessionEvent } from "./record.ts";
 
@@ -82,6 +82,17 @@ export function isInside(path: string, folder: string): boolean {
   return p === f || p.startsWith(f + "\\") || p.startsWith(f + "/");
 }
 
+/** `path` with its links followed, as far as it exists: git names a checkout opened through a link by its real folder. */
+function unlinked(path: string): string {
+  let there = native(path);
+  while (!existsSync(there) && dirname(there) !== there) there = dirname(there);
+  try {
+    return join(realpathSync.native(there), relative(there, native(path)));
+  } catch {
+    return native(path);
+  }
+}
+
 /**
  * The git facts of `cwd`: its checkout's top folder, branch and HEAD, and
  * the main checkout when it is a linked worktree (the first entry of
@@ -140,7 +151,8 @@ export async function createWorktree(repoCwd: string, shortId: string, files: re
     throw new GitFailed("The confirmed destination changed before worktree creation.");
   }
   for (const file of files) {
-    if (!isInside(resolve(repoCwd, file), info.root)) {
+    const target = resolve(repoCwd, file);
+    if (!isInside(target, info.root) && !isInside(unlinked(target), unlinked(info.root))) {
       throw new GitFailed(`Write target ${file} is outside the session repository ${info.root}. Start a session in the target repository and delegate there.`);
     }
   }
