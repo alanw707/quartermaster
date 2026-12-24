@@ -426,12 +426,12 @@ export async function connect(provider: ProviderName, modelId: string): Promise<
   try {
     const first = await copilotAccess();
     const listed = (await listCopilotModels()).find((m) => m.id === modelId);
-    if (!listed) {
+    if (!listed || listed.policy === "disabled") {
       throw new GatewayError(`Copilot does not offer the model "${modelId}" to this account. Run: qm models`);
     }
     const contextLimit = listedContextLimit(COPILOT, listed);
     const access: Access = {
-      // Called before every request: the short-lived token is renewed near its expiry.
+      // Renew near expiry.
       key: async (signal) => (await copilotAccess({ signal })).token,
       secrets: () => {
         const credential = getCredential(COPILOT);
