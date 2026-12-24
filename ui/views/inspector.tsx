@@ -13,7 +13,7 @@ import { Link, useLoad } from "../components/common.tsx";
 import { callLine } from "../components/tool-card.tsx";
 import { fillPercent } from "../state/bars.ts";
 
-import { partLabel, requestsPath, type RequestList } from "../state/requests.ts";
+import { instructionLabel, partLabel, requestsPath, type RequestList } from "../state/requests.ts";
 export { partLabel, requestsPath, type RequestList };
 
 /** A call as the record has it, in a few words; a call through the lookup named by the tool it used. */
@@ -492,7 +492,7 @@ export function InspectorView({ id, r, embedded = false }: { id: string; r: any;
                     {p.category === "system_prompt" && !p.breakdown && " (unattributed)"}
                   </Link>
                   {p.change !== "same" && <span class="tag" title={p.change === "new" ? "No previous part at this position" : "Content differs from the previous request"}>{p.change}</span>}
-                  {/* A message part an extension, a skill or memory put there is labelled with its source (ADR-0013). */}
+                  {/* Message attribution (ADR-0013). */}
                   {p.source && <span class="source">{` (${p.source})`}</span>}
                 </td>
                 <SavedCell data={savings} seqs={p.savingsSeqs} />
@@ -504,8 +504,8 @@ export function InspectorView({ id, r, embedded = false }: { id: string; r: any;
             const sections = p.breakdown?.map((section: any) => (
               <tr class="part-breakdown">
                 <td />
-                <td colSpan={2} class="part-name">
-                  {section.category === "instruction_file" ? section.source.split(/[\\/]/).at(-1) : partLabel(section.category)}
+                <td colSpan={2} class="part-name" title={section.source}>
+                  {section.category === "instruction_file" ? instructionLabel(section.source, r.cwd) : partLabel(section.category)}
                   {section.source && <span class="source" title={section.source}>{" \u00B7 " + section.source}</span>}
                 </td>
                 <td class="num">{count(section.estimatedTokens)}</td>

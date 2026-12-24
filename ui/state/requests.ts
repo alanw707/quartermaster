@@ -25,3 +25,15 @@ const PART_LABELS: Record<string, string> = {
   tool_result: "tool result",
 };
 export const partLabel = (category: string) => PART_LABELS[category] ?? category;
+
+/** Folder instructions come from the session folder or one of its ancestors. */
+export function instructionLabel(source: string, cwd?: string): string {
+  const file = source.replaceAll("\\", "/");
+  const name = file.slice(file.lastIndexOf("/") + 1);
+  if (!cwd || !file.includes("/")) return name;
+  const folder = file.slice(0, -name.length);
+  const project = cwd.replaceAll("\\", "/").replace(/\/?$/, "/");
+  if (folder === project) return `${name} · Project`;
+  if (project.startsWith(folder)) return `${name} · Parent (${folder.split("/").at(-2) || "/"})`;
+  return `${name} · Global`;
+}
