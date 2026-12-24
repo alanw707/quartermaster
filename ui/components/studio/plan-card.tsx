@@ -76,6 +76,14 @@ function PlanCard({ plan, text }: { plan: Plan; text: string }) {
     api(route).then(result => { if (current) setPreview(result); }, error => { if (current) setProblem(messageOf(error)); });
     return () => { current = false; };
   }, [route, refused]);
+  // The card is made anew each time its session is shown: where its plan went is the session's to say.
+  const askSent = current && plan.kind === "workers" && session ? endpoint(session.id) + "/delegated" : "";
+  useEffect(() => {
+    if (!askSent) return;
+    let current = true;
+    api(askSent).then(({ target }) => { if (current && target) setSent(target.root); }, () => { /* A start is still refused by the core. */ });
+    return () => { current = false; };
+  }, [askSent]);
   const [saved, setSaved] = useState<"saved" | "exists">();
   // With none set up, "all checks" is no check at all.
   const hasChecks = session?.verdict.value?.checks.length !== 0;

@@ -131,6 +131,11 @@ export async function delegationCheckout(cwd: string) {
   return { root: info.root, branch: info.branch, head: info.head };
 }
 
+/** Whether `head` holds `earlier`: work was only added since. */
+export async function buildsOn(cwd: string, earlier: string, head: string): Promise<boolean> {
+  return earlier === head || (await git(cwd, ["merge-base", "--is-ancestor", earlier, head])).code === 0;
+}
+
 /** The folder Quartermaster's worktrees live in: `<home>/worktrees`. */
 export function worktreesDir(): string {
   return join(qmHome(), "worktrees");

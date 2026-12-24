@@ -78,11 +78,25 @@ test("cross-repo delegation requires target selection and separate acceptance on
     const first = await preview();
     expect(first.planToken).toBeTruthy();
     expect((await post(group + "/accept", first)).status).toBe(409);
+    // Sent once: the source's card says so when shown again, and the core refuses a second send.
+    await page.locator(`#sidebar [data-session="${source}"]`).getByRole("link").first().click();
+    await page.locator(".plan-card").getByText(/^Sent to .*ui-project$/).waitFor();
+    const again = await post(route, { plan: planOf(draft), confirmTarget: await app.json(route) });
+    expect(again.status).toBe(409);
+    expect(await again.text()).toContain("already sent");
+    await page.locator(`#sidebar [data-session="${target}"]`).getByRole("link").first().click();
     const second = await preview();
     git(other, "switch", "-qc", "other");
     expect((await post(group + "/accept", { ...second, confirmTarget: target })).status).toBe(409);
     git(other, "switch", "-q", "main");
     expect(readFileSync(join(other, "shared.txt"), "utf8").trim()).toBe("original");
+    // Rewritten history blocks acceptance; a commit added on the same branch does not.
+    const head = Bun.spawnSync(["git", "-C", other, "rev-parse", "HEAD"]).stdout.toString().trim();
+    const third = await preview();
+    git(other, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "--amend", "--allow-empty", "-m", "rewritten");
+    expect((await post(group + "/accept", { ...third, confirmTarget: target })).status).toBe(409);
+    git(other, "reset", "-q", "--soft", head);
+    git(other, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "added");
     const final = await preview();
     expect((await post(group.replace(target, source) + "/accept", { ...final, confirmTarget: source })).status).toBe(409);
     await page.getByRole("button", { name: "Reports", exact: true }).click();

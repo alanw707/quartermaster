@@ -1,4 +1,4 @@
-import { delegationTarget, delegateTo } from "./delegation-target.ts";
+import { delegatedTo, delegationTarget, delegateTo } from "./delegation-target.ts";
 import { liveChannels } from "./live-channels.ts";
 import { loadSettings } from "../settings.ts";
 import { makesDefaultFolder } from "../project-home.ts";
@@ -42,6 +42,7 @@ import { OBJECTIVES, type Objective, resolveModel, type SwitchReason } from "../
  *
  *   POST /api/sessions starts a folder or worktree session. GET /api/sessions/:id/events streams its snapshot then updates.
  *   GET /api/sessions/:id/delegate-to/:target previews a destination; POST confirms a standalone batch.
+ *   GET /api/sessions/:id/delegated tells where the latest plan was sent, if it was.
  *   POST /api/sessions/:id/messages      send a message: { text?, image? } → 202 { turn: "started" }; 409 while a turn runs
  *   POST /api/sessions/:id/end           end it (`user_exit`) → 200 { id, reason }
  *
@@ -299,6 +300,7 @@ function isHandoffEvent(event: StreamEvent): event is HandoffEvent {
 export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
   const running = (id: string) => runningSession(sessions, id);
   const delegation = "/api/sessions/:id/delegate-to/:target";
+  router.get("/api/sessions/:id/delegated", async ({ params }) => json({ target: await delegatedTo(sessions, running(params.id!)) }));
   router.get(delegation, async ({ params }) => json(await delegationTarget(running(params.id!), running(params.target!))));
   router.post(delegation, async ({ params, request }) => {
     const target = running(params.target!);

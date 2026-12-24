@@ -1,10 +1,11 @@
 import { isAbsolute, relative, resolve } from "node:path";
-import { delegationCheckout, samePath, isInside } from "../workspace.ts";
+import { buildsOn, delegationCheckout, samePath, isInside } from "../workspace.ts";
 import type { DelegationTarget, Plan } from "../studio.ts";
 import { validate } from "../plan-run.ts";
 import type { LiveSession, LiveSessions } from "./live-sessions.ts";
 import type { SessionEvent } from "../record.ts";
 import { ApiError } from "./router.ts";
+import { openRecord } from "./sessions-api.ts";
 
 export async function delegationTarget(source: LiveSession, target: LiveSession): Promise<DelegationTarget> {
   if (source.chatOnly || target.chatOnly || samePath(source.cwd, target.cwd)) throw new ApiError(400, "Choose a different project session.");
@@ -12,8 +13,30 @@ export async function delegationTarget(source: LiveSession, target: LiveSession)
   return { ...repo, sourceId: source.id, sessionId: target.id, permission: target.permissionLevel };
 }
 
+/** Where the source's latest plan went, from its record, so a reopened card or app cannot send it twice. A new message asks for a new plan. */
+export async function delegatedTo(sessions: LiveSessions, source: LiveSession): Promise<{ sessionId: string; root: string } | undefined> {
+  const { events } = await openRecord(source.id, sessions, "history");
+  const last = events.findLast(e => e.type === "desktop_delegated" || (e.type === "user_message" && !e.by));
+  return last?.type === "desktop_delegated" ? { sessionId: String(last.sessionId), root: String(last.root) } : undefined;
+}
+
+/** Sources with a plan on its way, until it is recorded. */
+const sending = new Set<string>();
+
 /** The destination is a developer-selected live session, never a path from a model or template. */
 export async function delegateTo(sessions: LiveSessions, source: LiveSession, target: LiveSession, data: Record<string, unknown>) {
+  if (sending.has(source.id)) throw new ApiError(409, "This plan is already being sent.");
+  sending.add(source.id);
+  try {
+    await send(sessions, source, target, data);
+  } finally {
+    sending.delete(source.id);
+  }
+}
+
+async function send(sessions: LiveSessions, source: LiveSession, target: LiveSession, data: Record<string, unknown>) {
+  const sent = await delegatedTo(sessions, source);
+  if (sent) throw new ApiError(409, `This plan was already sent to ${sent.root}. Continue there.`);
   const dest = await delegationTarget(source, target);
   const confirmed = data.confirmTarget as Partial<DelegationTarget> | undefined;
   if (!confirmed || (Object.keys(dest) as (keyof DelegationTarget)[]).some(key => confirmed[key] !== dest[key])) {
@@ -35,6 +58,7 @@ export async function delegateTo(sessions: LiveSessions, source: LiveSession, ta
       });
     }
     target.startPlan(plan, dest);
+    source.recordBetweenTurns("desktop_delegated", () => ({ sessionId: dest.sessionId, root: dest.root, branch: dest.branch, head: dest.head }));
   } catch (error) {
     throw new ApiError(400, (error as Error).message);
   }
@@ -45,8 +69,9 @@ export async function reviewTarget(events: readonly SessionEvent[], callId: stri
   const target = assignment?.target as DelegationTarget | undefined;
   if (!target) return;
   const current = await delegationCheckout(cwd).catch(error => { throw new ApiError(409, error.message); });
-  if (target.sessionId !== id || target.head !== startHead || current.root !== target.root || current.head !== target.head || current.branch !== target.branch) {
-    throw new ApiError(409, "The target branch or commit changed. Return to the original checkout before accepting.");
+  // Commits added since, such as another worker's accepted changes, are fine: each file is checked again as it is applied.
+  if (target.sessionId !== id || target.head !== startHead || current.root !== target.root || current.branch !== target.branch || !(await buildsOn(cwd, target.head, current.head))) {
+    throw new ApiError(409, "The target branch changed or its history was rewritten. Return to the original branch before accepting.");
   }
-  return target;
+  return { ...target, head: current.head };
 }
