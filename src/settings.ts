@@ -1,10 +1,11 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { DEFAULT_CONTEXT_CAP, DEFAULT_HANDOFF_SETTINGS, type HandoffSettings } from "./handoff-settings.ts";
 import { DEFAULT_MASKING_SETTINGS, type MaskingSettings } from "./context/masking.ts";
 import { DEFAULT_HISTORY_SETTINGS, type HistorySettings } from "./context/summary.ts";
 import { AVAILABLE_SUMMARISERS, SUMMARISER_NAMES, evidenceRule } from "./context/summarisers.ts";
 import { isProvider, PROVIDERS, type ProviderName } from "./providers.ts";
+import { replaceFile } from "./file-update.ts";
 import { jsonFault } from "./json-position.ts";
 import { qmHome } from "./paths.ts";
 import { DEFAULT_PERMISSION_LEVEL, isPermissionLevel, PERMISSION_LEVELS, type PermissionLevel } from "./permissions.ts";
@@ -624,10 +625,8 @@ export function writeSettings(file: string, changes: readonly (readonly [Setting
   for (const [key, value] of changes) changed = applySetting(file, json, key, value) || changed;
   if (!changed) return;
   mkdirSync(dirname(file), { recursive: true });
-  // Through a temporary file and a rename, so a reader never sees half a file.
-  const temporary = `${file}.${process.pid}.tmp`;
-  writeFileSync(temporary, JSON.stringify(json, null, 2) + "\n");
-  renameSync(temporary, file);
+  // Whole or not at all to a reader, and tried again while Windows says one has it open.
+  replaceFile(file, JSON.stringify(json, null, 2) + "\n", 0o666);
 }
 
 /** Sets or clears one key in a parsed config; whether anything changed. */
