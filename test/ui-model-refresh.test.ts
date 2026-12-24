@@ -1,0 +1,75 @@
+import { openSettingsPage } from "./settings-navigation.ts";
+import { expect, test } from "bun:test";
+import { chromium } from "playwright-core";
+import { sandbox, serve, type Served } from "./harness.ts";
+import { startFakeCopilot } from "./fake-copilot.ts";
+
+test("the picker refreshes Copilot approvals on demand and after 15 minutes without switching", async () => {
+  const box = sandbox();
+  const fake = startFakeCopilot();
+  const browser = await chromium.launch({ channel: "msedge" });
+  let core: Served | undefined;
+  try {
+    await box.run(["login", "copilot"], "", fake.env);
+    core = await serve(box, fake.env);
+    const start = (model: string) => core!.api("/api/sessions", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ cwd: box.work, provider: "copilot", model, permissionLevel: "ask" }) });
+    const { id } = await (await start("gpt-4.1")).json() as { id: string };
+    const page = await browser.newPage();
+    page.setDefaultTimeout(6000);
+    await page.clock.setFixedTime(new Date("2026-12-01T01:00Z"));
+    await page.goto(core.open);
+    await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
+    const button = page.locator(".model-button");
+    const menu = page.getByRole("menu", { name: "Model" });
+    const refresh = menu.getByRole("menuitem", { name: "Refresh models", exact: true });
+    const added = menu.locator('[data-model="newly-approved"]');
+    await button.click();
+    await menu.locator('[data-model="gpt-4.1"]').waitFor();
+    const calls = fake.hits("/models").length;
+    await page.keyboard.press("Escape");
+    fake.models.push({ id: "newly-approved", policy: "enabled" });
+    await page.clock.setFixedTime(new Date("2026-12-01T01:14Z"));
+    await button.click();
+    await refresh.waitFor();
+    expect(await added.count()).toBe(0);
+    expect(fake.hits("/models")).toHaveLength(calls);
+    await page.keyboard.press("Escape");
+    await page.clock.setFixedTime(new Date("2026-12-01T01:15Z"));
+    await button.press("ArrowDown");
+    await added.waitFor();
+    expect(fake.hits("/models")).toHaveLength(calls + 1);
+    await page.route("**/api/providers/copilot/models", route => route.fulfill({ status: 502, json: { error: "offline" } }), { times: 1 });
+    await refresh.click();
+    await menu.getByText(/Showing cached models/).waitFor();
+    expect(await added.count()).toBe(1);
+    fake.models.at(-1)!.policy = "disabled";
+    await refresh.click();
+    await added.waitFor({ state: "detached" });
+    expect((await start("newly-approved")).ok).toBe(false);
+    expect(await button.innerText()).toContain("gpt-4.1");
+    await page.keyboard.press("Escape");
+    await openSettingsPage(page, "Providers");
+    const panel = page.locator('#providers [data-provider="copilot"]');
+    await panel.getByRole("button", { name: "Log in again" }).click();
+    await panel.getByText("Logged in to GitHub Copilot.").waitFor({ timeout: 15000 });
+    fake.models.push({ id: "second-account-model", policy: "enabled" });
+    await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
+    await button.click();
+    await menu.locator('[data-model="second-account-model"]').waitFor();
+    await page.keyboard.press("Escape");
+    await openSettingsPage(page, "Providers");
+    await panel.getByRole("button", { name: "Log out" }).click();
+    await panel.getByRole("button", { name: "Yes" }).click();
+    await panel.getByText("Not logged in", { exact: true }).waitFor();
+    await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
+    await button.click();
+    await menu.getByText("No provider is logged in.").waitFor();
+    expect(fake.chat.requests).toHaveLength(0);
+  } finally {
+    await browser.close();
+    await core?.stop();
+    await fake.stop();
+    box.cleanup();
+  }
+}, 30000);

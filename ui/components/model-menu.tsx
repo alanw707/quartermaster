@@ -2,10 +2,10 @@
  * thinking selector support keyboard input. Context windows use radio buttons. */
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { TargetedKeyboardEvent } from "preact";
-import { catalogue, displayedEffort, levelName, loadCatalogue, modelName, PROVIDER_LABEL, shortTokens } from "../state/model-menu.ts";
+import { catalogue, displayedEffort, levelName, loadCatalogue, refreshingModels, modelName, PROVIDER_LABEL, shortTokens } from "../state/model-menu.ts";
 import type { LiveSession, ModelChoice, ModelSwitch } from "../state/sessions.ts";
 
-const ITEMS = '[role="menuitemradio"]:not([aria-disabled="true"])';
+const ITEMS = '[role="menuitemradio"]:not([aria-disabled="true"]), [role="menuitem"]';
 
 function Chevron() {
   return (
@@ -130,6 +130,10 @@ export function ModelMenu({ session }: { session: LiveSession }) {
               onPick={() => pick({ provider: choice.provider, model: choice.model })} />}
           </div>}
           <Models choice={choice} pick={pick} />
+          {catalogue.value && <button type="button" role="menuitem" class="model-item" tabIndex={-1}
+            aria-disabled={refreshingModels.value} onClick={() => void loadCatalogue(true)}>
+            <span class="label">{refreshingModels.value ? "Refreshing…" : "Refresh models"}</span>
+          </button>}
         </div>
       )}
     </div>
@@ -204,17 +208,19 @@ function Models({ choice, pick }: RowProps) {
       <Roles choice={choice} pick={pick} />
       {/* One item is checked: the role in effect when the menu lists it, else the model itself. */}
       {providers.map((group) => (
-        <div role="group" aria-label={PROVIDER_LABEL[group.provider] ?? group.provider} class="model-group">
+        <div key={group.provider} role="group" aria-label={PROVIDER_LABEL[group.provider] ?? group.provider} class="model-group">
           <div class="model-group-name" aria-hidden="true">
             {PROVIDER_LABEL[group.provider] ?? group.provider}
           </div>
-          {group.problem && <p class="model-note">{group.problem}</p>}
+          {group.problem && <p role="status" class="model-note">
+            {group.models.length > 0 && "Showing cached models. "}{group.problem}
+          </p>}
           {group.models.map((model) => {
             const onRole = (choice.roles ?? []).some((each) => each.role === choice.role);
             const current = choice.auto === undefined && !onRole && group.provider === choice.provider && model.id === choice.model;
             const top = model.contextWindows.at(-1);
             return (
-              <Item
+              <Item key={model.id}
                 checked={current}
                 label={model.name}
                 id={model.id}

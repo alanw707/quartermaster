@@ -1,9 +1,4 @@
-/**
- * The composer's model menu (ADR-0018): every model of every provider the
- * developer is logged in to, with each one's thinking levels and context
- * windows (`GET /api/providers/:name/models`), loaded once for the page and
- * again when asked.
- */
+/** Shared by all composer menus. Refresh on demand, never by polling. */
 import { signal } from "@preact/signals";
 import { api } from "../api.ts";
 import { messageOf } from "../format.ts";
@@ -15,32 +10,55 @@ export type ProviderModels = { provider: string; models: MenuModel[]; problem?: 
 
 /** The providers logged in to and their models; undefined until loaded. */
 export const catalogue = signal<ProviderModels[] | undefined>(undefined);
+export const refreshingModels = signal(false);
+const FRESH_MS = 15 * 60_000;
+let loadedAt = -Infinity;
 let loading: Promise<void> | undefined;
 
-/** Load the catalogue (once; `again` to read it afresh, after a login). */
-export function loadCatalogue(again = false): Promise<void> {
-  if (loading && !again) return loading;
-  loading = (async () => {
-    let providers: { name: string; loggedIn: boolean }[] = [];
-    try {
-      providers = (await api("/api/providers")).providers;
-    } catch (error) {
-      catalogue.value = [{ provider: "providers", models: [], problem: messageOf(error) }];
-      return;
+/** Never reuse another account's entries or accept its late response. */
+export function invalidateCatalogue(): void {
+  loading = undefined;
+  loadedAt = -Infinity;
+  catalogue.value = undefined;
+  refreshingModels.value = false;
+}
+
+export function loadCatalogue(force = false): Promise<void> {
+  if (loading) return loading;
+  if (!force && Date.now() - loadedAt < FRESH_MS) return Promise.resolve();
+  const previous = catalogue.peek() ?? [];
+  refreshingModels.value = true;
+  const request = fetchCatalogue(previous, force).then(next => {
+    if (loading !== request) return;
+    loadedAt = next.some(group => group.problem) ? -Infinity : Date.now();
+    catalogue.value = next;
+  }).finally(() => {
+    if (loading === request) {
+      loading = undefined;
+      refreshingModels.value = false;
     }
-    catalogue.value = await Promise.all(
-      providers
-        .filter((p) => p.loggedIn)
-        .map(async ({ name }): Promise<ProviderModels> => {
-          try {
-            return { provider: name, models: (await api(`/api/providers/${encodeURIComponent(name)}/models`)).models };
-          } catch (error) {
-            return { provider: name, models: [], problem: messageOf(error) };
-          }
-        }),
-    );
-  })();
-  return loading;
+  });
+  loading = request;
+  return request;
+}
+
+async function fetchCatalogue(previous: ProviderModels[], force: boolean): Promise<ProviderModels[]> {
+  let providers: { name: string; loggedIn: boolean }[];
+  try {
+    providers = (await api("/api/providers")).providers;
+  } catch (error) {
+    return [...previous.filter(p => p.provider !== "providers"), { provider: "providers", models: [], problem: messageOf(error) }];
+  }
+  return Promise.all(providers.filter(p => p.loggedIn).map(async ({ name: provider }) => {
+    const cached = previous.find(p => p.provider === provider);
+    if (cached && !cached.problem && !force && provider !== "copilot") return cached;
+    try {
+      const { models } = await api(`/api/providers/${encodeURIComponent(provider)}/models`);
+      return { provider, models };
+    } catch (error) {
+      return { provider, models: cached?.models ?? [], problem: messageOf(error) };
+    }
+  }));
 }
 
 /** A provider's name as the menu shows it. */
