@@ -28,7 +28,9 @@ export type Plan = {
   tokenLimit?: number;
   steps: Step[];
 };
+export type DelegationTarget = { sourceId: string; sessionId: string; root: string; branch: string; head: string; permission: string };
 export type Progress = {
+  target?: DelegationTarget;
   id: string;
   plan: Plan;
   status: "running" | "paused" | "blocked" | "approval" | "complete" | "stopped";

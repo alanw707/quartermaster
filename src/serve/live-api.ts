@@ -1,3 +1,4 @@
+import { delegationTarget, delegateTo } from "./delegation-target.ts";
 import { liveChannels } from "./live-channels.ts";
 import { loadSettings } from "../settings.ts";
 import { makesDefaultFolder } from "../project-home.ts";
@@ -39,17 +40,8 @@ import { OBJECTIVES, type Objective, resolveModel, type SwitchReason } from "../
 /**
  * Running sessions (ticket 04):
  *
- *   POST /api/sessions                   start one: { provider, model, cwd, permissionLevel, thinking?, contextWindow?, workIn? } → 201 { id, record, session };
- *                                        `thinking` and `contextWindow` as for a switch (below), checked the same way;
- *                                        `workIn` "folder" or "worktree" (default determined by active writers): a new worktree of cwd's repository,
- *                                        on a branch of its own, that the session works in (ticket 07, workspace-api.ts);
- *                                        400 for a worktree outside git
- *   GET  /api/sessions/:id/events        its event stream, newline-delimited JSON: first `{ type: "stream_opened", session, exchange, replying }`
- *                                        (the exchange so far, from the record),
- *                                        then each `StreamEvent` from now on (nothing is replayed), ending with `session_ended`;
- *                                        each runner event the app shows as a line also carries `cli: { out, err }`, what `qm run`
- *                                        prints for it (`cliText`); the streaming and card events (`QUIET`) do not.
- *                                        `turn_usage` carries `text`, the usage lines alone
+ *   POST /api/sessions starts a folder or worktree session. GET /api/sessions/:id/events streams its snapshot then updates.
+ *   GET /api/sessions/:id/delegate-to/:target previews a destination; POST confirms a standalone batch.
  *   POST /api/sessions/:id/messages      send a message: { text?, image? } → 202 { turn: "started" }; 409 while a turn runs
  *   POST /api/sessions/:id/end           end it (`user_exit`) → 200 { id, reason }
  *
@@ -306,6 +298,13 @@ function isHandoffEvent(event: StreamEvent): event is HandoffEvent {
 
 export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
   const running = (id: string) => runningSession(sessions, id);
+  const delegation = "/api/sessions/:id/delegate-to/:target";
+  router.get(delegation, async ({ params }) => json(await delegationTarget(running(params.id!), running(params.target!))));
+  router.post(delegation, async ({ params, request }) => {
+    const target = running(params.target!);
+    await delegateTo(sessions, running(params.id!), target, await body(request));
+    return json({ id: target.id }, 202);
+  });
   router.get("/api/templates", () => json(library()));
   router.get("/api/sessions/:id/templates", ({ params }) => {
     const live = running(params.id!);
