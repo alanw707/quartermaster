@@ -52,6 +52,10 @@ test.each([
   [String.raw`C:\work\app.ts`, [String.raw`C:\work\app.ts`]],
   [String.raw`"\\server\my files\app.ts"`, [String.raw`\\server\my files\app.ts`]],
   ['"a \\" b"', ['a " b']],
+  [String.raw`"C:\my dir\\" next`, ["C:\\my dir\\", "next"]],
+  [String.raw`"C:\\dir\\" next`, ["C:\\\\dir\\", "next"]],
+  [String.raw`a\\ b`, ["a\\", "b"]],
+  ["C:\\work\\", ["C:\\work\\"]],
   ["'a \\ b'", ["a \\ b"]],
   ['"unclosed thing', ["unclosed thing"]],
 ])("parseArguments(%p) is %p", (text, expected) => {
