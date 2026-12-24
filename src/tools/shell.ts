@@ -1,5 +1,5 @@
 import { ActionsRetries } from "./actions-retries.ts";
-import { Type } from "@mariozechner/pi-ai";
+import { Type, type Static } from "@mariozechner/pi-ai";
 import type { ShellName } from "../settings.ts";
 import type { ToolContext, UndescribedTool } from "./context.ts";
 import { findGitBash } from "./git-bash.ts";
@@ -90,7 +90,8 @@ function parametersFor(shell: ShellChoice) {
   return Type.Object({
     command: Type.String({ description: shell.name === "bash" ? "The bash command to run." : "The PowerShell command to run." }),
     // For the developer, not read here (ADR-0034): the app shows it in place of the command, which is a click away.
-    summary: Type.Optional(Type.String({ description: "Always give this: what the command does, for the developer, in 3 to 8 plain words, such as \"Run the tests\"." })),
+    // Required of the model, which otherwise often leaves it out; a call without one still runs (`prepareArguments`).
+    summary: Type.String({ description: "What this is for, for the developer, in 3 to 8 plain words, such as \"Run the tests\"." }),
     timeout: Type.Optional(
       Type.Number({
         description: `Seconds the command may run before it is stopped. Default ${DEFAULT_SHELL_TIMEOUT}, at most ${MAX_SHELL_TIMEOUT}. Give more for a long build or test run.`,
@@ -174,6 +175,8 @@ export function shellTool(context: ToolContext, shell: ShellChoice, timing: Shel
     name: "shell",
     label: "Shell",
     parameters: parametersFor(shell),
+    // Never a reason not to run: a call that leaves its summary out is shown by its command (command-words.ts).
+    prepareArguments: (args) => (typeof args === "object" && args !== null && typeof (args as { summary?: unknown }).summary !== "string" ? { ...args, summary: "" } : args) as Static<ReturnType<typeof parametersFor>>,
     async execute(_id, { command, summary, timeout }, signal, onUpdate) {
       if (signal?.aborted) throw new Error("The command was interrupted before it started.");
       retries.check(command);

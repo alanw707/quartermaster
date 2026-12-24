@@ -1,5 +1,6 @@
 /** How the page writes figures the core sends. */
 
+import { commandWords, statements } from "../src/command-words.ts";
 import { asOp } from "../src/tools/file-op.ts";
 
 /** A whole number with separators, as the command line prints it. */
@@ -39,36 +40,6 @@ export function shownCall(call: { name: string; inner?: string; arguments?: unkn
 const REDIRECTED = /(?:^|[^=\-\d])(?:\*|1)?>>?\s*[^\s>&|]|\|\s*(?:Out-File|Set-Content|Add-Content)\b/i;
 export const redirectsOutput = (command: string) => REDIRECTED.test(command);
 
-/** A command split into its statements at `;`, `&&`, `||` and line breaks, outside quotes. */
-function statements(command: string): string[] {
-  const out: string[] = [];
-  let current = "";
-  let quote: string | undefined;
-  for (let i = 0; i < command.length; i++) {
-    const ch = command[i]!;
-    if (quote) {
-      current += ch;
-      if (ch === quote) quote = undefined;
-      continue;
-    }
-    if (ch === "'" || ch === '"') {
-      quote = ch;
-      current += ch;
-      continue;
-    }
-    const pair = command.slice(i, i + 2);
-    if (pair === "&&" || pair === "||" || ch === ";" || ch === "\n") {
-      out.push(current);
-      current = "";
-      if (pair === "&&" || pair === "||") i++;
-      continue;
-    }
-    current += ch;
-  }
-  out.push(current);
-  return out.map((statement) => statement.trim()).filter((statement) => statement !== "");
-}
-
 /** Statements that set things up rather than do the work: a variable set, a folder changed, the exit. */
 const SETUP = /^(?:\$[\w:]+\s*=|cd\b|set-location\b|pushd\b|exit\b)/i;
 /** Statements that only print something back, worth naming only when nothing else runs. */
@@ -103,6 +74,12 @@ export function shellSummary(name: string, args: unknown): string | undefined {
   if (typeof given !== "string") return undefined;
   const line = given.replace(/\s+/g, " ").trim().replace(/\.$/, "");
   return line.length > SUMMARY_CHARS ? line.slice(0, SUMMARY_CHARS).trimEnd() + "…" : line || undefined;
+}
+
+/** What a shell call does, in words: the model's when it gave them, else read from the command; undefined for a command that says it best itself. */
+export function shellWords(name: string, args: unknown): string | undefined {
+  const command = name === "shell" ? (args as { command?: unknown } | undefined)?.command : undefined;
+  return shellSummary(name, args) ?? (typeof command === "string" ? commandWords(command) : undefined);
 }
 
 /** A token figure short enough for a table cell: 940, 12.3k, 142k, 1.2M. The exact figure goes in a title. */

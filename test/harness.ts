@@ -93,7 +93,9 @@ export function ageRunningMarks(home: string, byMs = 60_000): void {
  * folder. `taskkill /T` kills a tree in no fixed order, which let qm record
  * the result of a shell killed a moment before it. On Windows the children
  * are found after the kill by the parent id they keep, counting only those
- * started after their parent (a stale parent id can name a reused pid).
+ * started after their parent (a stale parent id can name a reused pid). They are
+ * looked for before the kill as well: the shell host ends by itself once qm has
+ * gone, and what it had started could then not be traced to qm.
  */
 export async function crashProcess(child: { pid: number; exited: Promise<number> }): Promise<void> {
   if (process.platform !== "win32") {
@@ -110,15 +112,19 @@ $born = @{}
 $self = Get-CimInstance Win32_Process -Filter "ProcessId = $root" -Property ProcessId,CreationDate
 if (-not $self) { exit 0 }
 $born[[int]$root] = $self.CreationDate
+function Find-Children {
+  do {
+    $added = 0
+    foreach ($p in Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate) {
+      $id = [int]$p.ProcessId; $parent = [int]$p.ParentProcessId
+      if (-not $born.ContainsKey($id) -and $born.ContainsKey($parent) -and $p.CreationDate -ge $born[$parent]) { $born[$id] = $p.CreationDate; $added++ }
+    }
+  } while ($added)
+}
+Find-Children
 Stop-Process -Id $root -Force
 Wait-Process -Id $root -Timeout 10
-do {
-  $added = 0
-  foreach ($p in Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate) {
-    $id = [int]$p.ProcessId; $parent = [int]$p.ParentProcessId
-    if (-not $born.ContainsKey($id) -and $born.ContainsKey($parent) -and $p.CreationDate -ge $born[$parent]) { $born[$id] = $p.CreationDate; $added++ }
-  }
-} while ($added)
+Find-Children
 $rest = @($born.Keys | Where-Object { $_ -ne $root })
 if ($rest.Count) { Stop-Process -Id $rest -Force; Wait-Process -Id $rest -Timeout 10 }
 exit 0

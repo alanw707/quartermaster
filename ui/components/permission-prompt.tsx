@@ -52,7 +52,7 @@ export function PermissionPrompt({ prompt, waiting, answer }: { prompt: Prompt; 
   // Focus lands on a decision. Give it context without reading the entire patch aloud.
   const description = (prompt.worker ? `Worker ${prompt.worker.job} asks. ` : "") + heading;
   return (
-    <div class={`item meta prompt${prompt.worker ? " from-worker" : ""}`} data-tool={prompt.name} {...(prompt.worker ? { "data-worker": prompt.worker.id } : {})}>
+    <div role="group" aria-label={description} class={`item meta prompt${prompt.worker ? " from-worker" : ""}`} data-tool={prompt.name} {...(prompt.worker ? { "data-worker": prompt.worker.id } : {})}>
       {prompt.worker && (
         <p class="worker-asks">{`Worker ${prompt.worker.job} asks:`}</p>
       )}

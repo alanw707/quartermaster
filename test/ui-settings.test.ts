@@ -64,7 +64,7 @@ async function openSettings(section: string, env: Record<string, string> = {}): 
   await page.goto(core.open);
   await openSettingsPage(page, "Settings");
   await page.locator("h2", { hasText: "Settings" }).waitFor();
-  await page.getByLabel("Project folder").fill(box.work);
+  await page.getByLabel("Project folder", { exact: true }).fill(box.work);
   await page.getByRole("button", { name: "Load", exact: true }).click();
   // Load checks the folder first (#109): pick a section once it is in effect.
   await page.locator(".settings-folder [role=status]", { hasText: "Project loaded" }).waitFor();
@@ -128,14 +128,14 @@ test("changing a setting writes its file and shows its new source", async () => 
   expect(JSON.parse(readFileSync(userConfig(), "utf8"))).toEqual({ zebra: "kept", handoff: { autoContinue: false } });
 
   // The project's: the project file is made, and the value is marked as the project's.
-  await row("handoff.autoContinueLimit").getByLabel("Value for handoff.autoContinueLimit").fill("7");
-  await row("handoff.autoContinueLimit").getByLabel("Layer for handoff.autoContinueLimit").selectOption("project");
+  await row("handoff.autoContinueLimit").getByLabel("Automatic handoff limit", { exact: true }).fill("7");
+  await row("handoff.autoContinueLimit").getByLabel("Where Automatic handoff limit is saved").selectOption("project");
   await row("handoff.autoContinueLimit").getByRole("button", { name: "Set" }).click();
   await row("handoff.autoContinueLimit").locator(".source.project").waitFor();
   expect(readFileSync(projectConfig(), "utf8")).toBe('{\n  "handoff": {\n    "autoContinueLimit": 7\n  }\n}\n');
 
   // A wrong value is refused with the reason, and the file is unchanged.
-  await row("handoff.autoContinueLimit").getByLabel("Value for handoff.autoContinueLimit").fill("0");
+  await row("handoff.autoContinueLimit").getByLabel("Automatic handoff limit", { exact: true }).fill("0");
   await row("handoff.autoContinueLimit").getByRole("button", { name: "Set" }).click();
   await row("handoff.autoContinueLimit").getByRole("alert").getByText("is not a whole number above zero").waitFor();
   expect(JSON.parse(readFileSync(projectConfig(), "utf8"))).toEqual({ handoff: { autoContinueLimit: 7 } });
@@ -155,7 +155,7 @@ test("changing a setting writes its file and shows its new source", async () => 
 test("a choice saves as it is made, the last of several quick ones wins, and a refused one goes back", async () => {
   await openSettings("General");
   const thinking = row("thinking");
-  const select = thinking.getByLabel("Value for thinking");
+  const select = thinking.getByLabel("Thinking level", { exact: true });
   let sent = 0;
   await page.route("**/api/config", async route => { if (route.request().method() === "POST") { sent++; await Bun.sleep(300); } await route.continue(); });
   for (const level of ["low", "medium", "high"]) await select.selectOption(JSON.stringify(level));
@@ -294,13 +294,13 @@ test("General fits narrow and wide panes, keeps edits through search and shows t
   }
   await page.getByLabel("Show settings").selectOption("Everyday");
   const graphics = row("desktop.graphics");
-  const select = graphics.getByLabel("Value for desktop.graphics");
+  const select = graphics.getByLabel("Reply rendering", { exact: true });
   expect(await select.inputValue()).toBe('"smooth"');
   expect(await graphics.locator(".change-layer").count()).toBe(0);
   expect(await row("models.auto").locator(".change-layer").count()).toBe(0);
   await expectSettingsFit(page);
   await page.setViewportSize({ width: 360, height: 820 });
-  const model = row("model").getByLabel("Value for model");
+  const model = row("model").getByLabel("Default model", { exact: true });
   await model.fill("an unsaved draft");
   await search.fill("something-not-here");
   await page.getByText("No matching settings.", { exact: false }).waitFor();

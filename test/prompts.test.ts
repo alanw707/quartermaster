@@ -111,6 +111,8 @@ test("default requests include the persona, operating rules and current environm
   // The shell tool has since gained a timeout, in its parameters and its description, head and tail (milestone seven), and a summary (ADR-0034): taken out, it is the old one.
   expect(Object.keys(oldTools[3].input_schema.properties)).toEqual(["command", "summary", "timeout", "head", "tail"]);
   delete oldTools[3].input_schema.properties.summary;
+  expect(oldTools[3].input_schema.required).toEqual(["command", "summary"]);
+  oldTools[3].input_schema.required = ["command"];
   delete oldTools[3].input_schema.properties.head;
   delete oldTools[3].input_schema.properties.tail;
   // And read a range (milestone seven, ticket 06).

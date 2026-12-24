@@ -86,7 +86,7 @@ test("each tasks call's card says how far along the list is and what is being wo
   await composer().fill("rename the widget");
   await composer().press("Enter");
   await page.locator("#live").getByText("Renaming").waitFor();
-  expect(await cards().nth(0).locator(".subject").textContent()).toBe("1 of 3 done · Rename it");
+  expect(await cards().nth(0).locator("summary .does").textContent()).toBe("1 of 3 done · Rename it");
   await page.keyboard.press("Control+o");
   await cards().nth(0).locator("details > :not(summary)").first().waitFor();
   expect(await itemsOf(0)).toEqual(["done Find the widget", "in progress Rename it", "pending Run the tests"]);
@@ -102,7 +102,7 @@ test("each tasks call's card says how far along the list is and what is being wo
   await page.locator("#live").getByText("All done.").waitFor();
   await page.locator("#live details.worked > summary").last().click();
   expect(await cards().count()).toBe(2);
-  expect(await cards().nth(1).locator(".subject").textContent()).toBe("3 of 3 done");
+  expect(await cards().nth(1).locator("summary .does").textContent()).toBe("3 of 3 done");
   // One line each: the list is a click away, and not in the page until then (milestone six).
   expect(await cards().nth(1).locator(".task").count()).toBe(0);
   await cards().nth(1).locator("summary").first().click();

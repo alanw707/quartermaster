@@ -96,7 +96,7 @@ async function fit() {
   });
 }
 
-test("four everyday rows fit at 1024 × 640 beside the Tools panel and at 125% zoom, with no control clipped or shrunk", async () => {
+test("four everyday rows fit at 1024 × 640 beside the Tools panel and up to 175% zoom, with no control clipped or shrunk", async () => {
   await open(1440, 900);
   await conversation(4);
   const wide = await fit();
@@ -106,6 +106,8 @@ test("four everyday rows fit at 1024 × 640 beside the Tools panel and at 125% z
     { name: "split panes", width: 1024, height: 640, tools: true },
     { name: "chat only", width: 1024, height: 640, tools: false },
     { name: "125% zoom", width: 1024, height: 640, zoom: 1.25, tools: false },
+    { name: "150% zoom", width: 1024, height: 640, zoom: 1.5, tools: false },
+    { name: "175% zoom", width: 1024, height: 640, zoom: 1.75, tools: false },
   ];
   const seen: unknown[] = [];
   for (const c of cases) {

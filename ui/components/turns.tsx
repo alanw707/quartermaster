@@ -265,6 +265,7 @@ function Ticker({ since, label, doing, doingSince }: { since: number; label: str
  * line (as a tool card says what it did), opened to read the summary. A provider that sends it
  * encrypted gives no summary, so there is nothing to open. `since`: thinking now, timed as it goes.
  */
+const LONG_THOUGHT_MS = 10_000;
 export function Thinking({ text, ms, since }: { text: string; ms?: number; since?: number }) {
   if (ms === undefined && since !== undefined) {
     return (
@@ -280,8 +281,9 @@ export function Thinking({ text, ms, since }: { text: string; ms?: number; since
   return (
     <details class="item thinking">
       <summary>
-        <span class="thought-label">{label}</span>
-        {about && <span class="about" title={about}>{` · ${about}`}</span>}
+        {/* What it was about says more than how long it took: that is told only of a long one. */}
+        {about && <span class="about" title={about}>{about}</span>}
+        {(!about || (ms ?? 0) >= LONG_THOUGHT_MS) && <span class="thought-label">{label}</span>}
       </summary>
       <Markdown text={text} />
     </details>

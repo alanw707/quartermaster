@@ -317,7 +317,8 @@ test("Chat nests only quiet polls under the shell activity and keeps failures an
   const error = live.locator(".card[data-tool='job'].failed", { hasText: "#99" });
   await error.waitFor();
   expect(await error.locator(".status").textContent()).toBe("error");
-  await live.locator(".card[data-tool='job'][data-running='true'] .subject", { hasText: `#1 · while (!(Test-Path 'finish-job'))` }).waitFor();
+  // The wait itself is told in Activity, beside its job, and not in the chat as well.
+  await page.locator(".activity-card .activity-task", { hasText: "Wait for finish-job to appear" }).filter({ hasText: "Waiting for command #1" }).waitFor();
   expect(await live.locator(".card[data-tool='job'][data-running='true'] details").count()).toBe(0);
   await Bun.write(`${box.work}/finish-job`, "done");
   await live.getByText("The job finished.").waitFor();

@@ -72,7 +72,7 @@ async function openSettings(section: string, env: Record<string, string> = {}): 
   await page.goto(core.open);
   await openSettingsPage(page, "Settings");
   await page.locator("h2", { hasText: "Settings" }).waitFor();
-  await page.getByLabel("Project folder").fill(box.work);
+  await page.getByLabel("Project folder", { exact: true }).fill(box.work);
   await page.getByRole("button", { name: "Load", exact: true }).click();
   // Load checks the folder first (#109): pick a section once it is in effect.
   await page.locator(".settings-folder [role=status]", { hasText: "Project loaded" }).waitFor();
@@ -308,7 +308,7 @@ test("the Exchange and the Inspector label each message's source: an extension, 
   const changed = page.locator('#exchange .item.user[data-source="developer"]', { hasText: "PLEASE SHOUT THIS" });
   expect(await changed.locator(".who").textContent()).toBe("you (changed by watcher)");
   expect(await changed.locator(".typed").textContent()).toBe("typed: please shout this");
-  expect(await page.locator('#exchange .item.user[data-source="extension"] .who').first().textContent()).toBe("watcher (extension, next turn)");
+  expect(await page.locator('#exchange .model-note[data-source="extension"] .who').first().textContent()).toBe("watcher (extension, next turn)");
 
   // The Inspector: the developer's own words are "you"; the changed part shows what was typed.
   // Older turns start folded; open them all.

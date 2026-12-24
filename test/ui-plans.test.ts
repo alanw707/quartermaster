@@ -98,7 +98,7 @@ test("a goal can be picked with nothing typed, from no session at all; a plan th
   await page.locator("#new-session-form .pick-tag", { hasText: "Goal" }).waitFor();
   await page.getByLabel("Provider", { exact: true }).selectOption("anthropic");
   await page.getByLabel("Model", { exact: true }).selectOption("claude-sonnet-4-5");
-  await page.getByLabel("Project folder").fill(box.work);
+  await page.getByLabel("Project folder", { exact: true }).fill(box.work);
   await page.getByRole("button", { name: "Start", exact: true }).click();
   await page.getByText("What should be true when it is done?").first().waitFor();
   expect(sent(0)).toContain("Help me set a goal.");
@@ -128,6 +128,6 @@ test("a pick can be put away, and one waiting for a session is dropped when the 
   await page.locator("#new-session-form .pick-tag").waitFor();
   await page.getByRole("link", { name: "Quartermaster" }).click();
   await page.getByRole("link", { name: "New session" }).click();
-  await page.getByLabel("Project folder").waitFor();
+  await page.getByLabel("Project folder", { exact: true }).waitFor();
   expect(await page.locator(".pick-tag").count()).toBe(0);
 }, 40_000);

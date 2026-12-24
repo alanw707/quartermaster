@@ -14,7 +14,7 @@
  */
 import type { BackgroundJob } from "../../src/job-display.ts";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { approxTokens, count, describeCommand, redirectsOutput, shellSummary } from "../format.ts";
+import { approxTokens, count, describeCommand, redirectsOutput, shellWords } from "../format.ts";
 import { autoCollapseOutput, details, isDetailsKey, resetDetails, toggleDetails } from "../state/details.ts";
 import { failed as failedCall, foundNothing, shellOutput } from "../state/exploration.ts";
 import { changesNothing, noChangeWords } from "../state/no-change.ts";
@@ -189,7 +189,7 @@ function subject(name: string, args: Args): string | undefined {
 export const callFailed = (name: string, args: unknown, result: ToolResult | undefined) =>
   failedCall(name, argsOf(args), result) || (name === "job" && (result?.backgroundJob?.exitCode ?? 0) !== 0);
 
-export const callSubject = (name: string, args: unknown) => shellSummary(name, args) ?? subject(name, argsOf(args));
+export const callSubject = (name: string, args: unknown) => shellWords(name, args) ?? subject(name, argsOf(args));
 
 /**
  * A finished call in a few words, as its card's line reads: "Read notes.txt",
@@ -340,19 +340,21 @@ export function ToolCard({
   const a = argsOf(args);
   const id = name === "job" ? result?.backgroundJob?.id ?? jobId(a) : undefined;
   // With task marks on, the mark names the job, so the subject need not say its number again.
-  const about = id === undefined ? subject(name, a) : showMarks.value ? jobSubject || "background job" : `#${id}${jobSubject ? ` · ${jobSubject}` : ""}`;
+  const [open, onToggle] = useOpen();
+  const list = name === "tasks" ? tasksOf(a) : undefined;
+  // Open, the plan's items say what is being worked on; its heading need not as well.
+  const about = list && open ? progress(list) : id === undefined ? subject(name, a) : showMarks.value ? jobSubject || "background job" : `#${id}${jobSubject ? ` · ${jobSubject}` : ""}`;
   // The task mark the user chose in Appearance (#121): a background command keeps its job number wherever it shows.
   const mark = name === "shell" && result?.backgroundJob && !result.isError ? result.backgroundJob.id : id;
   const command = name === "shell" ? str(a.command) : undefined;
-  // In the model's words when it gave them; the command itself is on hover and inside.
-  const does = shellSummary(name, a);
+  // In words, the model's when it gave them; the command itself is on hover and inside.
+  const does = shellWords(name, a);
   const more = command !== undefined && !does ? describeCommand(command).more : 0;
   const state = status(name, a, previous, result, running, asking);
   const stage: Stage = result ? "done" : running ? "running" : "asked";
   const failed = callFailed(name, a, result);
   const skillVerb = failed ? "Failed to load skill" : { done: "Used skill", running: "Using skill", asked: "Use skill" }[stage];
   const dim = foundNothing(name, a, result);
-  const [open, onToggle] = useOpen();
   // Keep only previews the user actually saw. Reopening history should not
   // mount a scrolling box for every command in a long session.
   const streamed = useRef(false);
@@ -365,12 +367,14 @@ export function ToolCard({
     {mark !== undefined && <TaskMark n={mark} />}
     {does ? <span class="does" title={command}>{does}</span> : <span class="tool-name">{skillName ? skillVerb : name === "job" && a.stop === true ? stage === "running" ? "Stopping job" : "Stop job" : verb(name, previous, stage)}</span>}
     {!does && (skillName || about !== undefined) && (
-      <code class="subject" title={command ?? about}>
+      // A job and a plan are told in words; anything else by its path, pattern or command.
+      name === "job" || name === "tasks" ? <span class="does">{about}</span> : <code class="subject" title={command ?? about}>
         {skillName ?? about}
       </code>
     )}
     {more > 0 && <span class="more">{`+${more} more`}</span>}
-    {state && <span class="status">{state}</span>}
+    {/* A command that went well needs no word for it; one that did not says how it ended. */}
+    {state && <span class={`status${state === "exit 0" ? " went-well" : ""}`}>{state}</span>}
   </>;
   return (
     <div class={`item tool card${failed ? " failed" : ""}${dim ? " dim" : ""}`} data-tool={name} data-skill={skillName ? "true" : undefined} data-running={running && !result ? "true" : undefined}>
@@ -378,7 +382,8 @@ export function ToolCard({
       {name === "job" && !result ? <div class="job-pending">{heading}</div> : <details open={open} onToggle={onToggle}>
         <summary>{heading}</summary>
         {open && name !== "job" && <Body name={name} args={a} previous={previous} result={result} />}
-        {open && result && <FullOutput result={result} />}
+        {/* The plan is all there is to a task list's result. */}
+        {open && result && (name !== "tasks" || result.isError) && <FullOutput result={result} />}
       </details>}
       {tail && <LiveTail command={str(a.command) ?? ""} live={retained ?? live} />}
       {name === "delegate" && callId && currentSessionId.value && <DelegateWorkers chief={currentSessionId.value} callId={callId} />}

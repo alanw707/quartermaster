@@ -12,7 +12,7 @@ function scriptOf(stdin: string | undefined): string {
 
 async function runPowerShell(command: string): Promise<{ text: string; exitCode: unknown }> {
   const tool = shellTool({ cwd: process.cwd() }, chooseShell("powershell")!);
-  const result = await tool.execute("call", { command }, undefined);
+  const result = await tool.execute("call", { summary: "", command }, undefined);
   const text = result.content[0]!.type === "text" ? result.content[0]!.text : "";
   return { text, exitCode: (result.details as { exitCode?: unknown }).exitCode };
 }
@@ -36,7 +36,7 @@ test("every PowerShell command is streamed on stdin, including short commands", 
 test("the shell tool executes long PowerShell stdin with the same output and exit code", async () => {
   const tool = shellTool({ cwd: process.cwd() }, chooseShell("powershell")!);
   const command = "# long\n".repeat(500) + "Write-Output 'héllo'; [Console]::Error.WriteLine('warning'); exit 7";
-  const result = await tool.execute("call", { command }, undefined);
+  const result = await tool.execute("call", { summary: "", command }, undefined);
   const text = result.content[0]!.type === "text" ? result.content[0]!.text : "";
   expect(text).toStartWith("Exit code: 7");
   expect(text).toContain("héllo");
@@ -46,7 +46,7 @@ test("the shell tool executes long PowerShell stdin with the same output and exi
 test("long PowerShell stdin preserves command-not-found exit failure", async () => {
   const tool = shellTool({ cwd: process.cwd() }, chooseShell("powershell")!);
   const command = "# long\n".repeat(500) + "qm-command-that-does-not-exist";
-  const result = await tool.execute("call", { command }, undefined);
+  const result = await tool.execute("call", { summary: "", command }, undefined);
   expect(result.details).toMatchObject({ exitCode: 1 });
   const text = result.content[0]!.type === "text" ? result.content[0]!.text : "";
   expect(text).toContain("not recognized");

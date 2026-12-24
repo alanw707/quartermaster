@@ -276,7 +276,9 @@ export function reduceLiveEvent(state: LiveState, event: LiveWireEvent, now: num
         item: { kind: "user", text: event.text, image: event.image, images: event.images, delivery: event.delivery, ...(event.by ? { by: event.by, label: `${event.by} (extension, ${{ steer: "steer", followUp: "follow-up", nextTurn: "next turn" }[event.delivery as "steer" | "followUp" | "nextTurn"]})` } : {}) },
       });
       break;
+    // Shown once, in the turn it goes with (`message_delivered`).
     case "message_waiting":
+      break;
     case "input_handled":
       line("meta", cliLine(event));
       break;

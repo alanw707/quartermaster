@@ -212,8 +212,8 @@ test("Queue waits but Steer reaches the model while the original shell is still 
   expect(lastUserText(1)).not.toContain("afterwards");
   expect(lastUserText(2)).toContain("afterwards");
   const activity = page.getByRole("button", { name: /^Activity · 1 active/ });
-  expect(await activity.innerText()).toContain("0 workers · 1 command");
-  expect(await activity.innerText()).toContain("echo watching");
+  expect(await activity.innerText()).toMatch(/^1 command$/m);
+  expect(await activity.innerText()).toContain("Wait 20 seconds");
   await activity.press("Enter");
   await page.locator(".team-map").getByText("Background command #1").waitFor({ timeout: 10_000 });
   expect(await page.locator(".activity-card").count()).toBe(0);
@@ -235,7 +235,7 @@ test("the chief responds before a delegated worker finishes and receives its rep
   expect(lastUserText(2)).toContain("prioritize search");
   const activity = page.getByRole("button", { name: /^Activity · 1 active/ });
   expect(await activity.count()).toBe(1);
-  expect(await activity.innerText()).toContain("1 worker · 0 commands");
+  expect(await activity.innerText()).toMatch(/^1 worker$/m);
   expect(await activity.innerText()).toContain("Review the index");
   fake.release();
   await page.locator("#live").getByText("I have the report.").waitFor({ timeout: 6000 });

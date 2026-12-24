@@ -35,9 +35,9 @@ function alive(pid: number): boolean {
 }
 
 test("activity summaries use the purpose of a whole script, even when its first line is not useful", () => {
-  expect(jobPurpose("$env:QM_CLI = 'qm.exe'\nbun run typecheck && bun test test/ui-composer.test.ts")).toBe("Typecheck and tests");
-  expect(jobPurpose("bun run build:app")).toBe("Desktop app build");
-  expect(jobPurpose("@'\nawait desktopFixtures(box).launch()\n'@ | bun -")).toBe("Desktop app smoke test");
+  expect(jobPurpose("$env:QM_CLI = 'qm.exe'\nbun run typecheck && bun test test/ui-composer.test.ts")).toBe("Run the tests");
+  expect(jobPurpose("bun run build:app")).toBe("Build the project");
+  expect(jobPurpose("bun test; git push --force")).toBe("Push the commits");
   expect(jobPurpose("echo arbitrary")).toBe("Shell task");
 });
 
@@ -46,7 +46,7 @@ test("a background command is named by the summary its call gave, else by what t
   const run = { startedAt: Date.now(), exited: Promise.resolve(0), kill: () => {} };
   jobs.adopt({ ...run, command: "bun test", summary: " Run the\n tests " });
   jobs.adopt({ ...run, command: "bun test", summary: " " });
-  expect(jobs.snapshot().map((job) => job.purpose)).toEqual(["Run the tests", "Test run"]);
+  expect(jobs.snapshot().map((job) => job.purpose)).toEqual(["Run the tests", "Run the tests"]);
 });
 
 test("a command past its timeout keeps running as a job; job with wait returns its exit code and the output since", async () => {
@@ -55,7 +55,7 @@ test("a command past its timeout keeps running as a job; job with wait returns i
   const job = jobTool(jobs);
 
   const started = Date.now();
-  const result = await run.execute("call", { command: "'one'; Start-Sleep 10; 'two'; exit 3", timeout: 5 }, undefined);
+  const result = await run.execute("call", { summary: "", command: "'one'; Start-Sleep 10; 'two'; exit 3", timeout: 5 }, undefined);
   // Back at the timeout, not at the command's end, and not as an error. The
   // allowance includes PowerShell startup while every command is streamed on stdin.
   expect(Date.now() - started).toBeLessThan(9000);
@@ -83,7 +83,7 @@ test("a wait shorter than the command comes back with it still running; stop end
   const jobs = new Jobs();
   const run = shellTool({ cwd: process.cwd() }, shell, {}, jobs);
   const job = jobTool(jobs);
-  await run.execute("call", { command: "Start-Sleep 60", timeout: 5 }, undefined);
+  await run.execute("call", { summary: "", command: "Start-Sleep 60", timeout: 5 }, undefined);
 
   const started = Date.now();
   const waited = await job.execute("call", { id: 1, wait: 1 }, undefined);
@@ -125,7 +125,7 @@ test("a job there is none of is an error that lists the jobs there are", async (
   expect(none.message).toBe("There is no job 7. There are no jobs.");
 
   const run = shellTool({ cwd: process.cwd() }, shell, {}, jobs);
-  await run.execute("call", { command: "Start-Sleep 60", timeout: 1 }, undefined);
+  await run.execute("call", { summary: "", command: "Start-Sleep 60", timeout: 1 }, undefined);
   const other = await job.execute("call", { id: 7 }, undefined).catch((error) => error);
   expect(other.message).toMatch(/^There is no job 7\. Jobs: 1 \(still running after \d+ s\)\.$/);
   jobs.stopAll();
@@ -138,13 +138,13 @@ test("a fifth timeout stops the command and says why; ending the session kills e
   const command = "$PID; Start-Sleep 120";
   const pids: number[] = [];
   for (let n = 1; n <= MAX_JOBS; n++) {
-    const result = await run.execute("call", { command, timeout: 20 }, undefined);
+    const result = await run.execute("call", { summary: "", command, timeout: 20 }, undefined);
     expect(text(result)).toContain(`runs on as job ${n}.`);
     pids.push(Number(text(result).match(/\n(\d+)\n/)![1]));
   }
   expect(pids.every(alive)).toBe(true);
 
-  const fifth = await run.execute("call", { command, timeout: 20 }, undefined).catch((error) => error);
+  const fifth = await run.execute("call", { summary: "", command, timeout: 20 }, undefined).catch((error) => error);
   expect(fifth).toBeInstanceOf(Error);
   expect(fifth.message).toContain("Shell exited; descendant status unknown.");
   expect(fifth.message).toContain(`It could not run on as a job: ${MAX_JOBS} jobs are already running. Stop one, or wait for one to end.`);
@@ -159,7 +159,7 @@ test("a fifth timeout stops the command and says why; ending the session kills e
 
 test("without jobs, as in a session from before them, a timed-out command is stopped as it always was", async () => {
   const run = shellTool({ cwd: process.cwd() }, shell);
-  const failure = await run.execute("call", { command: "Start-Sleep 60", timeout: 1 }, undefined).catch((error) => error);
+  const failure = await run.execute("call", { summary: "", command: "Start-Sleep 60", timeout: 1 }, undefined).catch((error) => error);
   expect(failure.message).toContain("Shell exited; descendant status unknown. If it needs longer");
   expect(failure.message).not.toContain("job");
 }, 30_000);
@@ -225,7 +225,7 @@ test("steering releases both waits and preserves the original process and its ou
   const job = jobTool(jobs);
   // A steer releases the waits open when it comes.
   const waits = () => (jobs as unknown as { wake: Set<unknown> }).wake.size;
-  const shellResult = run.execute("call", { command: "Start-Sleep 3; 'still here'", timeout: 30 }, undefined);
+  const shellResult = run.execute("call", { summary: "", command: "Start-Sleep 3; 'still here'", timeout: 30 }, undefined);
   await eventually("the shell to wait on its command", () => waits() > 0);
   jobs.steer(true);
   expect((await shellResult).details).toEqual({ job: 1 });
@@ -244,7 +244,7 @@ test("a slow foreground command moves to a tracked job without a steer", async (
   const seen: boolean[] = [];
   jobs.onChange = statuses => seen.push(statuses[0]!.endedAt !== undefined);
   const run = shellTool({ cwd: process.cwd() }, shell, {}, jobs);
-  const result = await run.execute("call", { command: "Start-Sleep 1", timeout: 30 }, undefined);
+  const result = await run.execute("call", { summary: "", command: "Start-Sleep 1", timeout: 30 }, undefined);
   expect(result.details).toEqual({ job: 1 });
   await jobTool(jobs).execute("finish", { id: 1, wait: 30 }, undefined);
   expect(seen).toEqual([false, true]);
@@ -259,7 +259,7 @@ test("foreground stop is bounded and never promises an unobserved exit", async (
       spawn: () => ({ pid: 1, stdout: new Response("partial").body!, stderr: new Response("").body!, exited: new Promise<number>(() => {}) }),
       stop: () => { stops++; throw new Error("could not stop"); },
     });
-    const result = run.execute("call", { command: "fixture" }, controller.signal);
+    const result = run.execute("call", { summary: "", command: "fixture" }, controller.signal);
     if (abort) controller.abort();
     const failure = await result.catch(error => error);
     expect(stops).toBe(1);
@@ -272,7 +272,7 @@ test("lost foreground exit keeps partial output", async () => {
   const run = shellTool({ cwd: process.cwd() }, shell, {
     spawn: () => ({ pid: 1, stdout: new Response("partial").body!, stderr: new Response("").body!, exited: Promise.reject(new Error("lost exit")) }),
   });
-  const failure = await run.execute("call", { command: "fixture" }, undefined).catch(error => error);
+  const failure = await run.execute("call", { summary: "", command: "fixture" }, undefined).catch(error => error);
   expect(failure.message).toContain("partial");
   expect(failure.message).toContain("lost exit");
 });
@@ -349,7 +349,7 @@ test("an interrupted foreground command blocks removal until its exit is observe
     spawn: () => ({ pid: 1, stdout: new Response("").body!, stderr: new Response("").body!, exited: exit.promise }),
     stop: () => false,
   }, jobs);
-  const result = run.execute("call", { command: "fixture" }, controller.signal);
+  const result = run.execute("call", { summary: "", command: "fixture" }, controller.signal);
   controller.abort();
   await expect(result).rejects.toThrow("exit not confirmed");
   finish();

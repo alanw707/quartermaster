@@ -122,11 +122,14 @@ export function ActivityCard({ session }: { session: LiveSession }) {
   // Keep the two visible tasks until each finishes.
   const candidates = [...project, ...workers.slice(0, 1), ...commands.slice(0, 1), ...workers.slice(1), ...commands.slice(1)];
   const retained = visible.current.flatMap(key => candidates.find(t => t.key === key) ?? []);
-  const tasks = [...retained, ...candidates.filter(t => !visible.current.includes(t.key))].slice(0, 2);
+  const ordered = [...retained, ...candidates.filter(t => !visible.current.includes(t.key))];
+  // The one the reply waits on is always among them: the conversation leaves it to be told here.
+  const awaited = ordered.findIndex(t => t.waiting && t.key.startsWith("job-"));
+  const tasks = awaited > 1 ? [ordered[0]!, ordered[awaited]!] : ordered.slice(0, 2);
   visible.current = tasks.map(t => t.key);
   return <button type="button" class="activity-card team-strip" onClick={openDetails}>
     <span class="activity-heading"><Beacon active={active} /><strong>Activity · {total} active</strong></span>
-    <span class="activity-counts">{agents.length} {agents.length === 1 ? "worker" : "workers"} · {jobs.length} {jobs.length === 1 ? "command" : "commands"}{checks && " · checks"}</span>
+    <span class="activity-counts">{[agents.length && `${agents.length} ${agents.length === 1 ? "worker" : "workers"}`, jobs.length && `${jobs.length} ${jobs.length === 1 ? "command" : "commands"}`, checks && "checks"].filter(Boolean).join(" · ")}</span>
     <span class="activity-tasks">{tasks.map(task => <span class="activity-task" key={task.key} data-task={task.key} data-executing={active && !task.waiting ? "" : undefined}>
       <span class="activity-label" title={task.label}>{task.mark !== undefined && <TaskMark n={task.mark} />}{task.label}</span>
       <small title={task.detail}>{task.start !== undefined && <><Elapsed start={task.start}/> · </>}{task.detail}</small>

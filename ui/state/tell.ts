@@ -32,8 +32,11 @@ export function startTelling(): void {
     if (event.type === "permission_asked") announce(`${of(sentence(event.description))}${shown ? " Press Enter in the message box to go to it." : ""}`, true);
     else if (event.type === "budget_asked") announce(of(`Budget reached. Work has stopped for your answer.${shown ? " Press Enter in the message box to go to it." : ""}`), true);
     else if (event.type === "turn_started" && shown) announce("Working.");
-    // A goal's own question is told as the goal's, just below.
-    else if (event.type === "turn_ended" && now.run?.status !== "blocked") announce(turnWords({ ...event, ...lastWords(session) }, name));
+    else if (event.type === "turn_ended") {
+      const words = lastWords(session);
+      // A goal's question is told as the goal's, once the run says it waits.
+      if (!(now.run && words.reply?.trimStart().startsWith("BLOCKED:"))) announce(turnWords({ ...event, ...words }, name));
+    }
     const run = runWords(before.run, now.run);
     if (run) announce(of(run.text), run.urgent);
     if (shown && now.queue.length > before.queue.length) announce(now.queue.at(-1)?.kind === "steer" ? "Sent to the running work." : "Queued for after this reply.");

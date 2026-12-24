@@ -47,7 +47,7 @@ import { sandbox } from "./harness.ts";
  * up what its files cannot tell without the developer setting anything up. The set measures 5,823: 5,850.
  *
  * Raised again for the shell tool's `summary` (ADR-0034): 154 characters, about 38 tokens a request, so the
- * app can say what a command does and not only show it. The set measures 5,977: 6,000.
+ * app can say what a command does and not only show it. The set measures 5,964: 6,000.
  */
 const BUDGET = 6_000;
 
@@ -124,16 +124,16 @@ test("in a TypeScript folder the Resident Tools, the code tools with them, stay 
  * tools in a sentence or two (`prompts/tools/short/`), schemas unchanged; `file` sends one `file` tool in place of
  * read, write and edit. Measured when written, in a folder without memory or TypeScript:
  *
- *   default  5,977 characters (read, write and edit 1,283)
- *   short    5,370 (read, write and edit 1,179): 607 fewer, about 152 tokens a request
- *   file     5,772 (file 1,078): 205 fewer, about 51 tokens a request
+ *   default  5,964 characters (read, write and edit 1,283)
+ *   short    5,357 (read, write and edit 1,179): 607 fewer, about 152 tokens a request
+ *   file     5,759 (file 1,078): 205 fewer, about 51 tokens a request
  *
  * Pinned exactly, so a change to an arm's definitions is a change to the comparison, made on purpose.
  */
 const ARMS = {
-  default: { size: 5_977, names: ["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "web_search", "delegate"] },
-  short: { size: 5_370, names: ["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "web_search", "delegate"] },
-  file: { size: 5_772, names: ["file", "shell", "grep", "find", "ls", "job", "tasks", "web_search", "delegate"] },
+  default: { size: 5_964, names: ["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "web_search", "delegate"] },
+  short: { size: 5_357, names: ["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "web_search", "delegate"] },
+  file: { size: 5_759, names: ["file", "shell", "grep", "find", "ls", "job", "tasks", "web_search", "delegate"] },
 } as const;
 
 for (const [arm, { size, names }] of Object.entries(ARMS)) {

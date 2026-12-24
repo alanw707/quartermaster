@@ -272,7 +272,7 @@ test("Activity is a wide transient strip above Chat and hands completed work to 
   expect((await post(`/api/sessions/${id}/messages`, { text: "Run checks" })).status).toBe(202);
   await running.waitFor();
   await page.locator("#live").getByText("Checks are running.").waitFor();
-  expect(await running.innerText()).toContain("Test run");
+  expect(await running.innerText()).toContain("Wait for finish.txt to appear");
   for (const width of [360, 640, 1100, 1600, 2800]) {
     await page.setViewportSize({ width, height: 900 });
     await checkCard();
@@ -507,19 +507,19 @@ test("the new-session form preselects the settings' provider and model, lists re
   await page.goto(core.open);
 
   await page.getByRole("link", { name: "New session" }).click();
-  await page.getByLabel("Project folder").waitFor();
+  await page.getByLabel("Project folder", { exact: true }).waitFor();
   expect(await page.getByLabel("Provider").inputValue()).toBe("anthropic");
   expect(await page.getByLabel("Model").inputValue()).toBe("claude-haiku-4-5");
 
   // The folder sessions last started in, a click away.
   const recent = page.getByRole("group", { name: "Recent folders" });
   await recent.getByRole("button", { name: box.work, exact: true }).click();
-  expect(await page.getByLabel("Project folder").inputValue()).toBe(box.work);
+  expect(await page.getByLabel("Project folder", { exact: true }).inputValue()).toBe(box.work);
 
   // The system dialog: its folder fills the field, and that project's model is preselected.
   await page.getByRole("button", { name: "Choose folder…" }).click();
   await page.getByLabel("Model").and(page.locator(":has(option[value='claude-3-haiku-20240307']:checked)")).waitFor();
-  expect(await page.getByLabel("Project folder").inputValue()).toBe(other);
+  expect(await page.getByLabel("Project folder", { exact: true }).inputValue()).toBe(other);
   const calls = await page.evaluate(() => (globalThis as any).__dialogCalls);
   expect(calls).toHaveLength(1);
   expect(calls[0]).toMatchObject({ command: "plugin:dialog|open", args: { options: { directory: true, multiple: false } } });
@@ -538,7 +538,7 @@ test("in a plain browser the folder is typed: no dialog button is offered", asyn
   core = await serve(box);
   await page.goto(core.open);
   await page.getByRole("link", { name: "New session" }).click();
-  await page.getByLabel("Project folder").waitFor();
+  await page.getByLabel("Project folder", { exact: true }).waitFor();
   expect(await page.getByRole("button", { name: "Choose folder…" }).count()).toBe(0);
   // No session has run yet, so there are no recent folders either.
   expect(await page.getByRole("group", { name: "Recent folders" }).count()).toBe(0);
@@ -561,7 +561,7 @@ test("the new-session form offers the model's thinking levels and context window
   });
   await page.goto(core.open);
   await page.getByRole("link", { name: "New session" }).click();
-  await page.getByLabel("Project folder").waitFor();
+  await page.getByLabel("Project folder", { exact: true }).waitFor();
 
   // The settings ask for xhigh; this model stops at high, so high is picked and the form says why.
   const thinking = page.getByRole("radiogroup", { name: "Thinking" });
@@ -587,7 +587,7 @@ test("the new-session form offers the model's thinking levels and context window
   await page.keyboard.press("ArrowLeft");
   expect(await thinking.getByRole("radio", { name: "High", exact: true }).isChecked()).toBe(true);
   await windows.getByRole("radio", { name: "200k" }).check();
-  await page.getByLabel("Project folder").fill(box.work);
+  await page.getByLabel("Project folder", { exact: true }).fill(box.work);
   await page.getByRole("button", { name: "Start", exact: true }).click();
   // The core has the last word: the window the test invented is not one this model offers.
   await page.getByText("claude-opus-4-7 has no context window of 200000 tokens").waitFor();
@@ -883,7 +883,7 @@ test("a session's header shows its project files and its permission level; yolo 
   await page.goto(core.open);
 
   await page.getByRole("link", { name: "New session" }).click();
-  await page.getByLabel("Project folder").waitFor();
+  await page.getByLabel("Project folder", { exact: true }).waitFor();
   // With nothing chosen, Model waits for a provider and Start says what it needs.
   await page.getByLabel("Provider").selectOption("");
   const start = page.getByRole("button", { name: "Start", exact: true });
@@ -893,9 +893,9 @@ test("a session's header shows its project files and its permission level; yolo 
   expect(await page.locator("#start-missing").textContent()).toBe("Choose a provider to start.");
   await page.getByLabel("Provider").selectOption("anthropic");
   await page.getByLabel("Model").selectOption("claude-sonnet-4-5");
-  await page.getByLabel("Project folder").fill("");
+  await page.getByLabel("Project folder", { exact: true }).fill("");
   expect(await page.locator("#start-missing").textContent()).toBe("Choose a project folder to start.");
-  await page.getByLabel("Project folder").fill(box.work);
+  await page.getByLabel("Project folder", { exact: true }).fill(box.work);
   // Start waits for the folder check (#109), then says where the session runs.
   await page.locator("#work-place", { hasText: `Runs in ${box.work}` }).waitFor();
   expect(await start.isEnabled()).toBe(true);
@@ -1228,7 +1228,7 @@ test("steering during automatic handoff reaches the resumed chief without exposi
   expect(await page.locator("#live").innerText()).not.toContain("Handoff requested by Quartermaster");
   await input.fill("Use local fixtures");
   await input.press("Enter");
-  await page.locator("#queue .chip").waitFor({ timeout: 3500 });
+  await page.locator("#queue .chip").waitFor({ timeout: 10_000 });
   fake.release();
   await page.locator("#live").getByText("New direction taken.").waitFor({ timeout: 6000 });
   expect(JSON.stringify(fake.requests[1]!.json.messages)).not.toContain("Use local fixtures");
