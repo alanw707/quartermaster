@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
-import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
+import { eventually, sandbox, serve, type Sandbox, type Served } from "./harness.ts";
 
 /**
  * #121: the main screens from the narrowest supported window to a wide one. Nothing readable or
@@ -92,8 +92,13 @@ test("the answer starts at the message box's edge, and the session menu stays in
   await page.locator(".working-line.last").waitFor();
   for (const width of [320, 512, 1024, 1280]) {
     await page.setViewportSize({ width, height: 640 });
-    const left = async (selector: string) => Math.round((await page.locator(selector).last().boundingBox())!.x);
-    expect({ width, left: await left(".turn .item.reply") }).toEqual({ width, left: await left(".composer-box") });
+    // Both edges read in one go, once the page has settled at its new size.
+    const edges = () => page.evaluate(`[".turn .item.reply", ".composer-box"].map((each) => Math.round([...document.querySelectorAll(each)].at(-1).getBoundingClientRect().x))`) as Promise<number[]>;
+    let last: number[] = [];
+    await eventually(`the answer at the message box's edge at ${width} px`, async () => {
+      const [before, now] = [last, (last = await edges())];
+      return now[0] === now[1] && before.join() === now.join();
+    }, { timeout: 5000 });
     await page.getByRole("button", { name: "Session menu" }).click();
     const menuBox = (await page.locator("#session-menu").boundingBox())!;
     expect(menuBox.x).toBeGreaterThanOrEqual(0);
