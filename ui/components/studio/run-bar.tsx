@@ -4,7 +4,7 @@ import { useEffect, useState } from "preact/hooks";
 import { pickLabel, type PlanPick } from "../../../src/plan-draft.ts";
 import { goalBudget, runStatus, type Progress } from "../../../src/studio.ts";
 import { post } from "../../api.ts";
-import { messageOf } from "../../format.ts";
+import { messageOf, tokens } from "../../format.ts";
 import { currentSessionId, route } from "../../state/route.ts";
 import { openSessions, type LiveSession } from "../../state/sessions.ts";
 import { pendingPick } from "../../state/plan-pick.ts";
@@ -95,8 +95,8 @@ export function RunBar({ session }: { session: LiveSession }) {
           {describe(r)}
         </span>
       </button>
-      <span class="run-count">
-        {r.plan.kind === "goal" ? `${(r.tokensUsed ?? 0).toLocaleString("en-US")}/${goalBudget(r.plan).toLocaleString("en-US")} tokens` : `${r.used}/${r.plan.requests} requests`}
+      <span class="run-count" title={r.plan.kind === "goal" ? `${(r.tokensUsed ?? 0).toLocaleString("en-US")} of ${goalBudget(r.plan).toLocaleString("en-US")} tokens` : undefined}>
+        {r.plan.kind === "goal" ? `${tokens(r.tokensUsed ?? 0)} of ${tokens(goalBudget(r.plan))} tokens` : `${r.used}/${r.plan.requests} requests`}
       </span>
       <button type="button" onClick={() => show(session.id, "progress")}>
         {r.call ? "Reports" : r.status === "paused" && r.plan.kind === "goal" ? "Review & resume" : "Progress"}

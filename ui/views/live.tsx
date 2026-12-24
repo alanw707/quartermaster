@@ -326,9 +326,12 @@ function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void
   const { calls, runs, pending, asking } = useCalls(session);
   // Each entry's row is made once and kept while what it shows is the same, so
   // a turn whose rows are all unchanged is not drawn again (`Turns`).
-  const rows = entries.map((entry, n) => {
+  const jobs = new Set(session.backgroundJobs.value.filter(job => job.endedAt === undefined).map(job => job.id));
+  const rows = entries.flatMap((entry, n) => {
     const item = entry.kind === "exchange" ? entry.item : entry.kind === "tool" ? entry : undefined;
     const callId: string | undefined = item?.toolCallId;
+    // A wait on a running job is told in Activity, beside the job itself; here it is told once it says something.
+    if (callId !== undefined && !calls.results.has(callId) && !asking.has(callId) && item?.name === "job" && item.arguments?.stop !== true && jobs.has(Number(item.arguments?.id)) && runs(entry, n)) return [];
     const facts: RowFacts = {
       result: callId === undefined ? undefined : calls.results.get(callId),
       origin: callId === undefined ? undefined : calls.jobOrigins.get(callId),

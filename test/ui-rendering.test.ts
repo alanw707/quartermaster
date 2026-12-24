@@ -208,7 +208,7 @@ test("a finished turn folds its work into one 'Worked for' line between the mess
   expect(await card.locator(".subject").textContent()).toBe("notes.txt");
   const thinking = worked.locator("details.thinking");
   // Its line says what it was about: the summary's first line.
-  expect(await thinking.locator("summary").textContent()).toMatch(/^Thought for \d+s · The notes are in notes.txt.$/);
+  expect(await thinking.locator("summary").textContent()).toBe("The notes are in notes.txt.");
   // The thinking opens to its summary.
   const thought = thinking.locator(".markdown");
   expect(await thought.isVisible()).toBe(false);

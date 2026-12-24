@@ -155,6 +155,17 @@ export const DELIVERY = { steer: "steer", followUp: "queued", nextTurn: "next tu
 export function ExchangeItem({ item, results, result = results?.get(item.toolCallId), live, running, asking, jobSubject }: { item: any; results?: ReadonlyMap<string, ToolResult>; result?: ToolResult; live?: string; running?: boolean; asking?: boolean; jobSubject?: string }) {
   switch (item.kind) {
     case "user":
+      // An extension's or memory's note to the model is no part of the talk: a quiet line, its words a click away.
+      if (item.by || item.source === "extension" || item.source === "memory") {
+        const label = item.label ?? item.by ?? "";
+        return (
+          <details class="item meta model-note" data-source={item.source ?? "extension"}>
+            <summary>{`Note to the model from ${label.replace(/ \(.*\)$/, "")}`}</summary>
+            <Who text={label} />
+            <pre>{String(item.text ?? "")}</pre>
+          </details>
+        );
+      }
       // A message Quartermaster wrote (the Handoff drafting instruction) carries its own label.
       return (
         // `source` (ticket 11): whose words these are; live items the record has not given one are the developer's.

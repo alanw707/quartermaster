@@ -29,7 +29,7 @@ export function TaskItems({ tasks }: { tasks: readonly Task[] }) {
     <ol class="tasks">
       {tasks.map((task, n) => (
         <li key={n} class={`task ${task.status}`}>
-          <span class="task-status">{WORDS[task.status]}</span> <span class="task-content">{task.content}</span>
+          <span class="task-status"><span class="spoken">{WORDS[task.status]}</span></span> <span class="task-content">{task.content}</span>
         </li>
       ))}
     </ol>

@@ -15,6 +15,7 @@
   --text-xs: 0.875rem;  /* 14px: role labels, timestamps, chips, table headers, hints */
   --text-sm: 0.9375rem; /* 15px: sidebar rows, drawer tables, facts, mono and diffs */
   --text-md: 1rem;      /* 16px: body, messages, buttons, inputs */
+  --text-reply: 1.0625rem; /* 17px: the model's answer */
   --text-lg: 1.125rem;  /* 18px: section headings, dialog titles, wordmark */
   --text-xl: 1.375rem;  /* 22px: the view's title */
   --s-1: 0.25rem; --s-2: 0.5rem; --s-3: 0.75rem; --s-4: 1rem; --s-5: 1.5rem; --s-6: 2rem; --s-8: 3rem;
@@ -338,15 +339,19 @@ pre { white-space: pre-wrap; word-break: break-word; margin: var(--s-1) 0; font-
 .item { padding: 0; }
 .item .who { color: var(--muted); font-size: var(--text-xs); margin-bottom: 0.125rem; }
 /* A plain "you" or "model" is for screen readers (exchange.tsx `Who`); a label that says more stays. */
-.item .who.plain, .stamp-full { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.item .who.plain, .stamp-full, .spoken { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .item.user { align-self: flex-end; max-width: min(85%, 36rem); background: var(--surface); border-radius: 18px 18px 4px 18px; padding: var(--s-2) var(--s-4); }
 .item.user.quartermaster { background: none; border: 1px dashed var(--quartermaster); }
 /* What the person typed reads in the UI font; its line breaks are kept. */
 .item.user > pre { font-family: inherit; font-size: var(--text-md); margin: 0; line-height: 1.5; }
-.item.reply .markdown { line-height: 1.65; }
+.item.reply .markdown { font-size: var(--text-reply); line-height: 1.65; }
+.item.reply .markdown > :is(h1, h2, h3, h4):not(:first-child) { margin-top: var(--s-5); }
+.item.reply .markdown > :is(p, ul, ol) { margin-block: .7em; }
+.item.reply .markdown li + li { margin-top: .25em; }
 .item.reply .markdown > :is(p, ul, ol, blockquote, h1, h2, h3, h4) { max-width: 72ch; }
 /* A reply between tool calls, inside an opened turn, is quieter than the turn's answer. */
-.worked-items .item.reply .markdown { color: var(--muted); }
+.worked-items .item.reply { margin-block: var(--s-2); }
+.worked-items .item.reply .markdown { font-size: var(--text-md); color: color-mix(in srgb, var(--text) 80%, var(--muted)); }
 .item.failure { color: var(--bad); }
 .item.meta { color: var(--muted); font-size: var(--text-xs); }
 /* Status lines in the live log read like the same lines in a past session: in the UI font. */
@@ -525,8 +530,9 @@ td.warning { color: var(--warn); }
 .job-polls > summary { cursor: pointer; width: fit-content; }
 .card .tool-name { color: var(--muted); font-weight: 500; flex: none; }
 .card .subject { font-family: var(--font-mono); font-size: var(--text-xs); overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
-.card .does { overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
+.card .does { overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; color: color-mix(in srgb, var(--text) 82%, var(--muted)); font-weight: 500; }
 .card.failed .does { color: var(--bad); }
+.card:not(.failed) > details:not([open]) > summary .status.went-well { display: none; }
 .card .status, .card .more { font-size: var(--text-xs); flex: none; }
 .card > details[open] { color: var(--text); padding-bottom: var(--s-1); }
 .card.failed { border-color: var(--bad); }
@@ -691,12 +697,16 @@ button.small { font-size: var(--text-xs); padding: 0.125rem var(--s-2); }
 #queue input { font: inherit; width: 20rem; }
 
 /* The task list (milestone five, ticket 07), in its tool card. */
-.tasks { list-style: none; margin: var(--s-1) 0; padding: 0; display: flex; flex-direction: column; gap: 0.125rem; font-size: var(--text-sm); }
+.tasks { list-style: none; margin: var(--s-1) 0 var(--s-2); padding: 0 0 0 1.2rem; display: flex; flex-direction: column; gap: 0.125rem; font-size: var(--text-sm); }
 .task { display: flex; gap: var(--s-2); align-items: baseline; }
-.task-status { flex: 0 0 5.5rem; font-size: var(--text-xs); color: var(--muted); }
-.task.in_progress .task-status { color: var(--running); font-weight: 600; }
+.task-status { flex: 0 0 1.25rem; color: var(--muted); }
+.task-status::before { content: "○" / ""; }
+.task.in_progress .task-status::before { content: "●" / ""; }
+.task.done .task-status::before { content: "✓" / ""; }
+.task.in_progress .task-status { color: var(--running); }
+.task.done .task-status { color: var(--ok); }
 .task.in_progress .task-content { font-weight: 600; }
-.task.done .task-content { color: var(--muted); text-decoration: line-through; }
+.task.done .task-content, .task.pending .task-content { color: var(--muted); }
 /* Dialogs (milestone five, ticket 04): a native modal <dialog> over the whole page (its ::backdrop dims the rest), and notifications as toasts. */
 dialog.dialog::backdrop { background: light-dark(rgb(0 0 0 / 0.3), rgb(0 0 0 / 0.6)); }
 .dialog { background: var(--bg-raised); color: var(--text); border: 1px solid var(--raised-line); border-radius: 8px; padding: var(--s-4) var(--s-5); min-width: 20rem; max-width: 40rem; box-shadow: var(--shadow-raised); }
@@ -757,19 +767,32 @@ dialog.dialog::backdrop { background: light-dark(rgb(0 0 0 / 0.3), rgb(0 0 0 / 0
 /* Finished turns are not given `content-visibility`: skipping and redrawing them near the view's top
    edge made the whole Exchange's text flicker between antialiasing modes on some GPUs (0.5.14). */
 .exchange-content > .turn:not(:first-child), #exchange > .turn:not(:first-child) { margin-top: var(--s-6); }
+/* Each turn is a section of its own. With times, the gutter's rule runs through instead. */
+:root:not([data-times]) :is(.exchange-content, #exchange) > .turn + .turn { border-top: 1px solid var(--line); margin-top: var(--s-5); padding-top: var(--s-5); }
+.turn > .item.reply { margin-top: var(--s-1); }
 details.worked > summary { list-style: none; cursor: pointer; color: var(--muted); font-size: var(--text-xs); width: fit-content; }
 details.worked > summary::-webkit-details-marker { display: none; }
 details.worked > summary::after { content: "›" / ""; display: inline-block; margin-left: 0.4em; transition: transform 120ms; }
 details.worked[open] > summary::after { transform: rotate(90deg); }
 details.worked > summary:hover { color: var(--text); }
-.worked-items { display: flex; flex-direction: column; gap: var(--s-2); margin: var(--s-2) 0 var(--s-1); padding-left: var(--s-3); border-left: 1px solid var(--line); }
+.worked-items { display: flex; flex-direction: column; gap: .375rem; margin: var(--s-2) 0 var(--s-1); padding-left: var(--s-4); border-left: 2px solid var(--line); }
 /* An inspected turn keeps its reading width and row spacing when it finishes. */
-.turn:is(.running, .inspected) .worked-items { gap: var(--s-3); margin: 0; padding: 0; border: 0; }
+.turn:is(.running, .inspected) .worked-items { margin: 0; }
 .turn.inspected .worked-items { margin-top: var(--s-3); }
 .item.thinking { border-color: var(--line); color: var(--muted); font-size: var(--text-xs); }
-/* Separate thoughts from actions without spreading out consecutive commands. */
-:is(.turn.running, .worked-items) > :is(.item.thinking + .item.tool, .item.tool + .item.thinking) { margin-block-start: var(--s-1); }
-details.item.thinking > summary { cursor: pointer; width: fit-content; }
+/* A thought opens the steps it led to. */
+.worked-items > :is(.item.tool, .job-activity) + .item.thinking { margin-block-start: var(--s-2); }
+/* One line each, as a tool call's: a thought is read by opening it. */
+details.item.thinking > summary { display: flex; gap: var(--s-2); align-items: baseline; min-width: 0; white-space: nowrap; list-style: none; cursor: pointer; }
+details.item.thinking > summary::-webkit-details-marker { display: none; }
+details.item.thinking > summary::before { content: "▸" / ""; flex: none; }
+details.item.thinking[open] > summary::before { content: "▾" / ""; }
+details.item.thinking > summary .about { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+details.item.thinking > summary .thought-label { flex: none; }
+.model-note > summary { cursor: pointer; width: fit-content; display: flex; gap: var(--s-2); align-items: baseline; list-style: none; }
+.model-note > summary::before { content: "▸" / ""; }
+.model-note[open] > summary::before { content: "▾" / ""; }
+.model-note > pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; margin: var(--s-1) 0 0; }
 details.item.thinking > summary:hover { color: inherit; }
 details.item.thinking .markdown { margin-top: var(--s-1); color: var(--muted); font-style: italic; line-height: 1.55; }
 .item.ticker { font-variant-numeric: tabular-nums; }
@@ -2242,7 +2265,7 @@ button.open-external:hover {background:var(--accent-soft)}
 :root[data-messages=line] .timed > .item.user { justify-self: stretch; }
 /* The rows a gutter wraps keep the spacing and placement they have unwrapped. */
 :is(.exchange-content, [id=exchange]) > .timed > .item:is(.meta, .model-changed, .ended) { justify-self: center; }
-:is(.turn.running, .worked-items) > :is(.timed:has(> .item.thinking) + .timed:has(> .item.tool), .timed:has(> .item.tool) + .timed:has(> .item.thinking)) { margin-block-start: var(--s-1); }
+.worked-items > .timed:has(> :is(.item.tool, .job-activity)) + .timed:has(> .item.thinking) { margin-block-start: var(--s-2); }
 /* "Worked ›" lines up with the steps, not with the gutter. */
 :root[data-times] :is(details.worked, details.working-items) > summary { margin-inline-start: calc(5.5rem + var(--s-3)); position: relative; }
 /* The gutter's rule runs past a folded "Worked" line too. */
@@ -2354,4 +2377,10 @@ button.open-external:hover {background:var(--accent-soft)}
 :root[data-design=transit] .task-mark {
   --cat-1: light-dark(#7a3fb0, #c4a1ff); --cat-2: light-dark(#a3620f, #f6c25b); --cat-3: light-dark(#0f7c70, #4fd1c5);
   --cat-4: light-dark(#b3261e, #fc8181); --cat-5: light-dark(#5b6476, #a0aec0);
+}
+/* A short or zoomed-in window: turns are still parted, by less, so as many of them show as before. */
+@media (max-height: 30rem) {
+  :root:not([data-times]) :is(.exchange-content, #exchange) > .turn + .turn { margin-top: 0; padding-top: var(--s-3); }
+  .turn > .item.reply { margin-top: 0; }
+  .item.reply .markdown { font-size: var(--text-md); }
 }

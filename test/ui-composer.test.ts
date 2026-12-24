@@ -380,7 +380,7 @@ test("after automatic handoff Resume waits quietly for the new reply and retains
   const runId = ((await started.json()) as any).progress.id;
   await page.getByText("Continuing now").first().waitFor({ timeout: 5000 });
   const bar = page.locator('.run-bar[data-status="paused"]');
-  await bar.getByText("111,115/20,000,000 tokens").waitFor({ timeout: 3000 });
+  await bar.getByText("111k of 20M tokens").waitFor({ timeout: 3000 });
   await bar.getByRole("button", { name: /Progress|Review & resume/ }).click();
   const resume = page.getByRole("button", { name: "Resume", exact: true });
   const studio = page.locator(".studio");
@@ -402,7 +402,7 @@ test("after automatic handoff Resume waits quietly for the new reply and retains
   expect(fake.requests).toHaveLength(3);
   fake.script({ chunks: [JSON.stringify({ verdict: "met", evidence: ["Confirmed result."] })] });
   fake.release();
-  await page.locator('.run-bar[data-status="complete"]').getByText("111,145/20,000,000 tokens").waitFor({ timeout: 5000 });
+  await page.locator('.run-bar[data-status="complete"]').getByText("111k of 20M tokens").waitFor({ timeout: 5000 });
   expect((await core!.json(new URL(response.url()).pathname)).desktopRun).toMatchObject({ id: runId, used: 4, attempt: 1, plan: { tokenLimit: 20000000 } });
 }, 30_000);
 
@@ -422,7 +422,7 @@ test("Progress raises exhausted goal limits and resumes the same run", async () 
   await page.getByLabel("Token budget", { exact: true }).fill("60");
   fake.script({ chunks: [JSON.stringify({ verdict: "met", evidence: ["Confirmed result."] })] });
   await page.getByRole("button", { name: "Resume with budget" }).click();
-  await page.locator('.run-bar[data-status="complete"]').getByText("30/60 tokens").waitFor();
+  await page.locator('.run-bar[data-status="complete"]').getByText("30 of 60 tokens").waitFor();
   expect((await core!.json(path)).desktopRun).toMatchObject({ id: runId, used: 2, attempt: 1, plan: { tokenLimit: 60 } });
 }, 30_000);
 
