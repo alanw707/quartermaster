@@ -89,7 +89,7 @@ test("Extensions: each with its source, tools and commands; the switches, worked
   await expectSettingsFit(page);
   expect(await tally.locator(".source").first().textContent()).toBe("user");
   expect(await page.locator('#settings-extensions [data-extension="greet"]').getAttribute("class")).toContain("from-project");
-  expect(await page.locator('#settings-extensions [data-extension="example"] .source').first().textContent()).toBe("builtin");
+  expect(await page.locator('#settings-extensions [data-extension="example"] .source').first().textContent()).toBe("built in");
   expect(await page.getByRole("switch", { name: "Extension example" }).getAttribute("aria-checked")).toBe("false");
   expect(await tally.locator('tr[data-tool="tally_count"] .sent').textContent()).toBe("behind the lookup (tally)");
   expect(await tally.locator('[data-command="tally"]').textContent()).toContain("/tally [name]");

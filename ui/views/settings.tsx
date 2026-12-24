@@ -11,7 +11,7 @@ import { autoCollapseOutput } from "../state/details.ts";
 import { api, post } from "../api.ts";
 import { canPickFolder, pickFolder } from "../state/folder-picker.ts";
 import { go } from "../state/route.ts";
-import { messageOf } from "../format.ts";
+import { messageOf, sentence } from "../format.ts";
 import { SECTION_WORDS, SETTINGS_SECTIONS, settingsFolder, settingsSearch, settingsSection } from "../state/settings.ts";
 import { Extensions, Mcp, Memory, Skills, Switch } from "./settings-extensible.tsx";
 import { Appearance } from "./settings-appearance.tsx";
@@ -308,7 +308,7 @@ function General({ cwd, search, setSearch, jump }: { cwd: string; search: string
   return (
     <section id="settings-general" aria-label="General">
       {view.notices.map((notice: string) => (
-        <p class="notice">{notice}</p>
+        <p class="notice">{sentence(notice)}</p>
       ))}
       <div class="settings-search">
         <input type="search" aria-label="Search settings" placeholder="Search all settings" value={search}
@@ -533,7 +533,7 @@ function Prompts({ cwd }: { cwd: string }) {
         What a new session in <code>{p.cwd}</code> would be sent, exactly, as of now.
       </p>
       {p.notices.map((notice: string) => (
-        <p class="notice">{notice}</p>
+        <p class="notice">{sentence(notice)}</p>
       ))}
       <h3>System prompt</h3>
       <ul class="prompt-parts">
@@ -667,7 +667,7 @@ function PromptParts({ preview: p }: { preview: any }) {
 function PromptSource({ source }: { source: { source: string; layer: string } }) {
   return (
     <span class="prompt-source">
-      <Source layer={source.layer} /> {source.layer === "builtin" ? <span class="muted">built into qm</span> : <FilePath path={source.source} />}
+      <Source layer={source.layer} /> {source.layer !== "builtin" && <FilePath path={source.source} />}
     </span>
   );
 }

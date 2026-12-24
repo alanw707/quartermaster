@@ -6,6 +6,7 @@ import type { Problem } from "../state/start-settings.ts";
 import { entryOf, sessionName } from "../state/session-list.ts";
 import { fail, openSessionView } from "../state/route.ts";
 import { ProblemText } from "./login-link.tsx";
+import { layerName } from "../format.ts";
 
 /** A link that runs `action` instead of navigating. */
 export function Link({ action, children }: { action: () => void; children: ComponentChildren }) {
@@ -112,7 +113,7 @@ export function StartFacts({ start }: { start?: StartFactsBody }) {
       }}>Open source chat</a></p>}
       {start.worktree && (
         <p class="start-facts" id="worktree">
-          {`worktree ${start.worktree.path} on branch ${start.worktree.branch}, of ${start.worktree.repo} from ${start.worktree.startHead.slice(0, 7)}`}
+          {`Worktree ${start.worktree.path} on branch ${start.worktree.branch}, of ${start.worktree.repo} from ${start.worktree.startHead.slice(0, 7)}`}
         </p>
       )}
       {/* Outside git, shell commands are not scanned for the files they change (milestone eight, ticket 02). */}
@@ -123,12 +124,12 @@ export function StartFacts({ start }: { start?: StartFactsBody }) {
       )}
       {level === "yolo" ? (
         <p class="start-facts" id="permission-level">
-          permission level yolo: every write, edit and command runs without asking.
+          Permission level yolo: every write, edit and command runs without asking.
         </p>
       ) : (
         level && (
           <p class="start-facts" id="permission-level">
-            permission level {level}
+            Permission level {level}
           </p>
         )
       )}
@@ -142,7 +143,7 @@ export function StartFacts({ start }: { start?: StartFactsBody }) {
       )}
       {start.extensions && start.extensions.length > 0 && (
         <p class="start-facts" id="extensions">
-          extensions: {start.extensions.map((e) => `${e.name} (${e.layer})`).join(", ")}
+          Extensions: {start.extensions.map((e) => `${e.name} (${layerName(e.layer)})`).join(", ")}
         </p>
       )}
     </>

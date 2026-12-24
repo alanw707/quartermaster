@@ -110,7 +110,7 @@ export function Extensions({ cwd }: { cwd: string }) {
               <div class="settings-item-head">
                 <Switch on={e.on} label={`Extension ${e.name}`} onChange={(on) => write("extensions.off", e.name, !on)} />
                 <strong>{e.name}</strong> <Source layer={e.layer} />
-                {e.layer === "builtin" ? <span class="muted"> built into qm</span> : <FilePath path={e.path} />}
+                {e.layer !== "builtin" && <FilePath path={e.path} />}
               </div>
               {e.error && <ErrorLine message={e.error} />}
               {e.tools.length > 0 && (
