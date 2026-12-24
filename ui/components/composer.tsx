@@ -1,19 +1,4 @@
-/**
- * The composer (ticket 10): a message of several lines, Enter to send and
- * Shift+Enter for a new line; `@` completes a path in the session's folder
- * and `/` a slash command, from menus worked by keyboard alone (↑/↓, Tab or
- * Enter to pick, Esc to close); ↑ in an empty composer walks back through
- * the session's earlier messages. While a turn runs it stays editable, and
- * Enter queues what is written as a steer, Ctrl+Enter as a follow-up
- * (milestone five, ticket 05): each waits as a chip above the composer, to
- * edit (click) or remove (×) until the loop takes it. With no turn running,
- * Ctrl+Enter sends as Enter does. While a permission or budget prompt waits, Enter
- * and Ctrl+Enter take the focus to it instead (milestone six). Its footer's model button switches the
- * model, thinking level or context window from the next message (ADR-0018).
- *
- * What survives switching tabs is on the session (`draft`, `history`,
- * `historyAt`); an open menu does not, as Esc would close it.
- */
+/** Draft and history follow the session; completion menus belong to the focused textarea. */
 import { CHAT_IMAGE_TYPES, MAX_CHAT_IMAGES, chatImageSrc } from "../../src/chat-image.ts";
 import { ComposerGrip, composerLines } from "./panes.tsx";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
@@ -104,8 +89,8 @@ export function Composer({ session }: { session: LiveSession }) {
     if (!session.start?.chatOnly && goalRequest(text) !== undefined) return close();
     const completing = completingAt(text, caret);
     if (!completing || (completing.kind === "command" && session.draftImages.peek().length > 0)) return close();
-    const mine = ++asked.current;
-    lookup.current?.abort();
+    close();
+    const mine = asked.current;
     let choices: Choice[];
     try {
       if (completing.kind === "command") {
@@ -128,10 +113,17 @@ export function Composer({ session }: { session: LiveSession }) {
     caretTo.current = caret;
   };
 
-  /** Put a choice in place of what is being completed. False when that changes nothing. */
+  /** False only for an already completed command, so Enter can submit it. */
   const pick = (choice: Choice): boolean => {
-    const { from } = menu!.completing;
-    const caret = area.current?.selectionStart ?? draft.length;
+    const { from, kind, query } = menu!.completing;
+    const input = area.current;
+    const current = input && completingAt(input.value, input.selectionStart);
+    if (!input || input.selectionStart !== input.selectionEnd || input.value !== draft ||
+        current?.from !== from || current.kind !== kind || current.query !== query) {
+      close();
+      return true; // Consume Enter rather than sending a stale choice.
+    }
+    const caret = input.selectionStart;
     if (draft.slice(from, caret) === choice.insert && !choice.more) return false;
     const text = draft.slice(0, from) + choice.insert + draft.slice(caret);
     const at = from + choice.insert.length;

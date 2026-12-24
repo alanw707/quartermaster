@@ -73,7 +73,13 @@ function moveFile(source: string, target: string) {
     if (!code || !["EXDEV", "EPERM", "ENOTSUP", "ENOSYS"].includes(code)) throw error;
     copyFileSync(source, target, constants.COPYFILE_EXCL);
   }
-  rmSync(source);
+  try {
+    rmSync(source);
+  } catch (error) {
+    // A failed unlink must not leave a second name for the live record in Trash.
+    rmSync(target);
+    throw error;
+  }
 }
 
 export function checkDeletion(session: string, options: DeleteOptions = {}) {
@@ -108,23 +114,43 @@ function moveToTrash(id: string, draft: string, options: DeleteOptions) {
   const trash = sessionsTrashDir();
   mkdirSync(trash, { recursive: true });
   const trashedTo = join(trash, `${id}.jsonl`);
+  const trashedDraft = join(trash, basename(draft));
+  const outputs = outputsDir(id);
+  const trashedOutputs = join(trash, basename(outputs));
+  let draftMoved = false, copiedOutputs = false;
   moveFile(path, trashedTo);
-  if (existsSync(draft)) moveFile(draft, join(trash, basename(draft)));
+  try {
+    if (existsSync(draft)) {
+      moveFile(draft, trashedDraft);
+      draftMoved = true;
+    }
+    if (existsSync(outputs)) {
+      try {
+        renameSync(outputs, trashedOutputs);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
+        mkdirSync(trashedOutputs);
+        try {
+          cpSync(outputs, trashedOutputs, { recursive: true, force: false, errorOnExist: true });
+          copiedOutputs = true;
+        } catch (copyError) {
+          rmSync(trashedOutputs, { recursive: true, force: true });
+          throw copyError;
+        }
+      }
+    }
+  } catch (error) {
+    try {
+      if (draftMoved) moveFile(trashedDraft, draft);
+    } finally {
+      moveFile(trashedTo, path);
+    }
+    throw error;
+  }
+  // After a cross-volume copy, keep the complete Trash copy even if source cleanup fails midway.
+  if (copiedOutputs) rmSync(outputs, { recursive: true, force: true });
   forgetHistory(path);
   discardIndex(path);
-  // Its full tool outputs (milestone seven) go to the trash with it, so a restored record keeps them.
-  const outputs = outputsDir(id);
-  if (existsSync(outputs)) {
-    const trashedOutputs = join(trash, basename(outputs));
-    try {
-      renameSync(outputs, trashedOutputs);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
-      mkdirSync(trashedOutputs);
-      cpSync(outputs, trashedOutputs, { recursive: true, force: false, errorOnExist: true });
-      rmSync(outputs, { recursive: true, force: true });
-    }
-  }
   // The checkpoint blobs no record, live or trashed, refers to any more (milestone eight, ticket 09).
   if (!options.deferCollection) collectAfterDelete(qmHome(), trashedTo);
   for (const name of readdirSync(sessionsDir())) {
