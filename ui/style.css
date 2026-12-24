@@ -2217,8 +2217,8 @@ button.open-external:hover {background:var(--accent-soft)}
 
 /* Watch keeps brass for log numbers and one action at a time: New session on the rail, and Allow when an
    approval waits. Links in the text read as text, underlined; the composer's button is ink. */
-:root[data-design=watch] :is(:where(#view, #drawer) a:not([class], [role]), .activity-link, .team-link, .delegate-workers a) { color: var(--text); text-decoration: underline; text-underline-offset: 2px; }
-:root[data-design=watch] :is(:where(#view, #drawer) a:not([class], [role]), .activity-link, .team-link, .delegate-workers a):hover { color: var(--accent); }
+:root[data-design=watch] :is(:where(#view, #drawer) a:not([class], [role]), .activity-link[data-alert], .team-link, .delegate-workers a) { color: var(--text); text-decoration: underline; text-underline-offset: 2px; }
+:root[data-design=watch] :is(:where(#view, #drawer) a:not([class], [role]), .activity-link[data-alert], .team-link, .delegate-workers a):hover { color: var(--accent); }
 :root[data-design=watch] #view .look-preview-actions button.primary { background: var(--text); border-color: var(--text); color: var(--bg); }
 :root[data-design=watch] .tab.current .tab-title { color: var(--text); }
 :root[data-design=watch] #composer button[type="submit"]:not(:disabled) { background: var(--text); border-color: var(--text); color: var(--bg); }
