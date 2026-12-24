@@ -2264,7 +2264,7 @@ button.open-external:hover {background:var(--accent-soft)}
 /* "Worked ›" lines up with the steps, not with the gutter. */
 :root[data-times] :is(details.worked, details.working-items) > summary { margin-inline-start: calc(5.5rem + var(--s-3)); position: relative; }
 /* The gutter's rule runs past a folded "Worked" line too. */
-:root[data-times] details.worked > summary::before { content: ""; position: absolute; inset-inline-start: calc(-1 * var(--s-3) - 1px); top: calc(-1 * var(--s-6)); bottom: calc(-1 * var(--s-6)); border-inline-start: 1px solid var(--line); }
+:root[data-times] details.worked > summary::before { content: ""; position: absolute; inset-inline-start: calc(-1 * var(--s-3) - 1px); top: calc(-1 * var(--s-6)); bottom: calc(-1 * var(--s-6)); border-inline-start: 1px solid var(--line); transform: none; transition: none; }
 :root[data-times] .turn + .turn > details.worked:first-child > summary::before { top: -3.5rem; }
 :root[data-times] .exchange-content > .turn:first-child > details.worked:first-child > summary::before { top: 0; }
 @media (max-width: 40rem) {

@@ -204,6 +204,14 @@ test("a finished turn folds its work into one 'Worked for' line between the mess
 
   // Opened from its line, the work shows.
   await worked.locator("> summary").click();
+  // With times on, the gutter line beside it stays upright: only the fold arrow turns.
+  expect(await worked.locator("> summary").evaluate(el => {
+    const root = el.ownerDocument.documentElement;
+    root.dataset.times = "";
+    const turned = el.ownerDocument.defaultView!.getComputedStyle(el, "::before").transform;
+    delete root.dataset.times;
+    return turned;
+  })).toBe("none");
   expect(await card.isVisible()).toBe(true);
   expect(await card.locator(".subject").textContent()).toBe("notes.txt");
   const thinking = worked.locator("details.thinking");
