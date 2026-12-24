@@ -197,7 +197,7 @@ test("values, prompts and rules from the project are marked as the project's", a
   await expectSettingsFit(page);
   expect(await read.locator("code").textContent()).toBe(join(box.work, ".quartermaster", "prompts", "tools", "read.md"));
   expect(await page.locator('#prompt-files tr[data-prompt="tools/read.md"]').getAttribute("class")).toBe("from-project");
-  expect(await page.locator('.tool-preview[data-tool="write"] .source').textContent()).toBe("builtin");
+  expect(await page.locator('.tool-preview[data-tool="write"] .source').textContent()).toBe("built in");
 
   await page.locator(".settings-sections").getByRole("button", { name: "Permissions" }).click();
   await page.locator("#permission-rules").waitFor();

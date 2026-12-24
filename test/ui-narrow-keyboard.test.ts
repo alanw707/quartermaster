@@ -304,3 +304,19 @@ test("Jump to latest shares the working line at every narrow width, the in-betwe
   // One line of the footer is about 36px; a line of its own for the button made it about 64px.
   expect(Object.entries(lines).filter(([, height]) => height > 44)).toEqual([]);
 }, 40_000);
+
+test("Jump to latest stays inside a short window, such as a small one at 200% zoom", async () => {
+  await open(1024, 640);
+  await conversation(6);
+  for (const [width, height] of [[320, 256], [512, 320], [640, 400]] as const) {
+    await page.setViewportSize({ width, height });
+    await settle();
+    await page.locator("#live").hover();
+    await page.mouse.wheel(0, -4000);
+    const jump = page.getByRole("button", { name: /Jump to latest/ });
+    await jump.waitFor();
+    const box = (await jump.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+  }
+}, 40_000);

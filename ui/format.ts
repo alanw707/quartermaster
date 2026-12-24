@@ -135,3 +135,9 @@ export function thoughtLine(text: string): string | undefined {
   const plain = first.replace(/^#+\s*/, "").replace(/^[-*]\s+/, "").replace(/(\*\*|__|\*|_|`)/g, "").trim();
   return plain.length > 100 ? `${plain.slice(0, 100)}…` : plain;
 }
+
+/** A layer as people read it: the code's `builtin` is "built in". */
+export const layerName = (layer: string) => (layer === "builtin" ? "built in" : layer);
+
+/** The command line's words (`warning: …`), started with a capital where the app shows them on a line of their own. */
+export const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);

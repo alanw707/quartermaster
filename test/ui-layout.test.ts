@@ -906,7 +906,7 @@ test("a session's header shows its project files and its permission level; yolo 
   await page.getByRole("button", { name: "Start", exact: true }).click();
   await page.getByLabel("Message").waitFor();
 
-  expect(await page.locator("#permission-level").textContent()).toBe("permission level yolo: every write, edit and command runs without asking.");
+  expect(await page.locator("#permission-level").textContent()).toBe("Permission level yolo: every write, edit and command runs without asking.");
   expect(await page.locator("#project-files").textContent()).toBe("project files applied: .quartermaster/config.json, .quartermaster/APPEND_SYSTEM.md");
 
   await page.getByLabel("Message").fill("run it");
@@ -931,11 +931,11 @@ test("a session's header shows its project files and its permission level; yolo 
   await page.goto(core.open);
   await item(yolo).getByRole("link").click();
   await page.locator(`h2[data-conversation="${yolo}"]`).waitFor();
-  expect(await page.locator("#permission-level").textContent()).toContain("permission level yolo");
+  expect(await page.locator("#permission-level").textContent()).toContain("Permission level yolo");
   expect(await page.locator("#project-files").textContent()).toContain(".quartermaster/APPEND_SYSTEM.md");
   await item(asked).getByRole("link").click();
   await page.getByLabel("Message").waitFor();
-  expect(await page.locator("#permission-level").textContent()).toBe("permission level ask");
+  expect(await page.locator("#permission-level").textContent()).toBe("Permission level ask");
   expect(await page.locator("#project-files").count()).toBe(0);
 }, 60_000);
 
@@ -959,7 +959,7 @@ test("a session's header lists the extensions it loaded (milestone five, ticket 
   await page.goto(core.open);
   await item(id).getByRole("link").click();
   await page.getByLabel("Message").waitFor();
-  expect(await page.locator("#extensions").textContent()).toBe("extensions: retro (builtin), tasks (builtin), noter (project)");
+  expect(await page.locator("#extensions").textContent()).toBe("Extensions: retro (built in), tasks (built in), noter (project)");
   expect(await page.locator("#project-files").textContent()).toContain(".quartermaster/extensions/noter.ts");
 }, 30_000);
 

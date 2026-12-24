@@ -133,7 +133,7 @@ test("with another session here that has changed files, a new worktree is the de
   const path = join(box.home, "worktrees", `work-${short}`);
   expect(await page.locator("#session-menu .facts").textContent()).toContain(`in ${path}`);
   await page.getByRole("button", { name: "Session menu" }).click();
-  expect(await page.locator("#worktree").textContent()).toContain(`worktree ${path} on branch ${branch}, of ${box.work}`);
+  expect(await page.locator("#worktree").textContent()).toContain(`Worktree ${path} on branch ${branch}, of ${box.work}`);
   expect(existsSync(path)).toBe(true);
 
   // Ended with nothing in it: its removal is offered, and done only on the click.

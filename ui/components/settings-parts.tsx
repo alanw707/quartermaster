@@ -5,7 +5,7 @@
 import { batch } from "@preact/signals";
 import { useEffect, useState } from "preact/hooks";
 import { api, post } from "../api.ts";
-import { messageOf } from "../format.ts";
+import { layerName, messageOf } from "../format.ts";
 import { forget, resource, type Resource } from "../state/resource.ts";
 import { settingsFolder } from "../state/settings.ts";
 
@@ -13,7 +13,7 @@ import { settingsFolder } from "../state/settings.ts";
 export function Source({ layer }: { layer: string }) {
   return (
     <span class={`source ${layer}`} title={layer === "project" ? "from the project's .quartermaster folder" : undefined}>
-      {layer}
+      {layerName(layer)}
     </span>
   );
 }

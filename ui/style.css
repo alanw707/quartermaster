@@ -1292,7 +1292,7 @@ p.not-verified button.link:hover { text-decoration: underline; background: none;
   .nav-trigger:hover { background: var(--surface); }
   .nav-shade { display: block; position: fixed; inset: 0; background: #0005; z-index: 30; border: none; border-radius: 0; }
   .nav-shade + #sidebar { display: flex; position: fixed; inset: 0 auto 0 0; z-index: 31; width: min(17rem, 75vw); }
-  #drawer { position: absolute; inset: 2.4rem 0 0 auto; width: min(100%, 36rem); z-index: 20; background: var(--bg); box-shadow: var(--shadow-raised); }
+  #drawer { position: absolute; inset: calc(2.25rem + 1px) 0 0 auto; width: min(100%, 36rem); z-index: 20; background: var(--bg); box-shadow: var(--shadow-raised); }
 }
 @media (forced-colors: active) {
   :is(.tab.current, .session-item.current, .settings-pages :is([aria-pressed="true"], [aria-current="page"]), .drawer-tabs button[aria-selected="true"], .composer-box:focus-within) { outline: 2px solid Highlight; outline-offset: -2px; }
@@ -1938,8 +1938,9 @@ body.sizing iframe {pointer-events:none}
   .tools .location {padding:.5rem;gap:.125rem}
   .tools .location button {min-width:1.625rem}
   .tools .location {flex-wrap:wrap;reading-flow:flex-visual}
-  .tools .location input {order:-1;flex-basis:100%}
-  .tools .location button[type=submit] {margin-left:auto}
+  /* The address and its Go share the first row; the other buttons are the row below. */
+  .tools .location input {order:-2;flex:1 1 calc(100% - 4.5rem)}
+  .tools .location button[type=submit] {order:-1}
 }
 @media (prefers-reduced-motion:reduce) { .pane-grip::before {transition:none} }
 
@@ -2082,7 +2083,9 @@ button.open-external:hover {background:var(--accent-soft)}
    Usage too, so they give up their line, and Jump to latest floats at the conversation's end. */
 @media (max-height: 26rem) {
   #live { padding-top: var(--s-2); }
-  .live-foot .foot-line:has(> .working-line.last):not(:has(.verification-group, .pull-line)) { position: absolute; bottom: 100%; right: var(--s-3); width: auto; min-height: 0; margin: 0; padding: 0 0 var(--s-1); z-index: 1; }
+  /* Held at both sides, not shrunk to fit: its size containment (`turn-status`) would make it 0 px wide, with Jump to latest hanging off the window. */
+  .live-foot .foot-line:has(> .working-line.last):not(:has(.verification-group, .pull-line)) { position: absolute; bottom: 100%; left: var(--s-3); right: var(--s-3); width: auto; min-height: 0; margin: 0 auto; padding: 0 0 var(--s-1); z-index: 1; pointer-events: none; }
+  .live-foot .foot-line .jump-latest { pointer-events: auto; }
   .live-foot .foot-line:not(:has(.verification-group, .pull-line)) > :is(.working-line.last, .foot-hint) { display: none; }
   /* The dialog scrolls as one, not a sliver between its heading and its foot. */
   .studio-shell { display: block; overflow-y: auto; }
