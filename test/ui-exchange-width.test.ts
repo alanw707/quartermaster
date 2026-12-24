@@ -38,6 +38,7 @@ beforeAll(async () => {
     { chunks: [
       `See https://example.com/${"path-segment-".repeat(20)}end and \`${long}\` here.\n\n`,
       `| a | b | c | d | e | f |\n|---|---|---|---|---|---|\n| ${"wide cell text ".repeat(6)} | ${"x".repeat(80)} | c | d | e | f |\n\n`,
+      `| Finding | Red | Green |\n|---|---|---|\n| ${"A long explanation with several words. ".repeat(5)} | Failed at \`tiers[0].accrualMethod\` | Fixed and verified |\n\n`,
       "```\n" + "z".repeat(500) + "\n```\n\n",
       `Unbroken: ${"q".repeat(300)}\n\n> ${"quoted-unbroken-".repeat(20)}\n\n- item \`${"k".repeat(150)}\`\n`,
     ] },
@@ -71,6 +72,12 @@ for (const width of [1100, 1300]) test(`the Exchange fits its width at ${width} 
       const own = [...live.querySelectorAll(".markdown pre, .markdown table")].map((e) => getComputedStyle(e).overflowX);
       return { sideways: live.scrollWidth - live.clientWidth, overflowX: getComputedStyle(live).overflowX, sticking, own };
     })()`)) as { sideways: number; overflowX: string; sticking: string[]; own: string[] };
+    const table = page.getByRole("table").filter({ hasText: "Finding" });
+    for (const w of [width, 768, 360]) {
+      await page.setViewportSize({ width: w, height: 800 });
+      const overflow = await table.evaluate(node => [node, ...node.querySelectorAll("th,td")].map(e => e.scrollWidth - e.clientWidth));
+      expect(Math.max(...overflow)).toBeLessThanOrEqual(1);
+    }
     expect(found.overflowX).toBe("hidden");
     expect(found.sideways).toBe(0);
     expect(found.sticking).toEqual([]);
