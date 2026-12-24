@@ -15,6 +15,18 @@ let seq = 0;
 const event = (type: string, fields: Record<string, unknown> = {}): SessionEvent => ({ type, seq: ++seq, time: "2026-12-10T00:00:00.000Z", ...fields }) as SessionEvent;
 const user = (text: string, fields: Record<string, unknown> = {}) => event("user_message", { message: { role: "user", content: [{ type: "text", text }] }, ...fields });
 
+test("skill reads use the catalogue at call time, including relative paths and aliases", () => {
+  const path = "C:/work/skills/demo/SKILL.md";
+  const call = (path: string) => event("tool_call", { name: "read", toolCallId: String(seq), arguments: { path, limit: 3 } });
+  const calls = exchange([
+    event("session_start", { cwd: "C:/work", skills: [] }), call(path),
+    event("skills_refreshed", { skills: [{ name: "demo", path }] }),
+    call("skills/demo/SKILL.md"), call("skill:demo"), call("other/SKILL.md"),
+    event("skills_refreshed", { skills: [{ name: "demo", path, commandOnly: true }] }), call(path),
+  ]).filter(item => item.kind === "tool_call");
+  expect(calls.map(call => call.skillName)).toEqual([undefined, "demo", "demo", undefined, undefined]);
+});
+
 test("old skill reads are labelled from the session-start skill catalogue", () => {
   const path = "C:\\Users\\axwang\\.agents\\skills\\git-context-check\\SKILL.md";
   const events = [

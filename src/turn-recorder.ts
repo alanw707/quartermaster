@@ -34,7 +34,7 @@ export type TurnRecorderContext = {
   toolOutputCap: number;
   /** The logical turn running now. */
   turn(): number;
-  /** The skills found, whose full reads are named in their `tool_call`. */
+  /** The skills found, whose reads are named in their `tool_call`. */
   skills(): readonly Skill[];
   compact: CompactCalls | undefined;
   seen: SeenFiles;
@@ -161,9 +161,9 @@ export class TurnRecorder {
       const content = previousContent(ctx.cwd, acting.name, acting.args, ctx.toolOutputCap);
       this.previous = content === undefined ? undefined : { toolCallId: event.toolCallId, content };
       const previous = content === undefined ? {} : { previous: content };
-      // Only a full read of a discovered skill, never a shell command or a file merely called SKILL.md.
+      // Attribute the requested skill, not whether the model followed it.
       const read = acting.name === "read" ? acting.args as { path?: unknown; offset?: unknown; limit?: unknown } | undefined : undefined;
-      const whole = typeof read?.path === "string" && read.offset === undefined && read.limit === undefined ? read.path : undefined;
+      const whole = typeof read?.path === "string" ? read.path : undefined;
       // By name (`skill:<name>`, issue #101) or by its file's path.
       const byName = whole === undefined ? undefined : readSkillName(whole);
       const path = whole !== undefined && !byName ? resolve(ctx.cwd, whole) : undefined;

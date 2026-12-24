@@ -75,8 +75,8 @@ export class LiveExchange {
   /** Keep what later events' items depend on. */
   private learn(event: SessionEvent): void {
     this.head ??= { seq: -1, time: "", type: "record_head", sessionId: event.sessionId };
-    if (event.type === "session_start" && Array.isArray(event.skills)) {
-      this.skillStarts.push({ seq: event.seq, time: event.time, type: "session_start", skills: event.skills });
+    if (event.type === "session_start" || event.type === "skills_refreshed") {
+      this.skillStarts[0] = { seq: event.seq, time: event.time, type: "session_start", cwd: event.cwd ?? this.skillStarts[0]?.cwd, skills: event.skills };
     } else if (event.type === "started_from") {
       this.startedFrom ??= event;
     } else if (event.type === "user_message") {

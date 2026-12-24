@@ -353,7 +353,8 @@ export function ToolCard({
   const state = status(name, a, previous, result, running, asking);
   const stage: Stage = result ? "done" : running ? "running" : "asked";
   const failed = callFailed(name, a, result);
-  const skillVerb = failed ? "Failed to load skill" : { done: "Used skill", running: "Using skill", asked: "Use skill" }[stage];
+  const skillVerb = failed ? "Failed to read skill" : stage === "running" ? "Reading skill"
+    : a.offset !== undefined || a.limit !== undefined ? "Read skill range" : "Read skill";
   const dim = foundNothing(name, a, result);
   // Keep only previews the user actually saw. Reopening history should not
   // mount a scrolling box for every command in a long session.

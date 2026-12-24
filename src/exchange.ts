@@ -1,3 +1,4 @@
+import { RecordedSkillReads } from "./recorded-skill-reads.ts";
 import { recordedPlans, runOf, teamUpdate, type Progress } from "./studio.ts";
 import { pickLabel, type PlanPick } from "./plan-draft.ts";
 import { sessionOf, storedOf } from "./run-record.ts";
@@ -178,7 +179,7 @@ export const RECOVERED = "recovered: qm had stopped without ending the session";
 export const HANDOFF_REQUESTED = "Handoff requested by Quartermaster";
 
 const str = (value: unknown) => (typeof value === "string" ? value : undefined);
-const recordedSkillPath = (path: string) => path.replace(/\\/g, "/").toLowerCase();
+
 const names = (value: unknown) => (Array.isArray(value) && value.length > 0 ? value.map(String) : undefined);
 
 /** How each way of delivering a message is named in a label. */
@@ -207,21 +208,12 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
   const items: ExchangeItem[] = [];
   // Keep the first preceding call for each ID, including calls without an inner name.
   const innerById = new Map<string, string | undefined>();
-  const recordedSkills = new Map<string, string>();
-  for (const event of events) {
-    if (event.type !== "session_start" || !Array.isArray(event.skills)) continue;
-    for (const skill of event.skills) {
-      if (!skill || typeof skill !== "object") continue;
-      const name = str((skill as { name?: unknown }).name);
-      const path = str((skill as { path?: unknown }).path);
-      const commandOnly = (skill as { commandOnly?: unknown }).commandOnly === true;
-      if (name && path && !commandOnly) recordedSkills.set(recordedSkillPath(path), name);
-    }
-  }
+  const recordedSkills = new RecordedSkillReads();
   const handoff = handoffMessage(events);
   const plans = recordedPlans(events);
   let read: ReturnType<typeof storedOf> | undefined;
   for (const event of events) {
+    recordedSkills.update(event);
     const time = event.time;
     const message = (event.message ?? {}) as Record<string, unknown>;
     switch (event.type) {
@@ -294,8 +286,8 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
                 const read = acting === "read"
                   ? original as { path?: unknown; offset?: unknown; limit?: unknown } | undefined
                   : file?.op === "read" ? file : undefined;
-                const path = typeof read?.path === "string" && read.offset === undefined && read.limit === undefined ? read.path : undefined;
-                const skillName = path ? recordedSkills.get(recordedSkillPath(path)) : undefined;
+                const path = typeof read?.path === "string" ? read.path : undefined;
+                const skillName = path ? recordedSkills.get(path) : undefined;
                 return skillName ? { skillName } : {};
               })()),
           ...("previous" in event ? { previous: event.previous as PreviousContent } : {}),
