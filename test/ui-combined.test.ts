@@ -95,13 +95,14 @@ test("the Combined view shows both workers' diffs, verdicts and costs with their
   expect(await page.locator(".worker-links").count()).toBe(0);
   await page.locator("details.worked > summary").first().click();
   const first = card.locator(".delegate-workers li").first();
-  await first.locator(".worker-combined").waitFor();
+  await card.locator(":scope > details > summary").click();
+  await card.locator(".worker-combined").waitFor();
   expect(await first.locator(".worker-job").textContent()).toBe("Job 1");
   expect(await first.locator(".worker-open").count()).toBe(1);
   expect(await first.locator(".worker-inspector").count()).toBe(1);
 
   // Combined view: the drawer's Workers tab on this call.
-  await first.locator(".worker-combined").click();
+  await card.locator(".worker-combined").click();
   const drawer = page.locator("#drawer");
   await drawer.locator("#analysis-view:has(option[value=workers]:checked)").waitFor();
   const jobs = drawer.locator(".combined-worker");
