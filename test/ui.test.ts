@@ -64,7 +64,7 @@ test("the page opened with the token lists a past session, and opens its exchang
   const row = page.locator(`#sessions tbody tr:has(td:nth-child(2) [data-session-link="${id}"])`);
   await row.waitFor();
   // The provider and unit every cost shares are said once, in the heading.
-  expect(await row.textContent()).toContain("$0.008655");
+  expect(await row.textContent()).toContain("$0.0087");
   expect(await row.textContent()).not.toContain("(anthropic, USD)");
   expect(await page.locator("#sessions th", { hasText: "cost" }).textContent()).toBe("cost (anthropic, USD)");
   // The token does not stay in the address bar.
@@ -152,8 +152,8 @@ test("the inspector opens on a request from the session's request list, with its
   const parts = page.locator("#parts tbody tr:not(.part-breakdown)");
   await parts.first().waitFor();
   expect(await parts.count()).toBe(5);
-  expect(await page.locator("#parts").textContent()).toContain("tool result · Read notes.txt");
-  expect(await page.locator("#parts").textContent()).toContain("model reply → Read notes.txt");
+  expect(await page.locator("#parts").textContent()).toContain("Tool result · Read notes.txt");
+  expect(await page.locator("#parts").textContent()).toContain("Model reply → Read notes.txt");
   expect(await page.locator("#parts").textContent()).toContain("estimated");
   expect(await page.locator("#parts thead th").allTextContents()).toEqual(["#", "part", "≈ saved", "≈ sent", "share", "cache"]);
   expect(await parts.first().locator("td").count()).toBe(6);
@@ -177,22 +177,23 @@ test("the inspector opens on a request from the session's request list, with its
   expect(await page.locator("#raw").textContent()).toContain('"tool_result"');
 });
 
-test("the inspector's system-prompt part names its prompt file and each instruction file, and the tool definitions part each description file", async () => {
-  await Bun.write(`${box.work}/AGENTS.md`, "Use tabs.\n");
+test("Inspector labels instruction scopes and prompt and tool sources", async () => {
+  await Bun.write(`${box.agents}/AGENTS.md`, "Be concise.");
+  await Bun.write(`${box.work}/AGENTS.md`, "Use tabs.");
   await Bun.write(`${box.home}/prompts/tools/read.md`, "Read a file, as the user put it.\n");
   fake.script({ chunks: ["Hi."] });
   const id = await session("hello\n");
   core = await serve(box);
-
   await page.goto(core.open);
-  await page.locator("#sessions").locator(`a[data-session-link="${id}"]`).click();
+  await page.locator(`#sessions a[data-session-link="${id}"]`).click();
   await page.locator(".archive-requests > summary").click();
   await page.locator("#requests tbody tr").first().getByRole("link").click();
   const parts = page.locator("#parts tbody tr");
-
-  const sections = page.locator("#parts .part-breakdown");
-  await sections.getByText("Base instructions", { exact: false }).first().waitFor({ state: "visible" });
-  expect(await sections.filter({ hasText: "AGENTS.md" }).textContent()).toContain(join(box.work, "AGENTS.md"));
+  await parts.getByText("Base instructions").first().waitFor();
+  for (const [scope, dir] of Object.entries({ Global: box.agents, Project: box.work })) {
+    const cell = parts.getByText(`AGENTS.md · ${scope}`);
+    expect(await cell.getAttribute("title")).toBe(join(dir, "AGENTS.md"));
+  }
   await parts.filter({ hasText: "system prompt" }).getByRole("link").click();
   await page.locator("#part").getByText("Use tabs.").waitFor();
   expect(await page.locator("#part pre").textContent()).toContain("You are an autonomous coding agent. Read files before editing;");
@@ -299,7 +300,7 @@ test("a session started from the form streams its reply and shows the turn's usa
   await page.getByLabel("Model").locator("option[value='claude-sonnet-4-5']").waitFor({ state: "attached" });
   await page.getByLabel("Model").selectOption("claude-sonnet-4-5");
   await page.getByLabel("Project folder", { exact: true }).fill(box.work);
-  await page.getByRole("button", { name: "Start" }).click();
+  await page.getByRole("button", { name: /^Start$/ }).click();
 
   await page.getByLabel("Message").fill("say hello");
   await page.getByRole("button", { name: "Send" }).click();
@@ -349,7 +350,7 @@ test("a write asked about in a session from the app is allowed from the page, an
   await page.getByLabel("Model").locator("option[value='claude-sonnet-4-5']").waitFor({ state: "attached" });
   await page.getByLabel("Model").selectOption("claude-sonnet-4-5");
   await page.getByLabel("Project folder", { exact: true }).fill(box.work);
-  await page.getByRole("button", { name: "Start" }).click();
+  await page.getByRole("button", { name: /^Start$/ }).click();
   // No turn running: no Interrupt (live#6), rather than a faded one.
   await page.getByLabel("Message").waitFor();
   expect(await page.getByRole("button", { name: "Interrupt" }).count()).toBe(0);
@@ -424,9 +425,9 @@ test("a past session's context usage report: per-turn table and bars by category
   expect(await turn.textContent()).toContain("2k · 1.0%");
   expect(await turn.locator(".context").getAttribute("title")).toContain("2,000 tokens sent by request 2");
   expect(await turn.textContent()).toContain("read the notes");
-  expect(await page.locator(".legend").textContent()).toContain("tool results");
+  expect(await page.locator(".legend").textContent()).toContain("Tool results");
   expect(await page.locator(".legend").textContent()).toContain("Base instructions");
-  expect(await page.locator(".legend").textContent()).not.toContain("system prompt (unattributed)");
+  expect(await page.locator(".legend").textContent()).not.toContain("System prompt (unattributed)");
   // The latest context large, and one bar per turn.
   expect(await page.locator("#context-now .context-bar.big").count()).toBe(1);
   expect(await page.locator("#context-now").textContent()).toContain("Context now: 2k of 200k (1.0%)");
@@ -496,7 +497,7 @@ async function liveSession(message: string, reply: string): Promise<void> {
   await page.getByLabel("Model").locator("option[value='claude-sonnet-4-5']").waitFor({ state: "attached" });
   await page.getByLabel("Model").selectOption("claude-sonnet-4-5");
   await page.getByLabel("Project folder", { exact: true }).fill(box.work);
-  await page.getByRole("button", { name: "Start" }).click();
+  await page.getByRole("button", { name: /^Start$/ }).click();
   await page.getByLabel("Message").fill(message);
   await page.getByRole("button", { name: "Send" }).click();
   await page.locator("#live").getByText(reply).waitFor();

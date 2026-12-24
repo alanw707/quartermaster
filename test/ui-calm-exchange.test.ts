@@ -338,6 +338,13 @@ test("Chat nests only quiet polls under the shell activity and keeps failures an
     await exit.locator(".result > summary").click();
     expect(await exit.locator(".arguments").count()).toBe(0);
     expect(await exit.locator(".result pre").textContent()).toContain("job output");
+    const result = exit.locator(".result");
+    expect(await result.evaluate(el => {
+      const view = el.ownerDocument.defaultView!;
+      const size = (tag: string) => parseFloat(view.getComputedStyle(el.querySelector(tag)!).fontSize);
+      return size("pre") < size("summary");
+    })).toBe(true);
+    expect(await result.evaluate(el => el.offsetLeft)).toBe(await history.evaluate(el => el.offsetLeft));
     await history.locator(":scope > summary").click();
     await history.locator(".card[data-tool='job']").last().waitFor();
     expect(await history.locator(".card[data-tool='job']").count()).toBe(2);

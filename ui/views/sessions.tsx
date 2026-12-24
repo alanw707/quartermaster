@@ -3,7 +3,7 @@ import { useEffect, useState } from "preact/hooks";
 import { go } from "../state/route.ts";
 /** The sessions list: every recorded session, newest first, with the totals by provider and unit. */
 import { api } from "../api.ts";
-import { localTime } from "../format.ts";
+import { localTime, shortFigures } from "../format.ts";
 import { SessionLink, Table, useLoad } from "../components/common.tsx";
 import { entryOf, listed, needsAttention, openListed, sessionName, statusWords, type ListEntry } from "../state/session-list.ts";
 import { sharedCostUnit } from "../state/session-words.ts";
@@ -52,11 +52,11 @@ export function SessionsView() {
       localTime(s.started),
       <span class="record-title"><SessionLink id={s.id} status={entry.status} /></span>,
       // A session named in started_from may have no record; then it is shown, not linked.
-      s.from ? statusOf.has(s.from) ? <SessionLink id={s.from} status={statusOf.get(s.from)} /> : "Earlier conversation" : "-",
+      s.from ? statusOf.has(s.from) ? <SessionLink id={s.from} status={statusOf.get(s.from)} /> : "Earlier conversation" : null,
       s.provider ?? "?",
       s.model ?? "?",
       String(s.turns),
-      costs.cells[i],
+      <span title={costs.cells[i]}>{shortFigures(costs.cells[i]!)}</span>,
       statusWords(entry),
       // Cut from the left by the stylesheet when the column is narrow, so its last parts stay; the whole path on hover.
       s.cwd ? <span class="folder" dir="ltr" title={s.cwd}>{s.cwd}</span> : "?",
@@ -88,7 +88,7 @@ export function SessionsView() {
       </div>
       {query && <h3>All sessions</h3>}
       {totals.map((t: any) => (
-        <p class="totals">{t.text.charAt(0).toUpperCase() + t.text.slice(1)}</p>
+        <p class="totals" title={t.text}>{shortFigures(t.text.charAt(0).toUpperCase() + t.text.slice(1))}</p>
       ))}
     </>
   );

@@ -102,6 +102,7 @@ test("a worker's prompt is asked in the chief's Exchange, labelled, and answered
   expect(Math.abs(activityWidth - contentWidth)).toBeLessThan(32);
 
   // Under the delegate card: both workers; worker 1 reports, worker 2 runs until cancelled.
+  await page.locator('.card[data-tool="delegate"] > details > summary').click();
   const rows = page.locator(".delegate-workers .worker");
   await page.locator(".delegate-workers .worker.reported", { hasText: "Job 1" }).waitFor();
   const second = page.locator(".delegate-workers .worker", { hasText: "Job 2" });

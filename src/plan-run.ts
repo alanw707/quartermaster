@@ -374,7 +374,7 @@ export class PlanRun {
   }
   answer(decision: string, text: string) {
     const r = this.state;
-    requireValue(r && answerableDecisionKey(r) === decision && !this.session.handoffDue, "The goal is no longer waiting for this answer.");
+    requireValue(r && answerableDecisionKey(r) === decision, "The goal is no longer waiting for this answer.");
     this.resumeLimits();
     r.continueAttempt = true;
     return this.run(text);
@@ -456,7 +456,7 @@ export class PlanRun {
           exhausted = true;
           break;
         }
-        if (session.handoffDue) return this.update("paused", HANDOFF_PAUSE);
+        if (session.handoffDue && answer === undefined) return this.update("paused", HANDOFF_PAUSE);
         if (step.model) {
           const target = resolveModel(step.model, session.settings.settings.models);
           if ("problem" in target) throw new Error(target.problem);

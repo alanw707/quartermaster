@@ -437,8 +437,7 @@ test("the drawer's tabs show the current session's cost, context, requests and H
   }
   await page.setViewportSize(viewport);
   await drawer.locator(".context-savings summary").waitFor();
-  expect(await drawer.locator(".context-savings summary").textContent()).toContain("across 2 requests");
-  expect(await drawer.locator(".context-savings summary").textContent()).toContain("0.0% overall");
+  expect(await drawer.locator(".context-savings summary").textContent()).toBe("Context savings · none yet");
   await drawer.locator(".context-savings summary").click();
   expect(await drawer.locator(".context-savings").textContent()).toContain("3,030 tokens used");
   await drawer.locator(".context-savings summary").click();
@@ -462,7 +461,7 @@ test("the drawer's tabs show the current session's cost, context, requests and H
     cell.clientWidth > 0 && cell.scrollWidth <= cell.clientWidth + 1
   ))).toBe(true);
   await page.setViewportSize(original);
-  expect(await drawer.locator(".legend").textContent()).toContain("tool results");
+  expect(await drawer.locator(".legend").textContent()).toContain("Tool results");
   expect(await drawer.getByText("Back to the session").count()).toBe(0);
 
   await drawer.locator("#analysis-view").selectOption("inspector");
@@ -473,7 +472,7 @@ test("the drawer's tabs show the current session's cost, context, requests and H
   // A click anywhere on a request's row opens it.
   await drawer.locator("#requests tbody tr").nth(1).locator("td").last().click();
   await drawer.locator("#parts tbody tr").first().waitFor();
-  expect(await drawer.locator("#parts").textContent()).toContain("tool result");
+  expect(await drawer.locator("#parts").textContent()).toContain("Tool result");
   expect(await drawer.locator("#parts").evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
   await drawer.getByRole("link", { name: "All requests" }).click();
   await drawer.locator("#requests").waitFor();

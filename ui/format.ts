@@ -107,6 +107,11 @@ export function took(ms: number): string {
 /** A cost as the core gives it (src/cost.ts `Cost`). */
 export type Money = { provider: string; unit: string; amount: number; notional?: true };
 
+const shortAmount = (amount: number) => amount === 0 ? "0" : amount >= 0.01 ? String(Number(amount.toFixed(3))) : amount.toPrecision(2);
+
+/** The core's cost text with its six-decimal amounts as `money` writes them, so one cost reads the same everywhere. */
+export const shortFigures = (text: string) => text.replace(/\b\d+\.\d{6}\b/g, (figure) => shortAmount(Number(figure)));
+
 /**
  * A cost short enough to read at a glance: $0.046, $0.0031, 2 credits. Below a
  * cent it keeps two significant figures, so it never reads as nothing. The
@@ -114,7 +119,7 @@ export type Money = { provider: string; unit: string; amount: number; notional?:
  */
 export function money(cost: Money): string {
   const { amount, unit } = cost;
-  const figure = amount === 0 ? "0" : amount >= 0.01 ? String(Number(amount.toFixed(3))) : amount.toPrecision(2);
+  const figure = shortAmount(amount);
   const shown = unit === "USD" ? `$${figure}` : `${figure} ${unit}`;
   return cost.notional ? `${shown} (notional)` : shown;
 }

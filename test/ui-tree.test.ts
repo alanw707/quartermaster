@@ -102,12 +102,12 @@ test("workers nest under their chief, collapsed, running while they run; the del
   await workerItems.locator(".status", { hasText: "reported" }).nth(1).waitFor();
   const workers = [(await workerItems.nth(0).getAttribute("data-session"))!, (await workerItems.nth(1).getAttribute("data-session"))!];
 
-  // The chief's tab: its delegate card lists each job with its links, shown on the closed card.
+  // Expand the delegation to inspect its workers.
   await page.locator(`#sidebar [data-session="${chief}"] a`).first().click();
   const card = page.locator('.tool.card[data-tool="delegate"]');
-  // The turn's work is folded under its reply (ADR-0017): opened, the card shows its workers on its closed line.
   await card.locator(".delegate-workers li").nth(1).waitFor({ state: "attached" });
   await page.locator("details.worked > summary").first().click();
+  await card.locator(":scope > details > summary").click();
   await card.locator(".delegate-workers li").nth(1).waitFor();
   expect(await card.locator(".delegate-workers .worker-job").allTextContents()).toEqual(["Job 1", "Job 2"]);
   expect([await card.locator(".delegate-workers li").nth(0).getAttribute("data-worker"), await card.locator(".delegate-workers li").nth(1).getAttribute("data-worker")]).toEqual(workers);
@@ -148,6 +148,7 @@ test("workers nest under their chief, collapsed, running while they run; the del
   await page.locator(`#sidebar [data-session="${chief}"] a`).first().click();
   await card.locator(".delegate-workers li").nth(1).waitFor({ state: "attached" });
   await page.locator("details.worked > summary").first().click();
+  await card.locator(":scope > details > summary").click();
   await card.locator(`.delegate-workers li[data-worker="${workers[0]}"] .worker-open`).click();
   await page.locator(`h2[data-conversation="${workers[0]}"]`).waitFor();
 }, 60_000);
@@ -172,6 +173,7 @@ test("the running delegate beacon stays centered on Job 1 when the inline row wr
   expect((await post(`/api/sessions/${id}/messages`, { text: "delegate the read" })).status).toBe(202);
 
   const row = page.locator('.tool.card[data-tool="delegate"] .delegate-workers .worker.running');
+  await page.locator('.card[data-tool="delegate"] > details > summary').click();
   await row.getByText("Reviewing results", { exact: true }).waitFor();
   const beacon = row.locator(".beacon");
   const animationName = () => page.evaluate(`getComputedStyle(document.querySelector('.delegate-workers .beacon path')).animationName`);
