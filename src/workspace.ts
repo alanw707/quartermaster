@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readdirSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, realpathSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { qmHome } from "./paths.ts";
 import type { SessionEvent } from "./record.ts";
@@ -87,10 +87,16 @@ export function isInside(path: string, folder: string): boolean {
  * the main checkout when it is a linked worktree (the first entry of
  * `git worktree list --porcelain`). Undefined outside git, or where `cwd` does not exist.
  */
-export async function gitInfo(cwd: string): Promise<GitInfo | undefined> {
+export async function gitInfo(cwd: string, forWorktree = false): Promise<GitInfo | undefined> {
   if (!existsSync(cwd)) return undefined;
   const top = await git(cwd, ["rev-parse", "--show-toplevel"]);
-  if (top.code !== 0) return undefined;
+  if (top.code !== 0) {
+    if (forWorktree && /dubious ownership|safe\.directory/i.test(top.err)) {
+      throw new GitFailed(`Git refused the repository due to dubious ownership. Verify its owner first. Only if you trust this checkout, use Git's safe.directory suggestion for this folder alone.\n${top.err.trim()}`);
+    }
+    if (forWorktree && top.err.trim() && !/not a git repository/i.test(top.err)) throw new GitFailed(top.err.trim());
+    return undefined;
+  }
   const root = native(top.out.trim());
   const [branch, head, list] = await Promise.all([
     git(cwd, ["symbolic-ref", "--short", "-q", "HEAD"]),
@@ -106,6 +112,14 @@ export async function gitInfo(cwd: string): Promise<GitInfo | undefined> {
   };
 }
 
+export async function delegationCheckout(cwd: string) {
+  const info = await gitInfo(cwd, true);
+  if (!info?.head || !info.branch || !samePath(info.root, cwd) || !samePath(realpathSync(cwd), cwd)) {
+    throw new GitFailed("Open the target repository root on a named branch with a commit.");
+  }
+  return { root: info.root, branch: info.branch, head: info.head };
+}
+
 /** The folder Quartermaster's worktrees live in: `<home>/worktrees`. */
 export function worktreesDir(): string {
   return join(qmHome(), "worktrees");
@@ -117,15 +131,20 @@ export function worktreesDir(): string {
  * the main checkout's folder name, also when `repoCwd` is itself a worktree.
  * `GitFailed` outside git, in a repository with no commit, or when git refuses.
  */
-export async function createWorktree(repoCwd: string, shortId: string): Promise<SessionWorktree> {
+export async function createWorktree(repoCwd: string, shortId: string, files: readonly string[] = []): Promise<SessionWorktree> {
   if (!/^[A-Za-z0-9_-]+$/.test(shortId)) throw new GitFailed(`"${shortId}" will not do as a worktree's name`);
-  const info = await gitInfo(repoCwd);
+  const info = await gitInfo(repoCwd, true);
   if (!info) throw new GitFailed(`${repoCwd} is not in a git repository`);
   if (!info.head) throw new GitFailed(`the repository at ${info.root} has no commit yet to start a worktree from`);
+  for (const file of files) {
+    if (!isInside(resolve(repoCwd, file), info.root)) {
+      throw new GitFailed(`Write target ${file} is outside the session repository ${info.root}. Start a session in the target repository and delegate there.`);
+    }
+  }
   const repo = info.worktreeOf ?? info.root;
   const path = join(worktreesDir(), `${basename(repo)}-${shortId}`);
   const branch = `qm/${shortId}`;
-  await gitOk(repoCwd, ["worktree", "add", "-b", branch, path, "HEAD"]);
+  await gitOk(repoCwd, ["worktree", "add", "-b", branch, path, info.head]);
   return { path, branch, repo, startHead: info.head };
 }
 

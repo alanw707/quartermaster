@@ -93,6 +93,7 @@ export type JobReport = {
   model: string;
   /** The worker's last reply: its report. */
   reply?: string;
+  progress?: string;
   /** Why the job has no report, or why its last turn failed: a provider error, an interrupt, a start that failed. */
   problem?: string;
 };
@@ -140,7 +141,7 @@ function fence(text: string): string {
  */
 export function reportText(report: JobReport): string {
   const { body, questions } = splitOpenQuestions(report.reply ?? "");
-  const parts = [body || "(The worker gave no reply.)", ...(report.problem ? [`(${report.problem})`] : [])];
+  const parts = [body || (!report.progress && "(The worker gave no reply.)"), report.problem && `(${report.problem})`, report.progress].filter(Boolean);
   if (questions) parts.push(`### Open questions\n\n${questions}`);
   if (report.access === "write") {
     if (report.checks !== undefined || report.worktree) {
@@ -151,7 +152,7 @@ export function reportText(report: JobReport): string {
       const { path, branch, startHead } = report.worktree;
       const where = `Worktree ${path}, branch ${branch}, from ${startHead.slice(0, 12)}.`;
       const diff = report.diff ?? "";
-      const changes = diff.trim() ? `${where}\n\n${fence(diff)}diff\n${diff.replace(/\n$/, "")}\n${fence(diff)}` : `${where} No changes.`;
+      const changes = diff.trim() ? `${where}\n\n${fence(diff)}diff\n${diff.replace(/\n$/, "")}\n${fence(diff)}` : `${where} ${report.diff === undefined && report.problem ? "Diff unavailable." : "No changes."}`;
       parts.push(`### Changes\n\n${changes}`);
     }
   }

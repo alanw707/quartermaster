@@ -70,6 +70,21 @@ test("gitInfo: a detached HEAD has no branch; a repository with no commit has no
   await expect(createWorktree(empty, "abc123")).rejects.toThrow(/no commit yet/);
 });
 
+test("worktree setup explains dubious ownership without changing Git trust", async () => {
+  // Git's test switch must be present when the child process starts.
+  const script = `import { createWorktree } from "./src/workspace.ts"; await createWorktree(process.argv[1], "abc111")`;
+  const result = Bun.spawnSync([process.execPath, "-e", script, repo], { env: { ...process.env,
+    GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: join(dir, "no-global-config"), GIT_TEST_ASSUME_DIFFERENT_OWNER: "1",
+  } });
+  expect(result.exitCode).not.toBe(0);
+  expect(result.stderr.toString()).toMatch(/dubious ownership.*safe.directory/s);
+});
+
+test("worktree setup rejects files outside the session repository before checkout", async () => {
+  await expect(createWorktree(repo, "abc222", [join(dir, "other", "index.ts")])).rejects.toThrow(/outside.*repository/);
+  expect(existsSync(join(dir, "home", "worktrees"))).toBe(false);
+});
+
 test("createWorktree: a new branch from HEAD in <QM_HOME>/worktrees/<repo>-<id>, a worktree of the repository", async () => {
   const head = git(repo, "rev-parse", "HEAD");
   const made = await createWorktree(repo, "abc123");
