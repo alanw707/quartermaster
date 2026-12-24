@@ -67,13 +67,15 @@ function PlanCard({ plan, text }: { plan: Plan; text: string }) {
   const [preview, setPreview] = useState<DelegationTarget>();
   const [confirmed, confirm] = useState(false);
   const [sent, setSent] = useState("");
+  // Counts refused starts: each reads the target afresh, to be confirmed again.
+  const [refused, setRefused] = useState(0);
   const route = destination && session ? `${endpoint(session.id)}/delegate-to/${encodeURIComponent(destination)}` : "";
   useEffect(() => {
     if (!route) return;
     let current = true;
     api(route).then(result => { if (current) setPreview(result); }, error => { if (current) setProblem(messageOf(error)); });
     return () => { current = false; };
-  }, [route]);
+  }, [route, refused]);
   const [saved, setSaved] = useState<"saved" | "exists">();
   // With none set up, "all checks" is no check at all.
   const hasChecks = session?.verdict.value?.checks.length !== 0;
@@ -97,7 +99,14 @@ function PlanCard({ plan, text }: { plan: Plan; text: string }) {
       // A goal runs on the model set for goals, as one typed as "goal: …" does.
       const role = plan.kind === "goal" && session!.modelChoice.peek()?.roles?.some(each => each.role === "goal");
       await post(endpoint(session!.id) + "/run", { action: "start", plan: role ? { ...plan, steps: plan.steps.map(step => ({ ...step, model: step.model ?? "goal" })) } : plan });
-    } catch (error) { setProblem(messageOf(error)); }
+    } catch (error) {
+      setProblem(messageOf(error));
+      if (destination) {
+        confirm(false);
+        setPreview(undefined);
+        setRefused(count => count + 1);
+      }
+    }
     finally { setWorking(false); }
   };
   const save = async (replace: boolean) => {

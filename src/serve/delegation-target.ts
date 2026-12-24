@@ -17,7 +17,7 @@ export async function delegateTo(sessions: LiveSessions, source: LiveSession, ta
   const dest = await delegationTarget(source, target);
   const confirmed = data.confirmTarget as Partial<DelegationTarget> | undefined;
   if (!confirmed || (Object.keys(dest) as (keyof DelegationTarget)[]).some(key => confirmed[key] !== dest[key])) {
-    throw new ApiError(409, "The target changed. Select it again.");
+    throw new ApiError(409, "The target changed. Check it and confirm again.");
   }
   if (sessions.get(source.id) !== source || sessions.get(target.id) !== target || source.busy || target.busy || target.background) {
     throw new ApiError(409, "Both sessions must still be open and idle.");

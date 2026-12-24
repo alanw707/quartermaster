@@ -57,7 +57,14 @@ test("cross-repo delegation requires target selection and separate acceptance on
     await picker.selectOption(target);
     const start = page.getByRole("button", { name: "Start workers" });
     expect(await start.isDisabled()).toBe(true);
-    await page.getByRole("checkbox", { name: /Send this plan/ }).check();
+    const send = page.getByRole("checkbox", { name: /Send this plan/ });
+    await send.check();
+    // A commit after the choice: refused, then the same target can be confirmed as it now is.
+    git(other, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "later");
+    await start.click();
+    await page.getByText("The target changed. Check it and confirm again.").waitFor();
+    expect(await start.isDisabled()).toBe(true);
+    await send.check();
     await start.click();
     const base = `/api/sessions/${target}`;
     const run = await eventually("workers done", async () => {
