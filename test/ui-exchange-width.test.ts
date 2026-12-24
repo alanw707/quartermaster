@@ -39,6 +39,7 @@ beforeAll(async () => {
       `See https://example.com/${"path-segment-".repeat(20)}end and \`${long}\` here.\n\n`,
       `| a | b | c | d | e | f |\n|---|---|---|---|---|---|\n| ${"wide cell text ".repeat(6)} | ${"x".repeat(80)} | c | d | e | f |\n\n`,
       `| Finding | Red | Green |\n|---|---|---|\n| ${"A long explanation with several words. ".repeat(5)} | Failed at \`tiers[0].accrualMethod\` | Fixed and verified |\n\n`,
+      `| # | Note |\n|---|---|\n| 1 | ${"A long explanation with several words. ".repeat(5)} |\n\n`,
       "```\n" + "z".repeat(500) + "\n```\n\n",
       `Unbroken: ${"q".repeat(300)}\n\n> ${"quoted-unbroken-".repeat(20)}\n\n- item \`${"k".repeat(150)}\`\n`,
     ] },
@@ -78,6 +79,8 @@ for (const width of [1100, 1300]) test(`the Exchange fits its width at ${width} 
       const overflow = await table.evaluate(node => [node, ...node.querySelectorAll("th,td")].map(e => e.scrollWidth - e.clientWidth));
       expect(Math.max(...overflow)).toBeLessThanOrEqual(1);
     }
+    const number = page.getByRole("table").filter({ hasText: "Note" }).locator("td").first();
+    expect(await number.evaluate(cell => cell.getBoundingClientRect().width)).toBeLessThan(60);
     expect(found.overflowX).toBe("hidden");
     expect(found.sideways).toBe(0);
     expect(found.sticking).toEqual([]);

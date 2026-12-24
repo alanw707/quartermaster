@@ -506,6 +506,8 @@ td.warning { color: var(--warn); }
 /* Wrap every column; genuinely wide tables scroll inside the reply. */
 .markdown table { display: block; width: max-content; max-width: 100%; overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; border-collapse: separate; border-spacing: 0; margin: var(--s-3) 0; }
 .markdown th, .markdown td { white-space: normal; overflow-wrap: anywhere; min-width: min(7rem, 18vw); max-width: 26rem; vertical-align: top; padding: var(--s-2) var(--s-3); }
+/* A narrow first column, such as numbers, stays narrow; its labels break between words, not inside them. */
+.markdown :is(th, td):first-child { min-width: 0; overflow-wrap: break-word; }
 .markdown th { background: var(--surface); }
 .markdown tr:last-child td { border-bottom: 0; }
 .hljs-keyword, .hljs-selector-tag, .hljs-built_in, .hljs-literal { color: var(--kw); }
