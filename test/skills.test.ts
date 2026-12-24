@@ -49,6 +49,8 @@ test.each([
   ['x"y z"w', ["xy zw"]],
   ['""', [""]],
   ['a\\ b', ["a b"]],
+  [String.raw`C:\work\app.ts`, [String.raw`C:\work\app.ts`]],
+  [String.raw`"\\server\my files\app.ts"`, [String.raw`\\server\my files\app.ts`]],
   ['"a \\" b"', ['a " b']],
   ["'a \\ b'", ["a \\ b"]],
   ['"unclosed thing', ["unclosed thing"]],

@@ -424,9 +424,7 @@ export function skillPrompt(skill: Pick<Skill, "body">, args: string): string {
 }
 
 /**
- * Split a command's arguments as a shell does: on white space, with `"..."`
- * and `'...'` holding spaces, `\` escaping the next character outside single
- * quotes. An unclosed quote runs to the end.
+ * Escape delimiters, not path separators. An unclosed quote runs to the end.
  */
 export function parseArguments(text: string): string[] {
   const args: string[] = [];
@@ -438,7 +436,7 @@ export function parseArguments(text: string): string[] {
     if (quote === "'") {
       if (c === "'") quote = undefined;
       else current += c;
-    } else if (c === "\\" && i + 1 < text.length && (quote === undefined || text[i + 1] === '"' || text[i + 1] === "\\")) {
+    } else if (c === "\\" && (text[i + 1] === '"' || (!quote && /[\s']/.test(text[i + 1] ?? "")))) {
       current += text[++i];
       started = true;
     } else if (quote === '"') {
