@@ -1576,7 +1576,8 @@ button.activity-card:hover, button.team-member:hover { background: var(--surface
      reader only. With reduced motion, forced colours or an answer waited for, they show. */
   .live-layout[data-executing] :is(.card[data-running]:not([data-tool="job"]) .status, .working-line :is(.work-word, .work-detail)),
   .tab .status.running { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .live-layout[data-executing] .working-line .activity svg { display: none; }
+  /* Beside the time, so the number is seen to be counting. */
+  .live-layout[data-executing] .working-line .activity svg { width: .875rem; height: .875rem; }
   .live-layout[data-executing] .working-line .work-time { margin-inline-start: 0; white-space: normal; font-size: var(--text-xs); }
   /* Opacity alone, so it costs the page no painting. */
   .live-layout[data-executing] .composer-box::before {

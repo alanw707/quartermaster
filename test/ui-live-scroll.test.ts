@@ -386,7 +386,7 @@ test("closed output never flashes a full height preview for a brief burst of out
   expect(await page.locator("#live pre.output").first().textContent()).toContain("10");
 });
 
-test("work shows as motion, not words: the running line shimmers and the message box breathes; with reduced motion the words show", async () => {
+test("work shows as motion, not words: the running line shimmers, the message box breathes and a ring turns by the time; with reduced motion the words show", async () => {
   core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto(core.open);
@@ -414,9 +414,12 @@ test("work shows as motion, not words: the running line shimmers and the message
   await page.locator(".tab .status.running").waitFor({ state: "attached" });
   expect(await motion()).toEqual(["activity-sweep", "qm-breathe"]);
   expect(await words()).toEqual([false, false, false, false]);
+  const ring = () => page.evaluate(`(el => [getComputedStyle(el).animationName, el.getBoundingClientRect().width > 8])(document.querySelector(".working-line .activity svg"))`);
+  expect(await ring()).toEqual(["qm-turn", true]);
   await page.emulateMedia({ reducedMotion: "reduce" });
   expect(await motion()).toEqual(["none", "none"]);
   expect(await words()).toEqual([true, true, true, true]);
+  expect(await ring()).toEqual(["none", true]);
 
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.locator("#live").getByText("Done.").waitFor();
