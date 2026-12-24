@@ -170,9 +170,13 @@ test("Skills: toggling deep in the list keeps the switch in place", async () => 
   await toggle.evaluate(el => el.scrollIntoView({ block: "center" }));
   const top = () => toggle.evaluate(el => el.getBoundingClientRect().top);
   const before = await top();
+  // The list line above gains a source badge; a taller line would push the switches down.
+  const lineHeight = () => page.locator('[data-list="skills.off"]').evaluate(el => el.getBoundingClientRect().height);
+  const lineBefore = await lineHeight();
   await toggle.click();
   await page.locator('[aria-label="Skill example-30"][aria-checked="false"]').waitFor();
   await page.locator('[data-list="skills.off"]').getByText("user", { exact: true }).waitFor();
+  expect(await lineHeight()).toBe(lineBefore);
   expect(Math.round(await top())).toBe(Math.round(before));
   expect(await toggle.evaluate(el => el.ownerDocument.activeElement === el)).toBe(true);
   await page.keyboard.press("Space");

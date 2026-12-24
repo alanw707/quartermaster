@@ -1007,6 +1007,8 @@ details.item.thinking .markdown { margin-top: var(--s-1); color: var(--muted); f
   #settings .memory-search input, #settings .memory-form :is(input, select) { max-width: 100%; box-sizing: border-box; }
 }
 .source.default { border-color: transparent; padding: 0; }
+/* It comes and goes with a switch, so it fits the line and moves nothing below. */
+[data-list] .source { line-height: 1.2; }
 
 /* Providers (critique providers#1, #3, #4): Log in is primary where it is the next step; Log out is danger and asks first; the Enterprise field waits behind a link. */
 .provider .login-actions button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); font-weight: 600; }
