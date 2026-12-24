@@ -83,3 +83,27 @@ test("a busy goal says each thing once, and in words", async () => {
   expect((await shown(".run-bar .run-count"))[0]).toMatch(/^[\d.]+[kM]? of 20M tokens$/);
   await Bun.write(`${box.work}/pass-over`, "");
 }, 60_000);
+
+/** The strip on the message box shows two tasks; what it leaves out, and what needs the developer, it still says. */
+test("the strip tells how many more run, and that one failed", async () => {
+  const made = await core.api("/api/sessions", { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "yolo" }) });
+  const { id } = (await made.json()) as { id: string };
+  await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
+  const until = (file: string, end = "") => ({ chunks: [], toolUse: { id: file, name: "shell", input: { command: `while (-not (Test-Path '${file}')) { Start-Sleep -Milliseconds 100 }${end}`, timeout: 1 } } });
+  fake.script(until("s-fails", "; exit 3"), until("s-two"), until("s-three"), until("s-four"), { chunks: ["Four are running."] });
+  const message = page.locator("#composer textarea");
+  await message.fill("Start four");
+  await message.press("Enter");
+  await page.getByRole("button", { name: /^Activity · 4 active/ }).waitFor();
+  const link = page.locator(".activity-card .activity-link");
+  await link.filter({ hasText: "+2 more" }).waitFor();
+  expect(await page.locator(".activity-task").count()).toBe(2);
+  await Bun.write(`${box.work}/s-fails`, "");
+  await link.filter({ hasText: "1 failed · +1 more" }).waitFor();
+  expect(await link.getAttribute("data-alert")).toBe("");
+  // It sits on the message box and never moves it.
+  const edges = await page.locator(".activity-card").evaluate((card) => [card.getBoundingClientRect().bottom, card.ownerDocument.querySelector(".composer-box")!.getBoundingClientRect().top]);
+  expect(Math.abs(edges[0]! - edges[1]!)).toBeLessThanOrEqual(1);
+  for (const file of ["s-two", "s-three", "s-four"]) await Bun.write(`${box.work}/${file}`, "");
+}, 60_000);

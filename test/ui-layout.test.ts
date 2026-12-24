@@ -249,11 +249,11 @@ test("Activity is a wide transient strip above Chat and hands completed work to 
   const bounds = async (selector: string) => (await page.locator(selector).boundingBox())!;
   const checkCard = async () => {
     // Sample all positions in the same layout pass after a viewport resize.
-    const [position, body, header, exchange, footer, content] = await card.evaluate(async node => {
+    const [position, body, header, exchange, footer, content, composer] = await card.evaluate(async node => {
       const doc = node.ownerDocument;
       await new Promise<void>(resolve => doc.defaultView!.requestAnimationFrame(() => resolve()));
       const rect = (selector: string) => doc.querySelector(selector)!.getBoundingClientRect().toJSON() as { x: number; y: number; width: number; height: number };
-      return [rect(".activity-card"), rect(".live-body"), rect("#tabbar"), rect(".exchange-pane"), rect(".live-foot"), rect(".exchange-content")] as const;
+      return [rect(".activity-card"), rect(".live-body"), rect("#tabbar"), rect(".exchange-pane"), rect(".live-foot"), rect(".exchange-content"), rect("#composer .composer-box")] as const;
     });
     expect(await card.count()).toBe(1);
     expect(position.width).toBeLessThan(body.width);
@@ -262,8 +262,9 @@ test("Activity is a wide transient strip above Chat and hands completed work to 
     expect(position.y).toBeGreaterThanOrEqual(header.y + header.height);
     expect(exchange.height).toBeGreaterThan(0);
     expect(exchange.y + exchange.height).toBeLessThanOrEqual(footer.y + 1);
+    // In the footer, on the message box's top edge: never over the conversation, and joined to the box.
     expect(position.y).toBeGreaterThanOrEqual(exchange.y + exchange.height - 1);
-    expect(position.y + position.height).toBeLessThanOrEqual(footer.y + 1);
+    expect(Math.abs(position.y + position.height - composer.y)).toBeLessThanOrEqual(1);
     expect(Math.abs(position.width - content.width)).toBeLessThanOrEqual(32);
   };
 
