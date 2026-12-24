@@ -137,6 +137,23 @@ test("Enter answers the goal question and resumes without Retry", async () => {
   expect(fake.requests).toHaveLength(3);
 }, 30000);
 
+test("Answer & resume delivers the current decision even when the question triggered a handoff", async () => {
+  fake.script({ chunks: ["BLOCKED: DECISION: Which phases?"], usage: { input: 111_000, output: 100 } },
+    { chunks: ["Implemented."] }, { chunks: [JSON.stringify({ verdict: "met", evidence: ["Checked."] })] });
+  const id = await openLive();
+  await enter("goal: implement next phase");
+  await page.getByText("Awaiting your answer", { exact: true }).first().waitFor();
+  await composer().fill("All three phases");
+  const sent = page.waitForResponse(response => response.url().endsWith(`/sessions/${id}/messages`));
+  await page.getByRole("button", { name: "Answer & resume" }).click();
+  const response = await sent;
+  expect(response.ok(), await response.text()).toBe(true);
+  await page.locator('.run-bar[data-status="complete"]').waitFor();
+  expect(JSON.stringify(fake.requests[1]!.json)).toContain("All three phases");
+  expect((await core!.json(`/api/sessions/${id}/run`)).desktopRun).toMatchObject({ attempt: 1, used: 3 });
+  expect(fake.requests).toHaveLength(3);
+}, 30000);
+
 test("Retry can be queued during a side reply to a blocked goal", async () => {
   fake.script({ chunks: ["BLOCKED: External service offline."] }, { chunks: ["Side reply", " done"], holdLast: true },
     { chunks: ["Completed."] }, { chunks: [JSON.stringify({ verdict: "met", evidence: ["All checked."] })] });
