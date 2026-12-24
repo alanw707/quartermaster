@@ -479,11 +479,8 @@ export function wireOf(body: Json): Wire {
 }
 
 /**
- * A request body's parts, in a fixed order whatever the wire: the system
- * prompt (Anthropic `system`, responses `instructions`), the tool
- * definitions, then each input item (Anthropic and chat completions
- * `messages`, responses `input`). Leading system messages among the input
- * items (chat completions) are the system prompt, so they come first too.
+ * Normalize wire order: system prompt (system, instructions or leading chat
+ * messages), tool definitions, then input items (messages or input).
  */
 export function bodyParts(body: Json): { category: PartCategory; value: Json; item?: number }[] {
   const parts: { category: PartCategory; value: Json; item?: number }[] = [];
@@ -528,7 +525,7 @@ export function requestOverview(events: SessionEvent[], index: number) {
   const parts = data.parts.map(({ text, typed, breakdown, ...row }) => ({
     ...row, breakdown: breakdown?.map(({ text, ...section }) => section),
   }));
-  return { ...data, parts };
+  return { ...data, parts, cwd: events.find(event => event.type === "session_start")?.cwd };
 }
 
 // Cache counts by content digest without retaining the prompt or tool output.

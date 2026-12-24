@@ -82,3 +82,22 @@ test("letters typed straight after Ctrl+K all reach the search", async () => {
     await page.keyboard.press("Escape");
   }
 }, 30000);
+
+test("the answer starts at the message box's edge, and the session menu stays inside the window", async () => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.locator("#sidebar .session-item").first().getByRole("link").click();
+  fake.script({ chunks: ["Hello there."] });
+  await page.locator("#field-message").fill("hi");
+  await page.locator("#field-message").press("Enter");
+  await page.locator(".working-line.last").waitFor();
+  for (const width of [320, 512, 1024, 1280]) {
+    await page.setViewportSize({ width, height: 640 });
+    const left = async (selector: string) => Math.round((await page.locator(selector).last().boundingBox())!.x);
+    expect({ width, left: await left(".turn .item.reply") }).toEqual({ width, left: await left(".composer-box") });
+    await page.getByRole("button", { name: "Session menu" }).click();
+    const menuBox = (await page.locator("#session-menu").boundingBox())!;
+    expect(menuBox.x).toBeGreaterThanOrEqual(0);
+    expect(menuBox.x + menuBox.width).toBeLessThanOrEqual(width);
+    await page.keyboard.press("Escape");
+  }
+}, 30000);

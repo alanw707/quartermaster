@@ -140,13 +140,13 @@ test("a reply renders as markdown with its code highlighted, loading only its la
   expect(await page.locator("#exchange .reply .markdown").nth(1).textContent()).toBe("Plain text, no code.\n");
 }, 30_000);
 
-test("an older SKILL.md read renders as a skill invocation, not as a raw file read", async () => {
+test("old ranged reads identify the skill", async () => {
   const skillDir = join(box.agents, "skills", "git-context-check");
   mkdirSync(skillDir, { recursive: true });
   const path = join(skillDir, "SKILL.md");
   writeFileSync(path, "---\nname: git-context-check\ndescription: Verify git context\n---\nInstructions\n");
   fake.script(
-    { chunks: ["Checking the worktree."], toolUse: { id: "skill-old", name: "read", input: { path } } },
+    { chunks: ["Checking the worktree."], toolUse: { id: "skill-old", name: "read", input: { path, limit: 2 } } },
     { chunks: ["Done."] },
   );
   const id = await session("check it\n");
@@ -160,7 +160,7 @@ test("an older SKILL.md read renders as a skill invocation, not as a raw file re
   const work = page.locator("#exchange details.worked");
   await work.locator(":scope > summary").click();
   const card = work.locator(".card[data-tool='read']");
-  expect(await card.locator("summary .tool-name").textContent()).toBe("Used skill");
+  expect(await card.locator("summary .tool-name").textContent()).toBe("Read skill range");
   expect(await card.locator("summary .subject").textContent()).toBe("git-context-check");
   expect(await card.locator(".tool-name").evaluate(el => el.ownerDocument.defaultView!.getComputedStyle(el).color !== el.ownerDocument.defaultView!.getComputedStyle(el.parentElement!).color)).toBe(true);
   expect(await card.textContent()).not.toContain(path);
@@ -204,6 +204,14 @@ test("a finished turn folds its work into one 'Worked for' line between the mess
 
   // Opened from its line, the work shows.
   await worked.locator("> summary").click();
+  // With times on, the gutter line beside it stays upright: only the fold arrow turns.
+  expect(await worked.locator("> summary").evaluate(el => {
+    const root = el.ownerDocument.documentElement;
+    root.dataset.times = "";
+    const turned = el.ownerDocument.defaultView!.getComputedStyle(el, "::before").transform;
+    delete root.dataset.times;
+    return turned;
+  })).toBe("none");
   expect(await card.isVisible()).toBe(true);
   expect(await card.locator(".subject").textContent()).toBe("notes.txt");
   const thinking = worked.locator("details.thinking");
@@ -383,8 +391,8 @@ test("a continued session's exchange marks the break where it was continued", as
   await marker.waitFor();
   // The session's end and the marker sit between turns; each turn's items sit in its section (ADR-0017).
   const items = await page.locator("#exchange > .item, #exchange > .turn .item").allTextContents();
-  const at = items.indexOf("continued");
-  expect(items[at - 1]).toBe("Session ended by user");
+  const at = items.indexOf("Session ended by user · continued");
+  expect(at).toBeGreaterThan(0);
   expect(items.slice(at).join("\n")).toContain("After the break.");
   expect(items.slice(0, at).join("\n")).not.toContain("After the break.");
 }, 30_000);
@@ -580,7 +588,7 @@ test("a registered skill read shows its declared name outside exploration and ke
   await page.locator("#exchange details.worked > summary").click();
   const card = page.locator("#exchange .card[data-tool='read']");
   expect(await card.isVisible()).toBe(true);
-  expect(await card.locator(".tool-name").textContent()).toBe("Used skill");
+  expect(await card.locator(".tool-name").textContent()).toBe("Read skill");
   expect(await card.locator(".subject").textContent()).toBe("review");
   expect(await card.locator(".subject").getAttribute("title")).toBe(path);
 });

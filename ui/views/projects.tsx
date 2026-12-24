@@ -118,7 +118,7 @@ function Inventory({ message, refresh }: { message: string; refresh: (message: s
     <p>{inventory.records} session {inventory.records === 1 ? "record" : "records"} · {size(inventory.bytes)} · Tool outputs {size(inventory.outputs)} · Saved drafts {size(inventory.drafts)}</p>
     <p>Trash · {inventory.trashRecords} {inventory.trashRecords === 1 ? "record" : "records"} · {size(inventory.trashBytes)} · Tool outputs {size(inventory.trashOutputs)} · Saved drafts {size(inventory.trashDrafts)}</p>
     <p>Shared checkpoints · {size(inventory.checkpoints)}</p>
-    <p class="muted">Logical file sizes, not reclaimable space. Live and trashed sessions may depend on the same checkpoints.</p>
+    <p class="muted">Deleting a session can free less than its size here: sessions, also those in Trash, can share checkpoints.</p>
     {inventory.unknown > 0 && <p role="alert">Incomplete scan: skipped {inventory.unknown} inaccessible entries or links.</p>}
     <h3>Sidebar history</h3>
     <label>Show ended conversations active within {" "}

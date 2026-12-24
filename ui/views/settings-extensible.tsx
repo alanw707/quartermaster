@@ -62,11 +62,16 @@ function useWriter(cwd: string, reload: () => void) {
   return { write, chooser };
 }
 
-/** A list setting in effect, and where it came from. */
-function ListLine({ name, list }: { name: string; list: { value: string[]; source: string } }) {
+const LIST_LABELS: Record<ListKey, string> = {
+  "extensions.off": "Turned off", "skills.off": "Turned off", "mcp.off": "Turned off",
+  "skills.alwaysOn": "Always on", "tools.core": "Tools sent in full",
+};
+
+/** A list setting in effect, and where it came from; its name in the config file on hover. */
+function ListLine({ name, list }: { name: ListKey; list: { value: string[]; source: string } }) {
   return (
-    <p class="facts">
-      <code>{name}</code>: {list.value.length > 0 ? list.value.join(", ") : <span class="muted">none</span>} <Source layer={list.source} />
+    <p class="facts" data-list={name} title={name}>
+      {LIST_LABELS[name]}: {list.value.length > 0 ? list.value.join(", ") : <span class="muted">none</span>} {list.source !== "default" && <Source layer={list.source} />}
     </p>
   );
 }
@@ -82,7 +87,7 @@ export function Extensions({ cwd }: { cwd: string }) {
   return (
     <section id="settings-extensions" aria-label="Extensions">
       <p class="facts">
-        Extensions load when a session starts. A tool is sent in full when <code>tools.core</code> names it; otherwise the model finds it through <code>tool_search</code>.
+        Extensions load when a session starts. A tool switched on under “Sent in full” goes with every request; the model searches for the others when it needs them.
       </p>
       <p>
         Your extensions: <code>{v.folders.user}</code>

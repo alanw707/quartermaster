@@ -54,7 +54,8 @@ export function FilePath({ path, exists = true, compact = false }: { path: strin
   const cwd = settingsFolder.value;
   return (
     <span class={`file-path${compact ? " file-path-compact" : ""}`}>
-      <code title={compact ? path : undefined}>{path}</code>
+      {/* A long path breaks after a folder, not inside its name. */}
+      <code title={compact ? path : undefined}>{path.split(/(?<=[\\/])/).map((part) => <>{part}<wbr /></>)}</code>
       {!exists && <span class="muted"> (not there yet)</span>}{" "}
       {exists && (
         <button

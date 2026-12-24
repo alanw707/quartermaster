@@ -145,9 +145,9 @@ export async function workInDefault(cwd: string, sessions: LiveSessions): Promis
  */
 export async function prepareWorkIn(cwd: string, workIn: WorkIn, sessionId: string): Promise<{ cwd: string; worktree?: SessionWorktree }> {
   if (workIn === "folder") return { cwd };
-  const git = await gitInfo(cwd);
-  if (!git) throw new ApiError(400, `${cwd} is not in a git repository, so a session there cannot work in a worktree`);
   try {
+    const git = await gitInfo(cwd, true);
+    if (!git) throw new ApiError(400, `${cwd} is not in a git repository, so a session there cannot work in a worktree`);
     const worktree = await createWorktree(cwd, shortIdOf(sessionId));
     // A folder inside the checkout works in the same folder inside the worktree.
     const inside = relative(git.root, cwd);

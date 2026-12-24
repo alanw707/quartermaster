@@ -13,6 +13,7 @@ import { checksNoticeText, reportedVerdict } from "../checks/notice.ts";
 import type { CheckConfig } from "../checks/config.ts";
 import type { Verdict } from "../checks/verdict.ts";
 import { createWorktree, shortIdOf, type SessionWorktree } from "../workspace.ts";
+import { WorkerProgress } from "./progress.ts";
 import { worktreeDiff } from "./evidence.ts";
 import { setupFailureText, type WorktreeSetupRun } from "../worktree-setup.ts";
 import type { RunningWorkers } from "./running.ts";
@@ -21,15 +22,6 @@ import type { BriefStart, SessionOptions } from "../session-options.ts";
 import { resolveModel, type ResolvedModel } from "../model-roles.ts";
 import { accessText, briefText, combineReports, MAX_JOBS, readJobs, reportText, type Job, type JobReport, type ModelSpec } from "./jobs.ts";
 
-/**
- * `delegate` (milestone ten, tickets 01 to 05; ADR-0023): the chief's resident tool. One call
- * takes 1 to 4 jobs; each runs as a Worker, a session of its own in this process with its own
- * record, model and cost, started from a brief (`started_from { kind: "brief" }`). They run at
- * the same time; the call returns once every one has reported, their replies combined under one
- * heading each. A worker never has `delegate` itself: one level.
- */
-
-/** The tool's name. */
 export const DELEGATE = "delegate";
 
 /** The prompt file that frames a brief as the worker's first message (ADR-0012). */
@@ -45,12 +37,12 @@ export function delegateParameters(roles: Record<string, string>) {
   return Type.Object({
     jobs: Type.Array(
       Type.Object({
-        brief: Type.String({ description: "Everything the worker needs; it sees nothing else." }),
+        brief: Type.String({ description: "Self-contained brief." }),
         model: Type.Optional(Type.String({ description: model })),
         access: Type.Optional(Type.Union([Type.Literal("read"), Type.Literal("write")], { description: "Default read." })),
-        files: Type.Optional(Type.Array(Type.String(), { description: "Files in scope." })),
+        files: Type.Optional(Type.Array(Type.String(), { description: "Writes: this repo only." })),
         timeLimitMinutes: Type.Optional(Type.Number({ description: "Default 30." })),
-        tokenLimit: Type.Optional(Type.Number({ description: "Default none." })),
+        tokenLimit: Type.Optional(Type.Number({ description: "Optional: all tokens, incl. cache." })),
       }),
       { minItems: 1, maxItems: MAX_JOBS },
     ),
@@ -243,6 +235,7 @@ async function runJob(host: Chief, run: JobRun): Promise<JobReport> {
       publish();
     }
   };
+  const progressLog = new WorkerProgress();
   const label: WorkerLabel = { id: sessionId, job: number };
   let worker: WorkerSession;
   let worktree: SessionWorktree | undefined;
@@ -260,7 +253,7 @@ async function runJob(host: Chief, run: JobRun): Promise<JobReport> {
   };
   try {
     // A writing job works in a worktree of its own, from the chief's HEAD, named by the worker's id (ticket 03).
-    if (job.access === "write") worktree = await createWorktree(host.cwd, shortIdOf(sessionId));
+    if (job.access === "write") worktree = await createWorktree(host.cwd, shortIdOf(sessionId), job.files);
     const cwd = worktree?.path ?? host.cwd;
     const connection = await connect(spec.provider, spec.model);
     const extensions = await loadExtensions({ cwd, settings: host.settings, model: connection.model.id, sessionId });
@@ -294,6 +287,7 @@ async function runJob(host: Chief, run: JobRun): Promise<JobReport> {
       // The role the job named, recorded as `session_start.role`: a fallback listed for it applies (ADR-0026).
       ...(spec.role !== undefined ? { role: spec.role } : {}),
       onEvent: (event: RunnerEvent) => {
+        progressLog.observe(event);
         if (event.type === "thinking_start") progress({ action: "Thinking", output: "" });
         if (event.type === "text_delta") progress({ action: "Writing", reply: ((activity.action === "Writing" ? activity.reply : "") + event.text).slice(-2000), output: "" }, activity.action === "Writing");
         if (event.type === "tool_call") {
@@ -388,6 +382,7 @@ async function runJob(host: Chief, run: JobRun): Promise<JobReport> {
       ...base,
       sessionId,
       ...(reply !== undefined ? { reply } : {}),
+      ...(problem ? { progress: progressLog.summary() } : {}),
       ...(problem ? { problem } : {}),
       ...kept,
       ...(diff !== undefined ? { diff } : {}),

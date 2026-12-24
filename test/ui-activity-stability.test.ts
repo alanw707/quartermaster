@@ -30,6 +30,12 @@ for (const auto of [true, false]) test(`activity labels do not displace the tran
     const input = page.locator("#composer textarea");
     await input.fill("Please investigate.\n".repeat(60));
     await input.press("Enter");
+    const card = page.locator('.card[data-tool="delegate"]');
+    await card.locator('.worker.running').nth(2).waitFor({ state: "attached" });
+    expect(await card.getByRole("link").count()).toBe(0);
+    expect(await card.locator("summary").first().innerText()).toContain("3 jobs");
+    await card.locator("summary").first().click();
+    expect(await card.locator(".worker-combined").count()).toBe(1);
     await page.locator(".delegate-workers .running .team-status", { hasText: "Writing" }).nth(2).waitFor();
     await input.fill("keep my draft");
     for (const width of [1280, 1024, 820]) {

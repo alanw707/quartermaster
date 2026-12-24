@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { createWorktree, foldersGit, gitInfo, leftoversText, nothingLeft, removeWorktree, samePath, worktreeLeftovers } from "../src/workspace.ts";
@@ -68,6 +68,29 @@ test("gitInfo: a detached HEAD has no branch; a repository with no commit has no
   expect(info!.head).toBeNull();
   expect(info!.branch).toBe("main");
   await expect(createWorktree(empty, "abc123")).rejects.toThrow(/no commit yet/);
+});
+
+test("worktree setup explains dubious ownership without changing Git trust", async () => {
+  // Git's test switch must be present when the child process starts.
+  const script = `import { createWorktree } from "./src/workspace.ts"; await createWorktree(process.argv[1], "abc111")`;
+  const result = Bun.spawnSync([process.execPath, "-e", script, repo], { env: { ...process.env,
+    GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: join(dir, "no-global-config"), GIT_TEST_ASSUME_DIFFERENT_OWNER: "1",
+  } });
+  expect(result.exitCode).not.toBe(0);
+  expect(result.stderr.toString()).toMatch(/dubious ownership.*safe.directory/s);
+});
+
+test("worktree setup rejects files outside the session repository before checkout", async () => {
+  await expect(createWorktree(repo, "abc222", [join(dir, "other", "index.ts")])).rejects.toThrow(/outside.*repository/);
+  expect(existsSync(join(dir, "home", "worktrees"))).toBe(false);
+});
+
+test("worktree setup accepts files of a repository opened through a linked folder, and still refuses others", async () => {
+  const link = join(dir, "linked");
+  symlinkSync(repo, link, "junction");
+  await expect(createWorktree(link, "abc333", [join(dir, "other", "index.ts")])).rejects.toThrow(/outside.*repository/);
+  const made = await createWorktree(link, "abc444", ["src/not-there-yet.ts", join(link, "a.ts")]);
+  expect(made.branch).toBe("qm/abc444");
 });
 
 test("createWorktree: a new branch from HEAD in <QM_HOME>/worktrees/<repo>-<id>, a worktree of the repository", async () => {
