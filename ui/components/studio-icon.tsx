@@ -4,6 +4,7 @@ const glyphs = {
   workers: "M4 21v-2a5 5 0 0 1 10 0v2 M12.5 7.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0 M16 5a3 3 0 0 1 0 6 M17 14a5 5 0 0 1 4 5v2",
   progress: "M3 18V9m6 9V4m6 14v-7m6 7V6",
   attach: "M8 12l7-7a4 4 0 0 1 6 6l-9 9a6 6 0 0 1-9-9l9-9m5 6-9 9a2 2 0 0 1-3-3l9-9",
+  drafts: "M6 3h8l5 5v13H6z M14 3v5h5 M9 13h7 M9 17h5",
   close: "M6 6l12 12M6 18 18 6",
   add: "M12 4v16M4 12h16",
   grip: "M8 5h.5M15 5h.5M8 12h.5M15 12h.5M8 19h.5M15 19h.5",

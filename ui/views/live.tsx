@@ -65,8 +65,6 @@ export function Live({ session }: { session: LiveSession }) {
       <RunBar session={session} />
       <div class="live-body">
         <Log session={session} jump={jump} />
-        {/* Below the Exchange, so what is being read stays where it is when a task starts or the last one ends. */}
-        <div class="activity-lane" role="region" aria-label="Live activity"><ActivityCard key={session.id} session={session} /></div>
       </div>
       <div class="live-foot">
         <div class="foot-line">
@@ -85,6 +83,8 @@ export function Live({ session }: { session: LiveSession }) {
         {session.running && session.gate.value && (
           <WorkflowGate gate={session.gate.value} busy={session.busy.value} answer={(decision) => session.answerGate(session.gate.value!.stage, decision)} />
         )}
+        {/* On the message box's top edge: what runs, and what the next message steers. Of one height while anything runs. */}
+        <div class="activity-lane" role="region" aria-label="Live activity"><ActivityCard key={session.id} session={session} /></div>
         {session.running && <Composer session={session} />}
         {!session.running && !continuedIn && <ContinueOffer id={session.id} endReason={session.endReason} />}
         {/* A session started in a worktree: its removal, or what is left in it (ticket 07). */}

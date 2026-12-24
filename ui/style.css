@@ -647,7 +647,7 @@ button.small { font-size: var(--text-xs); padding: 0.125rem var(--s-2); }
 .composer-box[data-effort="medium"] { --effort-color: light-dark(#426eb4, #7ea9f4); }
 .composer-box[data-effort="high"] { --effort-color: light-dark(#7548a4, #b498f0); }
 .composer-box[data-effort="xhigh"] { --effort-color: light-dark(#a65e20, #efaf72); }
-.composer-box:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+.composer-box:focus-within { outline: 2px solid var(--accent); outline-offset: -1px; }
 #composer textarea { field-sizing: content; min-height: min(calc(var(--composer-lines, 1) * 1lh + var(--s-3) + var(--s-1)), 28vh); max-height: min(12lh, 28vh); overflow-y: auto; width: 100%; display: block; box-sizing: border-box; border: 0; border-radius: 16px 16px 0 0; background: none; padding: var(--s-3) var(--s-4) var(--s-1); resize: none; }
 .draft-screenshots { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--s-2); padding: var(--s-2) var(--s-4) 0; }
 .draft-screenshots-list { display: flex; flex-wrap: wrap; gap: var(--s-2); min-width: 0; }
@@ -780,6 +780,8 @@ details.worked > summary:hover { color: var(--text); }
 .turn:is(.running, .inspected) .worked-items { margin: 0; }
 .turn.inspected .worked-items { margin-top: var(--s-3); }
 .item.thinking { border-color: var(--line); color: var(--muted); font-size: var(--text-xs); }
+/* Steps are lighter than the answer they led to. */
+.worked-items .card > details:not([open]) > summary .does { font-weight: 400; }
 /* A thought opens the steps it led to. */
 .worked-items > :is(.item.tool, .job-activity) + .item.thinking { margin-block-start: var(--s-2); }
 /* One line each, as a tool call's: a thought is read by opening it. */
@@ -847,7 +849,7 @@ details.item.thinking .markdown { margin-top: var(--s-1); color: var(--muted); f
 .model-item .check { display: none; }
 .model-item .label { flex: 1; }
 .model-item .detail { color: var(--muted); font-size: var(--text-xs); font-weight: normal; font-variant-numeric: tabular-nums; }
-.model-note { color: var(--muted); padding: var(--s-1) var(--s-3); margin: 0; }
+.model-note { color: var(--muted); padding: 0; margin: 0; }
 /* The track sits on the raised composer box, so it is drawn from the text colour, not a surface (raised and surface match in dark). */
 .segments { display: inline-flex; flex: none; padding: 2px; gap: 2px; border-radius: 999px; background: color-mix(in srgb, var(--text) 7%, transparent); }
 .segment { position: relative; cursor: pointer; }
@@ -1435,12 +1437,14 @@ details.largest { overflow-x: auto; }
 }
 
 /* Workflows, goals and direct delegation */
-.studio-link, .studio-trigger, .run-bar button, .studio button, #composer .buttons button[aria-label="Attach screenshot"] {
+.studio-link, .studio-trigger, .run-bar button, .studio button, #composer .buttons :is(.draft-toggle, button[aria-label="Attach screenshot"]) {
   display:inline-flex; align-items:center; justify-content:center; gap:var(--s-2);
 }
-.studio-link { width:100%; margin-top:var(--s-2); background:transparent; border-color:var(--line); font-weight:500; }
-.composer-row .buttons button.studio-trigger,.composer-row .buttons button[aria-label="Attach screenshot"] { min-height:2.25rem; min-width:2.25rem; padding:var(--s-1) var(--s-2); }
-.run-bar { font-size:var(--text-sm); padding:var(--s-1) var(--s-4); background:var(--accent-soft); flex:none; }
+.studio-link { width:100%; margin-top:var(--s-2); background:transparent; border-color:transparent; font-weight:500; }
+.composer-row .buttons button.studio-trigger,.composer-row .buttons button.draft-toggle,.composer-row .buttons button[aria-label="Attach screenshot"] { min-height:2.25rem; min-width:2.25rem; padding:var(--s-1) var(--s-2); }
+.run-bar { font-size:var(--text-sm); padding:var(--s-1) var(--s-4); border-bottom:1px solid var(--line); flex:none; }
+.run-bar > button:not(.run-label) { color:var(--muted); font-weight:400; }
+.run-bar > button:not(.run-label):hover { color:var(--text); }
 .run-bar button {background:none;border:1px solid transparent;padding:.3rem .45rem}
 button.run-label {min-width:0; flex:1; justify-content:flex-start}
 .run-label span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -1531,35 +1535,38 @@ button.run-label {min-width:0; flex:1; justify-content:flex-start}
 }
 @keyframes team-wave { from { transform: scaleY(.45) } to { transform: scaleY(1.8) } }
 .team-map header, .worker-now strong { display: flex; align-items: center; gap: 8px; font-size: var(--text-sm); }
-/* Of one height while anything runs, so tasks coming and going never resize the log; none when idle. */
-.activity-lane { flex: none; block-size: 4.5rem; display: grid; align-items: center; grid-template-columns: minmax(0,1fr); }
+/* The message box's top edge while anything runs: two rows, always, so tasks coming and going never resize the log. */
+/* The overlap is the message box's own space above it. */
+.activity-lane { block-size: calc(4rem + var(--s-1)); margin-block-end: calc(-1 * var(--s-1)); display: grid; align-items: end; grid-template-columns: minmax(0,1fr); }
 .live-layout .activity-lane:empty { display: none; }
-.activity-lane > .team-status, .activity-failure { justify-self: center; font-size: var(--text-sm); }
+.activity-lane > .team-status, .activity-failure { place-self: center; font-size: var(--text-sm); }
 .activity-failure { color: var(--bad); }
 button.activity-card {
-  box-sizing: border-box; width: min(var(--column), calc(100% - 2 * var(--s-5))); margin-inline: auto;
-  display: grid; grid-template-columns: auto minmax(0,1fr); grid-template-rows: auto auto; align-items: center;
-  column-gap: var(--s-3); padding: .25rem .5rem; min-width: 0; text-align: start;
-  background: var(--surface); border: 1px solid var(--control-line); border-radius: var(--radius);
-  color: var(--text); font-size: var(--text-sm); line-height: 1.3;
+  box-sizing: border-box; block-size: 100%; width: calc(min(var(--column), 100%) - 1.5rem); margin-inline: auto;
+  display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center;
+  column-gap: var(--s-3); padding: .25rem var(--s-3); min-width: 0; text-align: start;
+  background: var(--surface); border: 1px solid var(--raised-line); border-block-end: 0; border-radius: 12px 12px 0 0;
+  color: var(--text); font-size: var(--text-sm); font-weight: 400; line-height: 1.3;
 }
 button.activity-card:hover, button.team-member:hover { background: var(--surface-hover); }
-.activity-heading { display: flex; gap: var(--s-1); align-items: center; }
-.activity-counts, .activity-task small, .activity-progress { color: var(--muted); font-size: var(--text-xs); }
-.activity-tasks { grid-area: 1/2/4; display: grid; gap: .15rem; min-width: 0; }
+.activity-task small, .activity-progress { color: var(--muted); font-size: var(--text-xs); }
+.activity-tasks { display: grid; gap: .3rem; min-width: 0; }
 .activity-task { display: flex; gap: var(--s-2); align-items: baseline; min-width: 0; }
-.activity-task > *, .activity-link, .activity-counts { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.activity-label { flex: 1 1 0; }
+.activity-task:only-child { flex-wrap: wrap; row-gap: .15rem; }
+.activity-task:only-child .activity-progress { flex: 1 0 100%; max-width: none; padding-inline-start: 1rem; }
+.activity-task > *, .activity-link { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.activity-label { flex: 1 1 0; font-weight: 500; }
+.activity-dot { display: inline-block; width: .5rem; height: .5rem; margin-inline-end: .5rem; border-radius: 50%; border: 1px solid var(--muted); box-sizing: border-box; }
+.activity-task[data-executing] .activity-dot { background: var(--running); border-color: var(--running); }
 .activity-task small { max-width: 46%; }
 .activity-progress { max-width: 58%; font-variant-numeric: tabular-nums; }
 .activity-link, .team-link { color: var(--accent); font-weight: 600; }
 .activity-link { font-size: var(--text-xs); max-width: 13rem; }
-.activity-task[data-executing] .activity-label { color: var(--running); font-weight: 600; }
+.activity-link:not([data-alert]) { color: var(--muted); font-weight: 400; }
 @keyframes activity-sweep { from { background-position: 100% 0; } to { background-position: -100% 0; } }
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
   @supports (background-clip: text) {
-    .live-layout[data-executing] .card[data-running]:not([data-tool="job"]) :is(.tool-name, .does),
-    .activity-task[data-executing] .activity-label {
+    .live-layout[data-executing] .card[data-running]:not([data-tool="job"]) :is(.tool-name, .does) {
       background-image: linear-gradient(100deg,var(--running) 40%,var(--text) 50%,var(--running) 60%);
       background-size: 200% 100%; background-clip: text; color: transparent;
       animation: activity-sweep 4s linear infinite;
@@ -1577,19 +1584,12 @@ button.activity-card:hover, button.team-member:hover { background: var(--surface
     box-shadow: 0 0 0 1px var(--running), 0 0 14px -2px var(--running); animation: qm-breathe 2.4s ease-in-out infinite;
   }
   /* Outside the focus ring, which would cover it: the box has the focus most of the time work runs. */
-  .live-layout[data-executing] .composer-box:focus-within::before { inset: -4px; border-radius: 17px; }
+  .live-layout[data-executing] .composer-box:focus-within::before { inset: -2px; border-radius: 15px; }
 }
 @keyframes qm-breathe { 0%, 100% { opacity: .15; } 50% { opacity: .9; } }
 @container live-chat (max-width: 47.999rem) {
-  .activity-lane { block-size: 6.75rem; }
-  button.activity-card { width: calc(100% - 2 * var(--s-4)); grid-template-columns: minmax(0,1fr) auto; column-gap: .25rem; }
-  .activity-counts { display: none; }
-  .activity-link { grid-area: 1/2; max-width: 7rem; }
-  .activity-tasks { grid-area: 2/1/3/3; }
-  .activity-task { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,auto); gap: 0 .25rem; }
   .activity-task small { max-width: 10rem; }
-  .activity-progress { grid-column: 1/-1; max-width: none; }
-  .activity-heading { white-space: nowrap; overflow: hidden; }
+  .activity-task:not(:only-child) .activity-progress { display: none; }
 }
 /* At overlay widths the drawer already makes chat inert. Use its Workers selector. */
 @media (max-width: 60rem) {
@@ -2074,12 +2074,9 @@ button.open-external:hover {background:var(--accent-soft)}
 .draft-panel { display:flex; flex-wrap:wrap; gap:var(--s-2); }
 .draft-panel :is(p, pre) { flex:1 0 100%; min-width:0; margin:0; }
 .draft-panel p { color:var(--muted); }
-.composer-row .draft-toggle { background:none; border-color:transparent; color:var(--muted); white-space:nowrap; padding:var(--s-1); }
+.composer-row .draft-toggle { background:none; border-color:transparent; }
 .composer-row .draft-toggle[aria-expanded=true] { background:var(--surface); color:var(--text); }
 .review-outcome { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2); padding-block:var(--s-2); }
-@container message-box (max-width: 32rem) {
-  .composer-row .controls:has(.draft-toggle):not(:has(.segments)) { flex-wrap:wrap; min-width:0; }
-}
 
 /* A short window, such as 1024 × 640 at 200% zoom: what is left goes to the conversation. The last turn's figures are in
    Usage too, so they give up their line, and Jump to latest floats at the conversation's end. */
@@ -2227,7 +2224,7 @@ button.open-external:hover {background:var(--accent-soft)}
 :root[data-design=watch] #composer button[type="submit"]:not(:disabled) { background: var(--text); border-color: var(--text); color: var(--bg); }
 :root[data-design=watch] #composer button[type="submit"]:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 85%, var(--bg)); }
 /* Book's accent is its ink, so a link needs its underline to look like one. */
-:root[data-design=book]:not([data-accent]) :is(.activity-link, .team-link, .foot-line button.verify) { text-decoration: underline; }
+:root[data-design=book]:not([data-accent]) :is(.activity-link[data-alert], .team-link, .foot-line button.verify) { text-decoration: underline; }
 /* Under a design, what needs you and what may be out of date wear the warning colour, never the action colour. */
 :root:is([data-design], [data-accent]) .needs-review { color: var(--warn); border-color: var(--warn-line); }
 :root:is([data-design], [data-accent]) .team-status.notice { color: var(--warn); }

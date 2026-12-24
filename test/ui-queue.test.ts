@@ -516,7 +516,7 @@ test("Live activity persists through idle replies and a worker without moving th
         overlap: el.getBoundingClientRect().top < doc.querySelector(".exchange-pane")!.getBoundingClientRect().bottom - 1,
         motion: doc.defaultView!.getComputedStyle(label).animationName };
     });
-    expect({ width, ...geometry }).toEqual({ width, overflow: false, overlap: false, motion: width === 768 ? "none" : "activity-sweep" });
+    expect({ width, ...geometry }).toEqual({ width, overflow: false, overlap: false, motion: "none" });
   }
   const parallel = await layout();
   // Reading back while the last tasks end: the text in view stays where it is.

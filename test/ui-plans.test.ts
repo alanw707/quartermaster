@@ -45,7 +45,8 @@ test("a workflow is set up by talking: the model asks, shows the plan, changes i
   // The pick marks the message; there is nothing to fill in.
   await page.locator(".pick-tag", { hasText: "Feature" }).waitFor();
   expect(await composer().getAttribute("placeholder")).toBe("What is this Feature for?");
-  expect(await composer().evaluate(el => el === el.ownerDocument.activeElement)).toBe(true);
+  // The focus comes a frame after the mark.
+  await page.locator("#field-message:focus").waitFor({ timeout: 5000 });
   await composer().fill("Add CSV export");
   await composer().press("Enter");
   await page.locator("#live").getByText("Should the file use commas").waitFor();

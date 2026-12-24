@@ -358,8 +358,6 @@ export function Composer({ session }: { session: LiveSession }) {
             <ModelMenu session={session} />
             <ThinkingControl session={session} />
             <ContextControl session={session} />
-            <button class="draft-toggle" type="button" ref={draftButton} aria-expanded={draftOpen}
-              onClick={() => setDraftFor(draftOpen ? undefined : session.id)}>Drafts</button>
           </span>
           {/* The keys, for a screen reader; the placeholder says the short of it. */}
           <span class="hints" id="composer-hints">
@@ -385,6 +383,8 @@ export function Composer({ session }: { session: LiveSession }) {
               if (input.files) void session.attachImage(input.files);
               input.value = "";
             }} />
+            <button class="draft-toggle" type="button" aria-label="Drafts" title="Drafts" ref={draftButton} aria-expanded={draftOpen}
+              onClick={() => setDraftFor(draftOpen ? undefined : session.id)}><Icon name="drafts"/></button>
             <button type="button" disabled={attaching || images.length >= MAX_CHAT_IMAGES} aria-label="Attach screenshot" title={`Attach up to ${MAX_CHAT_IMAGES} PNG or JPEG screenshots (up to 5 MiB each)`} onClick={() => {
               close();
               fileInput.current?.click();

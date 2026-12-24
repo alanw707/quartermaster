@@ -127,15 +127,19 @@ export function ActivityCard({ session }: { session: LiveSession }) {
   const awaited = ordered.findIndex(t => t.waiting && t.key.startsWith("job-"));
   const tasks = awaited > 1 ? [ordered[0]!, ordered[awaited]!] : ordered.slice(0, 2);
   visible.current = tasks.map(t => t.key);
+  const more = total - tasks.length;
+  // What must be seen without opening anything; the rest of the summary is for a screen reader.
+  const alert = warning || (needsInput ? "Needs input" : failed ? `${failed} failed` : undefined);
   return <button type="button" class="activity-card team-strip" onClick={openDetails}>
-    <span class="activity-heading"><Beacon active={active} /><strong>Activity · {total} active</strong></span>
-    <span class="activity-counts">{[agents.length && `${agents.length} ${agents.length === 1 ? "worker" : "workers"}`, jobs.length && `${jobs.length} ${jobs.length === 1 ? "command" : "commands"}`, checks && "checks"].filter(Boolean).join(" · ")}</span>
+    <span class="spoken">Activity · {total} active </span>
+    <span class="spoken">{[agents.length && `${agents.length} ${agents.length === 1 ? "worker" : "workers"}`, jobs.length && `${jobs.length} ${jobs.length === 1 ? "command" : "commands"}`, checks && "checks"].filter(Boolean).join(" · ")}</span>
     <span class="activity-tasks">{tasks.map(task => <span class="activity-task" key={task.key} data-task={task.key} data-executing={active && !task.waiting ? "" : undefined}>
-      <span class="activity-label" title={task.label}>{task.mark !== undefined && <TaskMark n={task.mark} />}{task.label}</span>
+      <span class="activity-label" title={task.label}><i class="activity-dot" aria-hidden="true" />{task.mark !== undefined && <TaskMark n={task.mark} />}{task.label}</span>
       <small title={task.detail}>{task.start !== undefined && <><Elapsed start={task.start}/> · </>}{task.detail}</small>
-      {task.progress && <Progress data={task.progress} check={task.progress === checks}/>}
+      {/* Alone it has the second line; beside another, only results are worth the room. */}
+      {task.progress && (tasks.length === 1 || (task.progress as Observation).passed !== undefined || (task.progress as Observation).failed !== undefined) && <Progress data={task.progress} check={task.progress === checks}/>}
     </span>)}</span>
-    <span class="activity-link">{warning || (needsInput ? "Needs input" : failed ? failed + " failed ›" : "View details ›")}</span>
+    <span class="activity-link" data-alert={alert ? "" : undefined}>{alert}{alert && more > 0 && " · "}{more > 0 && `+${more} more`}<span class="spoken"> View details</span><span aria-hidden="true"> ›</span></span>
   </button>;
 }
 
