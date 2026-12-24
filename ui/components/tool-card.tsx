@@ -21,7 +21,7 @@ import { changesNothing, noChangeWords } from "../state/no-change.ts";
 import { diffCounts, LineDiff } from "./diff.tsx";
 import { progress, TaskItems, tasksOf } from "./task-list.tsx";
 import { currentSessionId } from "../state/route.ts";
-import { DelegateWorkers } from "./workers.tsx";
+import { delegateRows, DelegateWorkers } from "./workers.tsx";
 import { showMarks } from "../state/appearance.ts";
 
 /** What a `write`'s file held before it, as the core carries it (src/tools/previous.ts). */
@@ -171,10 +171,8 @@ function subject(name: string, args: Args): string | undefined {
       return tasks ? `${progress(tasks)}${current ? ` · ${current.content}` : ""}` : undefined;
     }
     case "delegate": {
-      // How many jobs, and the first brief's first line (milestone ten); each report is in the full output.
-      const jobs = Array.isArray(args.jobs) ? (args.jobs as { brief?: unknown }[]) : [];
-      const first = typeof jobs[0]?.brief === "string" ? jobs[0].brief.trim().split("\n")[0] : undefined;
-      return jobs.length === 0 ? undefined : `${jobs.length} job${jobs.length === 1 ? "" : "s"}${first ? `: ${first}` : ""}`;
+      const count = Array.isArray(args.jobs) ? args.jobs.length : 0;
+      return count ? `${count} ${count === 1 ? "job" : "jobs"}` : undefined;
     }
     default: {
       // A tool Quartermaster does not know: its first short text argument says most.
@@ -363,6 +361,9 @@ export function ToolCard({
     ? shellOutput(result.text).output : undefined;
   // Collapsed, a command's output shows only in an open card.
   const tail = name === "shell" && (!autoCollapseOutput.value || open) && (result ? !!retained?.trim() : running || live !== undefined);
+  const chief = name === "delegate" && currentSessionId.value;
+  const workers = chief && callId ? delegateRows(chief, callId) : [];
+  const exceptions = workers.filter(row => ["failed", "stopped", "cancelled"].includes(row.state));
   const heading = <>
     {mark !== undefined && <TaskMark n={mark} />}
     {does ? <span class="does" title={command}>{does}</span> : <span class="tool-name">{skillName ? skillVerb : name === "job" && a.stop === true ? stage === "running" ? "Stopping job" : "Stop job" : verb(name, previous, stage)}</span>}
@@ -372,6 +373,8 @@ export function ToolCard({
         {skillName ?? about}
       </code>
     )}
+    {exceptions.length > 0 && <span class="status">{exceptions.length === 1
+      ? `Job ${exceptions[0]!.job} ${exceptions[0]!.words}` : `${exceptions.length} incomplete`}</span>}
     {more > 0 && <span class="more">{`+${more} more`}</span>}
     {/* A command that went well needs no word for it; one that did not says how it ended. */}
     {state && <span class={`status${state === "exit 0" ? " went-well" : ""}`}>{state}</span>}
@@ -381,12 +384,12 @@ export function ToolCard({
       {/* Closed: one line, until a click (or Ctrl+O) opens it; what is inside is rendered only while open. */}
       {name === "job" && !result ? <div class="job-pending">{heading}</div> : <details open={open} onToggle={onToggle}>
         <summary>{heading}</summary>
+        {chief && callId && <DelegateWorkers chief={chief} callId={callId} rows={workers} />}
         {open && name !== "job" && <Body name={name} args={a} previous={previous} result={result} />}
         {/* The plan is all there is to a task list's result. */}
         {open && result && (name !== "tasks" || result.isError) && <FullOutput result={result} />}
       </details>}
       {tail && <LiveTail command={str(a.command) ?? ""} live={retained ?? live} />}
-      {name === "delegate" && callId && currentSessionId.value && <DelegateWorkers chief={currentSessionId.value} callId={callId} />}
     </div>
   );
 }

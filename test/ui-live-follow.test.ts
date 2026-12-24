@@ -72,7 +72,7 @@ async function goalWithRunningWorkers(after: { chunks: string[]; chunkDelayMs?: 
   await input.fill("goal: implement the next phase");
   await input.press("Enter");
   await page.getByText("running delegate").waitFor();
-  await page.locator(".exchange-content > .turn").last().locator(".delegate-workers .running").nth(1).waitFor().catch(() => undefined);
+  await page.locator(".exchange-content > .turn").last().locator('.card[data-tool="delegate"] > details > summary').click();
 }
 
 test("a goal after a finished turn runs as its own turn, newest work at the bottom", async () => {
