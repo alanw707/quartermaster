@@ -118,7 +118,8 @@ test("a fixture extension using every event, and sendMessage with each deliverAs
     "tool_call secret via use_tool {}",
     "arguments are frozen",
     "tool_result secret via use_tool",
-    'tool_call shell {"command":"echo made > made.txt"}',
+    // The model gave no summary (ADR-0034): a handler sees it empty, as the definition says there is one.
+    'tool_call shell {"command":"echo made > made.txt","summary":""}',
     "arguments are frozen",
     'tool_call read {"path":"notes.txt"}',
     "arguments are frozen",
