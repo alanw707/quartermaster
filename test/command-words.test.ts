@@ -58,6 +58,8 @@ test("nothing hides what a script changes: not a pipe, a familiar command beside
 test("text a script carries, and its comments, are not commands it runs", () => {
   expect(commandWords("@'\ngit push\nrm -rf x\n'@ | Set-Content notes.txt")).toBe("Write notes.txt");
   expect(commandWords("cat > a.sh <<'EOF'\nrm -rf x\nEOF\nbun test")).toBe("Run the tests");
+  expect(commandWords("Start-Sleep 4; 'slept'")).toBe("Wait 4 seconds");
+  expect(commandWords("$env:QM_CLI = 'qm.exe'; bun test")).toBe("Run the tests");
   expect(commandWords("# git push comes later\ngit status")).toBe("See what has changed");
 });
 

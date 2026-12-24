@@ -272,7 +272,7 @@ test("Activity is a wide transient strip above Chat and hands completed work to 
   expect((await post(`/api/sessions/${id}/messages`, { text: "Run checks" })).status).toBe(202);
   await running.waitFor();
   await page.locator("#live").getByText("Checks are running.").waitFor();
-  expect(await running.innerText()).toContain("Test run");
+  expect(await running.innerText()).toContain("Wait for finish.txt to appear");
   for (const width of [360, 640, 1100, 1600, 2800]) {
     await page.setViewportSize({ width, height: 900 });
     await checkCard();

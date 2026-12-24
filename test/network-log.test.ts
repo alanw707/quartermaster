@@ -254,7 +254,8 @@ describe("the wrapper", () => {
       expect(networkLogPath()).toBe(join(box.home, "network.jsonl"));
       expect(entry).toMatchObject({ provider: "test", feature: "timeout", method: "POST", url: `http://127.0.0.1:${port}/token?code=***`, error: "timed out" });
       expect(entry!.status).toBeUndefined();
-      expect(entry!.durationMs).toBeGreaterThanOrEqual(90);
+      // Windows' clock moves in steps of about 16 ms, so a wait of 100 can be told as 84.
+      expect(entry!.durationMs).toBeGreaterThanOrEqual(75);
       expectNoSecret(logText(), ["hidden-code-1", "hidden-bearer-2", "hidden-body-3"]);
     });
 

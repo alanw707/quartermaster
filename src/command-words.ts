@@ -155,12 +155,16 @@ const PREFIX = /^(?:\$[\w:]+(?:\.\w+)*\s*\+?=\s*|(?:if|foreach|foreach-object|wh
 /** A statement's work, without what stands before it; a program given by its path is known by its name. */
 function workOf(statement: string): string {
   let bare = statement;
+  let called = false;
   // One at a time and not many: a real statement has two or three.
   for (let n = 0; n < 12; n++) {
     const found = PREFIX.exec(bare);
     if (!found) break;
+    called ||= found[0].trimEnd().endsWith("&");
     bare = bare.slice(found[0].length);
   }
+  // Text in quotes is only text, unless `&` runs it.
+  if (!called && /^["']/.test(bare)) return "";
   return bare
     .replace(/^(["'])(?:[^"']*[\\/])?([\w.-]+?)(?:\.exe|\.cmd)?\1/i, "$2")
     .replace(/^[^\s"'|]*[\\/]([\w.-]+?)(?:\.exe|\.cmd)?(?=\s|$)/i, "$1");
