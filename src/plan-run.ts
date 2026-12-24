@@ -1,4 +1,6 @@
+import { capReport } from "./workers/cap-report.ts";
 import type { Session } from "./runner.ts";
+import { delegationCheckout } from "./workspace.ts";
 import { connect } from "./gateway.ts";
 import { resolveModel } from "./model-roles.ts";
 import { readJobs } from "./workers/jobs.ts";
@@ -74,23 +76,7 @@ const active = (s: Progress) => !["stopped", "complete"].includes(s.status);
 /** How often a run's counters alone (requests, tokens) are told to the app while they change. */
 export const PROGRESS_MS = 250;
 
-/**
- * The most of the workers' reports a run keeps, in its `desktop_run` snapshots and on the stream.
- * The next round's prompt reads 24,000 characters of them; each worker's own record keeps its whole report.
- */
-export const REPORT_CHARS = 64_000;
-const JOB_HEADING = /^## Job \d+ of \d+ \([^\n]+\)\s*$/gm;
-
-/** A workers' report cut to `REPORT_CHARS`, each job's part cut alike so every job keeps its heading and its start. */
-export function capReport(report: string | undefined): string | undefined {
-  if (report === undefined || report.length <= REPORT_CHARS) return report;
-  const headings = [...report.matchAll(JOB_HEADING)].map((match) => match.index!);
-  const starts = headings.length && headings[0] === 0 ? headings : [0, ...headings];
-  const parts = starts.map((start, i) => report.slice(start, starts[i + 1] ?? report.length));
-  const share = Math.floor(REPORT_CHARS / parts.length);
-  const cut = "\n…(cut; the worker's record has the whole report)\n";
-  return parts.map((part) => (part.length <= share ? part : part.slice(0, Math.max(0, share - cut.length)) + cut)).join("");
-}
+export { REPORT_CHARS, capReport } from "./workers/cap-report.ts";
 
 /** Charge completed model responses once, including workers and Handoff turns.
  * Concurrent requests already in flight may take the total over the budget. */
@@ -291,7 +277,7 @@ export class PlanRun {
     if (wait <= 0) return this.tell();
     this.countedTimer = setTimeout(() => this.tell(), wait);
   }
-  start(plan: Plan) {
+  start(plan: Plan, target?: Progress["target"]) {
     validate(plan);
     requireValue(!this.engaged, "Finish or stop the current run first.");
     const flow = this.session.workflowNow;
@@ -308,7 +294,7 @@ export class PlanRun {
         hash: sha256(JSON.stringify(stages)),
       });
     }
-    this.state = { id: crypto.randomUUID(), plan, stage: 0, attempt: 0, used: 0, elapsed: 0, note: "Starting", status: "running" };
+    this.state = { id: crypto.randomUUID(), plan, ...(target && { target }), stage: 0, attempt: 0, used: 0, elapsed: 0, note: "Starting", status: "running" };
     return this.run();
   }
   resumeLimits(limits?: unknown) {
@@ -482,9 +468,15 @@ export class PlanRun {
           }
         }
         if (step.jobs.length && r.assigned !== r.stage) {
+          if (r.target) {
+            const current = await delegationCheckout(session.runsOn.cwd);
+            if (!alive()) break;
+            requireValue(session.record.sessionId === r.target.sessionId && current.root === r.target.root && current.branch === r.target.branch && current.head === r.target.head &&
+              session.permissionLevel === r.target.permission, "The target checkout or permissions changed. Review and start a new delegation.");
+          }
           this.update("running", "Running " + step.jobs.length + " worker" + (step.jobs.length === 1 ? "" : "s"));
           const jobs = step.jobs.map((job) => ({ ...job, brief: [p.request, p.criteria, job.brief].filter(Boolean).join("\n\n") }));
-          const result = await session.assignWorkers(jobs, controller.signal, p.kind === "workers").finally(() => this.hooks.workersEnded?.());
+          const result = await session.assignWorkers(jobs, controller.signal, p.kind === "workers", r.target).finally(() => this.hooks.workersEnded?.());
           r.call = result.toolCallId;
           r.report = capReport(result.report);
           if (result.ok) r.assigned = r.stage;

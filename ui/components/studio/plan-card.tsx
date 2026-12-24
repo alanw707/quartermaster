@@ -3,12 +3,12 @@
  * latest plan of a session that is here and idle can be started.
  */
 import type { ComponentChildren } from "preact";
-import { useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import { PLAN_FENCE, planIn } from "../../../src/plan-draft.ts";
-import { goalBudget, type Assignment, type Plan } from "../../../src/studio.ts";
-import { ApiProblem, post } from "../../api.ts";
+import { goalBudget, type Assignment, type DelegationTarget, type Plan } from "../../../src/studio.ts";
+import { api, ApiProblem, post } from "../../api.ts";
 import { messageOf } from "../../format.ts";
-import { currentSessionId } from "../../state/route.ts";
+import { currentSessionId, go } from "../../state/route.ts";
 import { openSessions, type LiveSession } from "../../state/sessions.ts";
 import { Icon } from "../studio-icon.tsx";
 import { active, endpoint } from "./shared.ts";
@@ -63,20 +63,58 @@ function PlanCard({ plan, text }: { plan: Plan; text: string }) {
   const { session, current } = here(text);
   const [working, setWorking] = useState(false);
   const [problem, setProblem] = useState("");
+  const [destination, select] = useState("");
+  const [preview, setPreview] = useState<DelegationTarget>();
+  const [confirmed, confirm] = useState(false);
+  const [sent, setSent] = useState("");
+  // Counts refused starts: each reads the target afresh, to be confirmed again.
+  const [refused, setRefused] = useState(0);
+  const route = destination && session ? `${endpoint(session.id)}/delegate-to/${encodeURIComponent(destination)}` : "";
+  useEffect(() => {
+    if (!route) return;
+    let current = true;
+    api(route).then(result => { if (current) setPreview(result); }, error => { if (current) setProblem(messageOf(error)); });
+    return () => { current = false; };
+  }, [route, refused]);
+  // The card is made anew each time its session is shown: where its plan went is the session's to say.
+  const askSent = current && plan.kind === "workers" && session ? endpoint(session.id) + "/delegated" : "";
+  useEffect(() => {
+    if (!askSent) return;
+    let current = true;
+    api(askSent).then(({ target }) => { if (current && target) setSent(target.root); }, () => { /* A start is still refused by the core. */ });
+    return () => { current = false; };
+  }, [askSent]);
   const [saved, setSaved] = useState<"saved" | "exists">();
   // With none set up, "all checks" is no check at all.
   const hasChecks = session?.verdict.value?.checks.length !== 0;
   const run = session?.run.value;
   const started = !!run && same(run.plan, plan);
-  const blocked = started ? (active(run) ? "Started" : "Finished") : !current ? "Replaced by a later plan" : active(run) ? "Another run is active. Finish or stop it first." : "";
+  const targets = current && plan.kind === "workers" ? [...openSessions.value.values()].filter(other =>
+    other.running && other.id !== session!.id && !other.start?.chatOnly && other.session.cwd !== session!.session.cwd) : [];
+  const selected = targets.find(other => other.id === destination);
+  const blocked = sent ? `Sent to ${sent}` : started ? (active(run) ? "Started" : "Finished") : !current ? "Replaced by a later plan" : active(run) ? "Another run is active. Finish or stop it first." : "";
   const start = async () => {
     setWorking(true);
     setProblem("");
     try {
+      if (destination) {
+        if (!confirmed || !selected || !preview || preview.sessionId !== destination) return;
+        await post(route, { plan, confirmTarget: preview });
+        setSent(preview.root);
+        go({ view: "live", id: destination });
+        return;
+      }
       // A goal runs on the model set for goals, as one typed as "goal: …" does.
       const role = plan.kind === "goal" && session!.modelChoice.peek()?.roles?.some(each => each.role === "goal");
       await post(endpoint(session!.id) + "/run", { action: "start", plan: role ? { ...plan, steps: plan.steps.map(step => ({ ...step, model: step.model ?? "goal" })) } : plan });
-    } catch (error) { setProblem(messageOf(error)); }
+    } catch (error) {
+      setProblem(messageOf(error));
+      if (destination) {
+        confirm(false);
+        setPreview(undefined);
+        setRefused(count => count + 1);
+      }
+    }
     finally { setWorking(false); }
   };
   const save = async (replace: boolean) => {
@@ -103,10 +141,26 @@ function PlanCard({ plan, text }: { plan: Plan; text: string }) {
         {step.jobs.length > 0 && <Workers jobs={step.jobs} />}
       </details>
     </li>)}</ol> : plan.steps[0]!.jobs.length > 0 && <Workers jobs={plan.steps[0]!.jobs} />}
+    {!blocked && plan.kind === "workers" && <>
+      <label>Target repository
+        <select style={{ display: "block", width: "100%", minWidth: 0 }} disabled={working} value={destination}
+          onChange={event => { select(event.currentTarget.value); setPreview(undefined); confirm(false); setProblem(""); }}>
+          <option value="">This session · {session!.session.cwd}</option>
+          {targets.map(t => <option key={t.id} value={t.id}>{t.session.cwd} · {t.id}</option>)}
+          {destination && !selected && <option value={destination} disabled>Target closed</option>}
+        </select>
+      </label>
+      {!destination ? <small>Open another repository root in a project tab to delegate there.</small>
+        : !selected ? <p role="alert">Choose an open target session.</p>
+        : preview ? <>
+          <small>All jobs, permissions ({preview.permission}), costs and reviews belong to the target session. Changes require separate acceptance.</small>
+          <label><input type="checkbox" checked={confirmed} disabled={working} onChange={e => confirm(e.currentTarget.checked)} /> Send this plan to <code>{preview.root}</code> on <strong>{preview.branch}</strong> ({preview.head.slice(0, 10)})</label>
+        </> : !problem && <small role="status">Checking repository…</small>}
+    </>}
     <small class="muted">{plan.kind === "goal" ? `Stops at ${goalBudget(plan).toLocaleString("en-US")} tokens.` : `Stops after ${plan.requests} requests or ${plan.minutes} minutes.`} Your spending limits also apply.</small>
     <div class="answer">
       {blocked ? <span class="muted" role="status">{blocked}</span> : <>
-        <button type="button" class="primary" disabled={working || session!.busy.value} onClick={start}>{working ? "Starting…" : START[plan.kind]}</button>
+        <button type="button" class="primary" disabled={working || session!.busy.value || (!!destination && (!selected || !confirmed || selected.busy.value || active(selected.run.value)))} onClick={start}>{working ? "Starting…" : START[plan.kind]}</button>
         <span class="muted">To change it, just say what.</span>
       </>}
       {plan.kind === "workflow" && (saved === "saved" ? <span class="muted" role="status">Saved to your workflows</span>

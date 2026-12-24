@@ -23,6 +23,7 @@ import { resolveModel, type ResolvedModel } from "../model-roles.ts";
 import { accessText, briefText, combineReports, MAX_JOBS, readJobs, reportText, type Job, type JobReport, type ModelSpec } from "./jobs.ts";
 
 export const DELEGATE = "delegate";
+export const destination = Symbol("confirmed checkout");
 
 /** The prompt file that frames a brief as the worker's first message (ADR-0012). */
 export const WORKER_PROMPT = "WORKER.md";
@@ -57,9 +58,9 @@ export type Chief = {
   permissionLevel: PermissionLevel;
   /** The model the chief's next request goes to: a job's default. */
   model: ModelSpec;
-  /** Make a worker's session: `new Session(options)`, given by the runner, which this module does not import. */
+  /** Avoid importing the runner here. */
   newSession(options: SessionOptions): WorkerSession;
-  /** Tell the chief's client something: a worker's prompts (labelled), its start and its end. Never recorded in the chief's record. */
+  /** Client-only, not recorded in the chief. */
   emit(event: RunnerEvent): void;
   /** The chief's client's answers: a writing worker's prompts are answered where the chief's are (ticket 03). */
   readAnswer?: import("../session-phase.ts").ReadAnswer;
@@ -112,7 +113,7 @@ export function delegateTool(chief: () => Chief, roles: Record<string, string>):
     async execute(toolCallId, args, signal) {
       const jobs = readJobs(args);
       const host = chief();
-      // Every job's model is checked before any worker starts: one wrong name starts none.
+      const target = (args as { [destination]?: import("../studio.ts").DelegationTarget })[destination];
       // A job's model may be a role the chief's settings map, through the pin (milestone twelve, ADR-0026).
       const { maxPerRun, allowedModels } = host.settings.settings.workers;
       const specs: ResolvedModel[] = [];
@@ -141,7 +142,7 @@ export function delegateTool(chief: () => Chief, roles: Record<string, string>):
         jobs.map(async (job, i): Promise<JobReport> => {
           const spec = specs[i]!;
           try {
-            return await runJob(host, { toolCallId, job, number: i + 1, of: jobs.length, spec, framing, gate, ...(signal ? { signal } : {}) });
+            return await runJob(host, { toolCallId, target, job, number: i + 1, of: jobs.length, spec, framing, gate, ...(signal ? { signal } : {}) });
           } catch (error) {
             return { job: i + 1, provider: spec.provider, model: spec.model, access: job.access, problem: "Worker failed: " + String(error) };
           }
@@ -183,6 +184,7 @@ export function promptGate(): <T>(ask: () => Promise<T>) => Promise<T> {
 }
 
 type JobRun = {
+  target?: import("../studio.ts").DelegationTarget;
   toolCallId: string;
   job: Job;
   number: number;
@@ -253,7 +255,7 @@ async function runJob(host: Chief, run: JobRun): Promise<JobReport> {
   };
   try {
     // A writing job works in a worktree of its own, from the chief's HEAD, named by the worker's id (ticket 03).
-    if (job.access === "write") worktree = await createWorktree(host.cwd, shortIdOf(sessionId), job.files);
+    if (job.access === "write") worktree = await createWorktree(host.cwd, shortIdOf(sessionId), job.files, run.target);
     const cwd = worktree?.path ?? host.cwd;
     const connection = await connect(spec.provider, spec.model);
     const extensions = await loadExtensions({ cwd, settings: host.settings, model: connection.model.id, sessionId });

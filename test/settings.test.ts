@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { sandbox, serve, type Sandbox } from "./harness.ts";
+import { writeSettings } from "../src/settings.ts";
 
 /**
  * Layered settings and project files (daily-driver ticket 01): built-in
@@ -339,4 +340,18 @@ test("a project may tighten a user hard budget but cannot replace it with a weak
   }
   writeProject({ budgets: { day: { amount: 3, unit: "USD", hard: true } } });
   expect((await settingLines())["budgets.day"]).toContain("(project)");
+});
+
+test("a setting is kept while another program is reading the file", async () => {
+  const file = join(box.home, "busy.json");
+  writeFileSync(file, "{}\n");
+  // Windows refuses to replace a file while it is open, as a virus scanner has it for a moment.
+  const reader = Bun.spawn([process.execPath, "-e", `const fs = require("node:fs"); const fd = fs.openSync(process.argv[1], "r"); console.log("open"); setTimeout(() => fs.closeSync(fd), 150);`, file], { stdout: "pipe" });
+  try {
+    await reader.stdout.getReader().read();
+    writeSettings(file, [["desktop.zoom", 2]]);
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ desktop: { zoom: 2 } });
+  } finally {
+    await reader.exited;
+  }
 });

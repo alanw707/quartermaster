@@ -267,7 +267,7 @@ export class LiveSession {
   readonly workerProgress = new Map<string, Map<number, Extract<RunnerEvent, { type: "worker_started" | "worker_ended" }>>>();
   readonly id: string;
   readonly record: string;
-  /** The exchange so far, kept from the record's appends, for a stream's `stream_opened`. */
+  /** Snapshot for stream_opened. */
   readonly exchange: LiveExchange;
   readonly cwd: string;
   readonly permissionLevel: PermissionLevel;
@@ -285,13 +285,12 @@ export class LiveSession {
     return this.session.settings.settings.budgets;
   }
   activeChecks?: CheckActivity;
-  /** The session's Plan Run (src/plan-run.ts): the goal and workflow engine; this live session forwards to it and broadcasts its progress. */
   readonly studio: PlanRun;
-  startPlan(plan: Plan) {
+  startPlan(plan: Plan, target?: Progress["target"]) {
     this.refuseUnlessIdle();
-    this.trackPlan(this.studio.start(plan));
+    this.trackPlan(this.studio.start(plan, target));
   }
-  /** A plan's work as the session's turn; a goal that paused for a due Handoff has it drafted, bound to the goal. */
+  /** Keep the Handoff bound to the paused goal. */
   private trackPlan(work: Promise<void>) {
     this.track(work.then(async () => {
       const goal = this.studio.handoffGoal;
@@ -310,6 +309,7 @@ export class LiveSession {
   controlPlan(action: "resume" | "pause" | "stop" | "cancelResume", id: string, limits?: unknown) {
     const run = this.studio.state;
     if (!run || run.id !== id) throw new Error("This run has changed. Refresh the session.");
+    if (action === "resume" && run.target && (this.busy || this.background)) throw new TurnRunning("Wait for the target session to be idle.");
     if (action === "cancelResume") {
       if (!this.studio.cancelQueuedResume(id)) throw new TurnRunning("Resume is no longer queued. Check goal progress.");
       this.announceResume();

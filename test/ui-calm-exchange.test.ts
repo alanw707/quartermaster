@@ -226,7 +226,8 @@ test("a table streamed a piece at a time never shows its pipes as text, and the 
   await page.evaluate(`window.qmDrawn = []; new MutationObserver(() => {
     for (const reply of document.querySelectorAll("#live .item.reply .markdown")) window.qmDrawn.push(reply.innerHTML);
   }).observe(document.getElementById("live"), { subtree: true, childList: true, characterData: true })`);
-  fake.script({ chunks: pieces, chunkDelayMs: 15 });
+  // Slow enough that a busy machine still draws it piece by piece.
+  fake.script({ chunks: pieces, chunkDelayMs: 50 });
   await page.getByLabel("Message").fill("compare them");
   await page.getByLabel("Message").press("Enter");
   await page.locator("#live .item.reply table").waitFor();

@@ -67,7 +67,7 @@ import type { CheckConfig } from "./checks/config.ts";
 import { CheckLedger } from "./checks/ledger.ts";
 import type { Verdict } from "./checks/verdict.ts";
 import type { VerdictView } from "./checks/view.ts";
-import { DELEGATE, delegateTool, promptGate } from "./workers/delegate.ts";
+import { DELEGATE, delegateTool, destination, promptGate } from "./workers/delegate.ts";
 import { RunningWorkers } from "./workers/running.ts";
 import { CodeTools, isCodeTool, RENAME } from "./code/tools.ts";
 import { hasTypeScript, typescriptAdapter } from "./code/typescript.ts";
@@ -1983,15 +1983,14 @@ export class Session {
     return this.tools.some((tool) => tool.name === DELEGATE);
   }
 
-  /** Developer assignments share the resident delegate's permission, concurrency and budget rules.
-   * Keep them separate from model tool results, which must have a matching assistant call. */
-  async assignWorkers(jobs: import("./studio.ts").Assignment[], signal: AbortSignal, standalone = false) {
+  /** Manual assignments have no assistant tool call. */
+  async assignWorkers(jobs: import("./studio.ts").Assignment[], signal: AbortSignal, standalone = false, target?: import("./studio.ts").DelegationTarget) {
     const delegate = this.tools.find((tool) => tool.name === DELEGATE);
     if (!delegate) throw new Error("Workers are unavailable in this session.");
     const toolCallId = "manual-" + crypto.randomUUID();
-    this.record.append("desktop_assignment", { toolCallId, jobs });
+    this.record.append("desktop_assignment", { toolCallId, jobs, ...(target && { target }) });
     this.queue.openForTurn();
-    const work = delegate.execute(toolCallId, { jobs }, signal);
+    const work = delegate.execute(toolCallId, { jobs, [destination]: target }, signal);
     let result: Awaited<typeof work>;
     try {
       const first = await this.waitOrSteer(work);

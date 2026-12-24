@@ -131,6 +131,11 @@ export async function delegationCheckout(cwd: string) {
   return { root: info.root, branch: info.branch, head: info.head };
 }
 
+/** Whether `head` holds `earlier`: work was only added since. */
+export async function buildsOn(cwd: string, earlier: string, head: string): Promise<boolean> {
+  return earlier === head || (await git(cwd, ["merge-base", "--is-ancestor", earlier, head])).code === 0;
+}
+
 /** The folder Quartermaster's worktrees live in: `<home>/worktrees`. */
 export function worktreesDir(): string {
   return join(qmHome(), "worktrees");
@@ -142,11 +147,14 @@ export function worktreesDir(): string {
  * the main checkout's folder name, also when `repoCwd` is itself a worktree.
  * `GitFailed` outside git, in a repository with no commit, or when git refuses.
  */
-export async function createWorktree(repoCwd: string, shortId: string, files: readonly string[] = []): Promise<SessionWorktree> {
+export async function createWorktree(repoCwd: string, shortId: string, files: readonly string[] = [], target?: Pick<GitInfo, "root" | "branch" | "head">): Promise<SessionWorktree> {
   if (!/^[A-Za-z0-9_-]+$/.test(shortId)) throw new GitFailed(`"${shortId}" will not do as a worktree's name`);
   const info = await gitInfo(repoCwd, true);
   if (!info) throw new GitFailed(`${repoCwd} is not in a git repository`);
   if (!info.head) throw new GitFailed(`the repository at ${info.root} has no commit yet to start a worktree from`);
+  if (target && (target.head !== info.head || target.root !== info.root || target.branch !== info.branch)) {
+    throw new GitFailed("The confirmed destination changed before worktree creation.");
+  }
   for (const file of files) {
     const target = resolve(repoCwd, file);
     if (!isInside(target, info.root) && !isInside(unlinked(target), unlinked(info.root))) {

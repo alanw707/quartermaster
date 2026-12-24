@@ -242,7 +242,7 @@ For the same choice in a terminal, run `qm restore <session-id> --turn 1 --file 
 
 After a shell interruption in Git, continue the session and inspect **Changes** or `qm changes <session-id>`. Differences since the command started may include later edits by someone else. They appear separately for manual review and are excluded from Restore. Quartermaster cannot reconstruct an incomplete checkpoint or compare across a branch or commit change. Check Git directly in those cases.
 
-In **Workers**, review each diff and verdict before accepting changes. A running chief checks the combined result. For an ended chief, choose **Continue and verify**. A worker's last check covers its own files only.
+In **Workers**, review diffs and verdicts. The chief checks accepted changes; if ended, **Continue and verify**. Worker checks cover only their files. [Delegate across repositories](delegation.md).
 
 Put fast, repeatable checks in `.quartermaster/config.json`. Quartermaster runs the starting checks to distinguish an existing failure from a regression. If an earlier baseline for the same folder and checks took at least two minutes, it asks before repeating it. Normal command permissions still apply. Use **Checks** or `qm verify <session-id>` to run checks again. A stale result needs another run.
 

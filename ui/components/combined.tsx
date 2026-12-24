@@ -1,11 +1,4 @@
-/**
- * The drawer's Workers tab: the Combined view of a `delegate` call (milestone ten, ticket 06; ADR-0023).
- * Every worker with its diff (its worktree against the commit it started from), its verdict and its cost;
- * the files two workers changed in the same lines are marked as conflicts. Nothing reaches the chief's
- * folder until the developer accepts: Accept previews the patch first, file by file (applied, a conflict
- * left as it is, or skipped), and once confirmed the chief's checks run on the combined state, their verdict
- * shown here. Discard asks first, then removes the worker's worktree and branch.
- */
+/** Worker review, conflict preview and acceptance (ADR-0023). */
 import { useContext, useEffect, useRef, useState } from "preact/hooks";
 import { LoadVersion } from "./common.tsx";
 import { listed } from "../state/session-list.ts";
@@ -196,7 +189,7 @@ function CombinedCall({ id, callId, progress }: { id: string; callId: string; pr
   </>;
   if (preview)
     return (
-      <AcceptPreview
+      <AcceptPreview key={preview.planToken}
         id={id}
         callId={callId}
         plan={preview}
@@ -373,12 +366,13 @@ function AcceptPreview({ id, callId, plan, cancel, done, failed }: { failed: (er
     heading.current?.scrollIntoView({ block: "start" });
   }, [plan.planToken]);
   const [writing, setWriting] = useState(false);
+  const [confirmed, setConfirmed] = useState(false);
   const busy = openSessions.value.get(id)?.busy.value ?? false;
   const applying = plan.files.filter((file) => file.result === "applied").length;
   const confirm = async () => {
     setWriting(true);
     try {
-      const result = await post(path(id, `combined/${encodeURIComponent(callId)}/accept`), { planToken: plan.planToken });
+      const result = await post(path(id, `combined/${encodeURIComponent(callId)}/accept`), { planToken: plan.planToken, confirmTarget: confirmed ? plan.target?.sessionId : undefined });
       const checks = result.checks === "started" ? " The chief's checks are running." : result.checks === "not run" ? " The chief's checks did not run. Verify the combined files before continuing." : "";
       done(`Worker ${plan.job}: ${acceptedWords(countFiles(result.files))}.${checks}`);
     } catch (error) {
@@ -423,9 +417,12 @@ function AcceptPreview({ id, callId, plan, cancel, done, failed }: { failed: (er
         </div>
       ))}
       {applying === 0 && <p class="muted">Nothing here can be applied.</p>}
+      {plan.target && applying > 0 && <label style={{ overflowWrap: "anywhere" }}>
+        <input type="checkbox" checked={confirmed} disabled={writing} onChange={e => setConfirmed(e.currentTarget.checked)} /> Apply only to <code>{plan.target.root}</code> on <strong>{plan.target.branch}</strong> ({plan.target.head.slice(0, 10)})
+      </label>}
       <div class="restore-actions">
         {applying > 0 && (
-          <button type="button" class="primary" disabled={writing || busy} title={busy ? "Available when the turn ends" : undefined} onClick={() => void confirm()}>
+          <button type="button" class="primary" disabled={writing || busy || (!!plan.target && !confirmed)} title={busy ? "Available when the turn ends" : undefined} onClick={() => void confirm()}>
             {`Accept ${applying} ${applying === 1 ? "file" : "files"}`}
           </button>
         )}

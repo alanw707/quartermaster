@@ -27,26 +27,8 @@ import { SessionEnded, TurnRunning, type LiveSessions } from "./live-sessions.ts
 import { ApiError, json, type Router } from "./router.ts";
 import { openRecord } from "./sessions-api.ts";
 
-/**
- * The Combined view (milestone ten, ticket 06; ADR-0023): every worker of a chief's `delegate` call with its
- * diff, verdict and cost, the conflicts between workers highlighted, and the developer's Accept and Discard.
- *
- *   GET  /api/sessions/:id/combined                         the session's `delegate` calls → { calls: [{ toolCallId, workers, writing }] }
- *   GET  /api/sessions/:id/combined/:callId                 one call's Combined view (`CombinedView`); `pending` while it runs
- *   POST /api/sessions/:id/combined/:callId/accept/plan     { workerId } → the accept worked out per file: applied (the
- *                                                           chief's file now and after), conflict (the worker's hunks that
- *                                                           do not apply, the chief's lines there) or skipped (why); nothing
- *                                                           written. Its `planToken` carries it out.
- *   POST /api/sessions/:id/combined/:callId/accept          { planToken } → writes the applied files (each re-checked against its
- *                                                           hash), records `file_changed { by: "worker" }` for each and then
- *                                                           `worker_accepted` in the chief's record, then starts the chief's
- *                                                           checks (a chief running here with checks) → `AcceptDone`.
- *                                                           409 while the chief's turn runs.
- *   POST /api/sessions/:id/combined/:callId/discard         { workerId, revision } → removes the worker's worktree and its branch, its
- *                                                           changes with them (the app asks first), and records `worker_discarded`.
- *
- * A plan is kept in memory for half an hour, and used once.
- */
+import { reviewTarget } from "./delegation-target.ts";
+import type { DelegationTarget } from "../studio.ts";
 
 /** A worker's file in the view: its path in the worktree, its text at the start head and now (null: no file). */
 export type CombinedFile = { path: string; before: string | null; after: string | null; binary?: true; conflict: boolean };
@@ -77,7 +59,7 @@ type Unstarted = { job: number; problem: string; worktree?: string; brief?: stri
 type PendingAssignment = { job: number; brief?: string; state: CombinedWorker["state"] | "running" | "waiting"; report?: string };
 export type CombinedView = { assignments?: PendingAssignment[]; problem?: string; unstarted?: Unstarted[]; toolCallId: string; pending: boolean; workers: CombinedWorker[]; conflicts: WorkerConflict[] };
 
-export type AcceptPlanView = { planToken: string; workerId: string; job: number; files: AcceptFile[] };
+export type AcceptPlanView = { target?: DelegationTarget; planToken: string; workerId: string; job: number; files: AcceptFile[] };
 
 export type DelegateCall = { progress?: string; toolCallId: string; workers: number; writing: number; title?: string; reported: number };
 
@@ -359,15 +341,16 @@ export function addCombinedRoutes(router: Router, live: LiveSessions): void {
     if (live.workerRunning(worker.sessionId)) throw new ApiError(409, `worker ${worker.sessionId} is still running`);
     const files = await changesOf(worker);
     if (files.length === 0) throw new ApiError(404, `worker ${worker.sessionId} changed nothing, so there is nothing to accept`);
+    const target = await reviewTarget(record.events, params.callId!, record.session.id, cwdOf(record.events), worker.worktree.startHead);
     const plan = planAccept(files, cwdOf(record.events));
     forgetOld(plans);
     const planToken = randomBytes(16).toString("hex");
     plans.set(planToken, { sessionId: record.session.id, toolCallId: params.callId!, workerId: worker.sessionId, job: worker.job, plan, revision: revisionOf(files), made: Date.now() });
-    return json({ planToken, workerId: worker.sessionId, job: worker.job, files: plan.files } satisfies AcceptPlanView);
+    return json({ ...(target && { target }), planToken, workerId: worker.sessionId, job: worker.job, files: plan.files } satisfies AcceptPlanView);
   });
 
   router.post("/api/sessions/:id/combined/:callId/accept", async ({ params, request }) => {
-    const body = (await request.json().catch(() => ({}))) as { planToken?: unknown };
+    const body = (await request.json().catch(() => ({}))) as { planToken?: unknown; confirmTarget?: unknown };
     const record = await openRecord(params.id!, live, "history");
     const token = typeof body.planToken === "string" ? body.planToken : "";
     const held = plans.get(token);
@@ -378,7 +361,10 @@ export function addCombinedRoutes(router: Router, live: LiveSessions): void {
     const { worker } = await workerOf(record.session.id, held.toolCallId, held.workerId);
     return withReviewedChanges(record.session.id, worker, held.revision, async () => {
       const cwd = cwdOf(record.events);
+      const target = await reviewTarget(record.events, held.toolCallId, record.session.id, cwd, worker.worktree.startHead);
+      if (target && body.confirmTarget !== target.sessionId) throw new ApiError(409, "Confirm the destination repository before accepting.");
       const running = live.get(record.session.id);
+      if (target && (!running || running.busy || running.background || running.permissionLevel !== target.permission || running.cwd !== cwd)) throw new ApiError(409, "Reopen the target session and wait for its commands before accepting.");
       const done: AcceptDone = await acceptWorker(
         held.plan,
         { workerId: held.workerId, job: held.job, toolCallId: held.toolCallId },
