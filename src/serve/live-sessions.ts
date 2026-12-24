@@ -299,7 +299,6 @@ export class LiveSession {
     }));
   }
   private unsafeToResume = false;
-  /** What the session waited for when its phase was last heard, so the session list is told of a change once. */
   private toldWaiting = "null";
   get runProgress(): Progress | undefined {
     return this.studio.progress;
@@ -312,7 +311,8 @@ export class LiveSession {
     const run = this.studio.state;
     if (!run || run.id !== id) throw new Error("This run has changed. Refresh the session.");
     if (action === "cancelResume") {
-      if (this.studio.cancelQueuedResume(id)) this.announceResume();
+      if (!this.studio.cancelQueuedResume(id)) throw new TurnRunning("Resume is no longer queued. Check goal progress.");
+      this.announceResume();
       return;
     }
     if (action === "resume" && this.running && !this.ended && canQueueResume(run)) {

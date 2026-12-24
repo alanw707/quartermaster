@@ -27,7 +27,7 @@ export function Dashboard({ session, r, error }: { session: LiveSession; r: Prog
       await post(endpoint(session.id) + "/run", { action, id: r.id, limits: nextLimits });
       setLimits(undefined);
     } catch (e) {
-      if (e instanceof ApiProblem && e.status === 409) setTurnConflict(true);
+      if (action !== "cancelResume" && e instanceof ApiProblem && e.status === 409) setTurnConflict(true);
       else error(messageOf(e));
     } finally {
       setWaiting(false);

@@ -37,19 +37,7 @@ import { ApiError, json, type Router } from "./router.ts";
  * The state also goes to the session list's stream (`GET /api/sessions/events`)
  * as `{ type: "update", update }`, after its snapshot and on every change.
  *
- * The check runs at launch and every six hours. It also runs when the
- * developer comes back to the window an hour or more after the last one, so
- * an app left open, or a laptop that slept, learns of a release soon. None
- * runs when `updates.check` is false or QM_UPDATE_CHECK is 0. A failed check changes nothing on the page:
- * its only trace is its line in the network log.
- *
- * Before the app quits, whether from Restart or when the last running session
- * ends after "idle", the registry is asked again: the app quits only for the
- * version it is offering, when the registry names it as `latest` and serves all
- * of it right now. An earlier answer is not enough: a failed check keeps it,
- * and hours can pass between "idle" and the restart. When the registry cannot
- * be reached or does not confirm the version, the app stays open, `refused`
- * says why, and the registry is asked again soon.
+ * Reconfirm the registry before restart; stale checks must not trigger an install.
  *
  * Applying it: Windows will not replace a running exe, so a detached helper
  * (`update.js` in the launcher's `bin`, run by the launcher's node) waits for
@@ -318,11 +306,11 @@ export class Updates {
       this.set({ applying: { state: "waiting", running } });
       return { outcome: "waiting" };
     }
-    return this.outcome(await this.restart());
+    return this.outcome(await this.restart(when));
   }
 
-  private outcome(refused: string | null): { outcome: "restarting" } {
-    if (refused === null) return { outcome: "restarting" };
+  private outcome(refused: string | null): { outcome: "restarting" | "waiting" } {
+    if (refused === null) return { outcome: this.state.applying?.state === "waiting" ? "waiting" : "restarting" };
     if (this.cancelled) throw new ApiError(409, "the update was cancelled", { reason: "cancelled" });
     throw new ApiError(409, refused, { reason: "not-ready" });
   }
@@ -346,26 +334,20 @@ export class Updates {
   private onSessionsChanged(): void {
     if (this.state.applying?.state !== "waiting") return;
     const running = this.busyCount();
-    if (running === 0) void this.restart();
+    if (running === 0) void this.restart("idle");
     else if (running !== this.state.applying.running) this.set({ applying: { state: "waiting", running } });
   }
 
-  /**
-   * Ask the registry again, then start the helper; one at a time. Answers why
-   * it did not go ahead, or null once the helper is starting. "restarting"
-   * shows while the registry is asked: from here on nothing waits for the
-   * developer, so the banner's Restart and Cancel give way at once, as they do
-   * once the helper runs. A refusal leaves the app open, `refused` saying why.
-   */
-  private restart(): Promise<string | null> {
+  /** Only explicitly forced updates may restart over work begun during confirmation. */
+  private restart(when: "idle" | "now" | undefined): Promise<string | null> {
     if (!this.pending) {
       this.cancelled = false;
-      this.pending = this.confirmThenStart().finally(() => (this.pending = undefined));
+      this.pending = this.confirmThenStart(when).finally(() => (this.pending = undefined));
     }
     return this.pending;
   }
 
-  private async confirmThenStart(): Promise<string | null> {
+  private async confirmThenStart(when: "idle" | "now" | undefined): Promise<string | null> {
     const version = this.state.latest!;
     this.set({ applying: { state: "restarting" }, refused: null });
     const refused = await this.confirm(version);
@@ -376,7 +358,14 @@ export class Updates {
       this.set({ applying: null, refused: { version, message: refused } });
       return refused;
     }
-    this.startHelper(version);
+    const running = this.busyCount();
+    if (running && when !== "now") {
+      if (when === "idle") this.set({ applying: { state: "waiting", running } });
+      else {
+        this.set({ applying: null });
+        throw new ApiError(409, "Work started during the update check", { reason: "running", running });
+      }
+    } else this.startHelper(version);
     return null;
   }
 

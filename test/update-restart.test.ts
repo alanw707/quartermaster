@@ -260,6 +260,40 @@ test("Restart asked for twice while the registry is asked again starts one helpe
   }
 });
 
+test("an unforced restart reports new work and still allows explicit restart now", async () => {
+  const { updates, quits, background } = updater();
+  try {
+    await updates.check();
+    const pending = tryApply(updates);
+    background(1);
+    expect((await pending).details).toMatchObject({ reason: "running", running: 1 });
+    expect(updates.get().applying).toBeNull();
+    expect(await tryApply(updates, "now")).toEqual({ outcome: "restarting" });
+    await waitFor(() => quits.length === 1);
+  } finally { updates.stop(); }
+});
+
+test("restart when idle checks again after the registry answers", async () => {
+  const { updates, quits, busy, end } = updater();
+  try {
+    await updates.check();
+    busy("s1");
+    await tryApply(updates, "idle");
+    const checkedAt = updates.get().checkedAt;
+    end("s1");
+    busy("second");
+    // The registry asked again has answered: nothing is left to quit on.
+    await waitFor(() => updates.get().checkedAt !== checkedAt);
+    await Bun.sleep(QUIET_MS);
+    expect(quits).toHaveLength(0);
+    expect(updates.get().applying?.state).toBe("waiting");
+    end("second");
+    await waitFor(() => quits.length === 1);
+  } finally {
+    updates.stop();
+  }
+});
+
 test("Cancel while the registry is asked again, on the way from waiting to restarting, keeps the app open", async () => {
   const { updates, quits, busy, end } = updater();
   try {
