@@ -5,6 +5,7 @@
  * the page: the core answers with codes and addresses to show, never tokens,
  * and a pasted key is posted to the core and not kept here.
  */
+import { invalidateCatalogue } from "./model-menu.ts";
 import { signal } from "@preact/signals";
 import { api, post } from "../api.ts";
 import { messageOf } from "../format.ts";
@@ -64,6 +65,7 @@ export class ProvidersState {
   }
 
   private setFlow(name: string, flow: LoginView): void {
+    if (flow.state === "done") invalidateCatalogue();
     this.entries.value = this.entries.value.map((entry) => (entry.name === name ? { ...entry, flow } : entry));
   }
 
@@ -126,6 +128,7 @@ export class ProvidersState {
   logOut(name: string): Promise<boolean> {
     return this.act(name, async () => {
       await post(path(name, "/logout"), {});
+      invalidateCatalogue();
       await this.refresh();
     });
   }
