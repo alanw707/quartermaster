@@ -140,13 +140,13 @@ test("a reply renders as markdown with its code highlighted, loading only its la
   expect(await page.locator("#exchange .reply .markdown").nth(1).textContent()).toBe("Plain text, no code.\n");
 }, 30_000);
 
-test("an older SKILL.md read renders as a skill invocation, not as a raw file read", async () => {
+test("old ranged reads identify the skill", async () => {
   const skillDir = join(box.agents, "skills", "git-context-check");
   mkdirSync(skillDir, { recursive: true });
   const path = join(skillDir, "SKILL.md");
   writeFileSync(path, "---\nname: git-context-check\ndescription: Verify git context\n---\nInstructions\n");
   fake.script(
-    { chunks: ["Checking the worktree."], toolUse: { id: "skill-old", name: "read", input: { path } } },
+    { chunks: ["Checking the worktree."], toolUse: { id: "skill-old", name: "read", input: { path, limit: 2 } } },
     { chunks: ["Done."] },
   );
   const id = await session("check it\n");
@@ -160,7 +160,7 @@ test("an older SKILL.md read renders as a skill invocation, not as a raw file re
   const work = page.locator("#exchange details.worked");
   await work.locator(":scope > summary").click();
   const card = work.locator(".card[data-tool='read']");
-  expect(await card.locator("summary .tool-name").textContent()).toBe("Used skill");
+  expect(await card.locator("summary .tool-name").textContent()).toBe("Read skill range");
   expect(await card.locator("summary .subject").textContent()).toBe("git-context-check");
   expect(await card.locator(".tool-name").evaluate(el => el.ownerDocument.defaultView!.getComputedStyle(el).color !== el.ownerDocument.defaultView!.getComputedStyle(el.parentElement!).color)).toBe(true);
   expect(await card.textContent()).not.toContain(path);
@@ -580,7 +580,7 @@ test("a registered skill read shows its declared name outside exploration and ke
   await page.locator("#exchange details.worked > summary").click();
   const card = page.locator("#exchange .card[data-tool='read']");
   expect(await card.isVisible()).toBe(true);
-  expect(await card.locator(".tool-name").textContent()).toBe("Used skill");
+  expect(await card.locator(".tool-name").textContent()).toBe("Read skill");
   expect(await card.locator(".subject").textContent()).toBe("review");
   expect(await card.locator(".subject").getAttribute("title")).toBe(path);
 });
