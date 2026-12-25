@@ -1,4 +1,5 @@
 /** The run bar, the ways to start and the Studio's buttons; the Planner itself is loaded when first opened (part of the Studio: workflows, goals and workers; components/studio.tsx). */
+import { unprefixed } from "../reply-text.tsx";
 import { Icon } from "../studio-icon.tsx";
 import { useEffect, useState } from "preact/hooks";
 import { pickLabel, type PlanPick } from "../../../src/plan-draft.ts";
@@ -87,7 +88,7 @@ export function RunBar({ session }: { session: LiveSession }) {
   };
   return (
     <div class="run-bar" data-status={r.status}>
-      <button type="button" class="run-label" onClick={() => show(session.id, "progress")} title={r.note}>
+      <button type="button" class="run-label" onClick={() => show(session.id, "progress")} title={unprefixed(r.note)}>
         <Icon name={r.plan.kind} />
         <strong>{runStatus(r)}</strong>
         <span>

@@ -13,7 +13,7 @@ import { memo } from "../memo.ts";
 import { ContinueOffer } from "../components/continue-offer.tsx";
 import { WorktreeOffer } from "../components/worktree-offer.tsx";
 import { Composer } from "../components/composer.tsx";
-import { callRow, ChatCallIndex, endedThenContinued, ExchangeItem, itemRole, itemRow, resultRow, UsageRow, Who } from "../components/exchange.tsx";
+import { callRow, ChatCallIndex, endedThenContinued, ExchangeItem, itemRole, itemRow, resultRow, UsageRow, Who, noticeWords } from "../components/exchange.tsx";
 import { elapsed, Thinking, Turns, type Row } from "../components/turns.tsx";
 import { ReplyText } from "../components/reply-text.tsx";
 import { PermissionPrompt } from "../components/permission-prompt.tsx";
@@ -590,7 +590,7 @@ const Entry = memo(function Entry({ session, entry, result, running, asking, job
       if (entry.usage) return <UsageRow words={usageWords(entry.usage.tokens, entry.usage.cost)} full={entry.text} />;
       return (
         <div class={`item ${entry.cls}`}>
-          <pre>{entry.text}</pre>
+          <pre>{noticeWords(entry.text)}</pre>
         </div>
       );
     case "prompt":

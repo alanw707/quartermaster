@@ -10,6 +10,13 @@ import { laterFor, restartToUpdate, runningAsk, update, updateAction, updateProb
 
 const sessions = (n: number) => (n === 1 ? "1 session is" : `${n} sessions are`);
 
+/** Whether the banner has something to say. It sits in the sidebar, so the sidebar's button marks it while that is hidden. */
+export function updateShows(): boolean {
+  const state = update.value;
+  if (!state) return false;
+  return !!state.failure || !!state.applying || (state.available && state.canUpdate && !!state.latest && laterFor.value !== state.latest);
+}
+
 export function UpdateBanner() {
   const state = update.value;
   if (!state) return null;
@@ -40,7 +47,7 @@ export function UpdateBanner() {
 
   const applying = state.applying;
   // Once waiting or restarting, shown whatever a later check says, so Cancel stays in reach.
-  if (!applying && (!state.available || !state.canUpdate || !state.latest || laterFor.value === state.latest)) return null;
+  if (!updateShows()) return null;
   const asking = runningAsk.value;
   return (
     <section class="update-banner" aria-label="Update" aria-live="polite">
@@ -71,10 +78,10 @@ export function UpdateBanner() {
         </>
       ) : asking !== null ? (
         <>
-          <p>{sessions(asking)} running. Restarting ends their turns.</p>
+          <p>{sessions(asking)} running. Restarting ends {asking === 1 ? "its turn" : "their turns"}.</p>
           <p class="update-actions">
             <button type="button" class="primary" onClick={() => restartToUpdate("idle")}>
-              Restart when they finish
+              Restart when {asking === 1 ? "it finishes" : "they finish"}
             </button>
             <button type="button" class="danger" onClick={() => restartToUpdate("now")}>
               Restart now

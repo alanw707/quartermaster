@@ -98,13 +98,17 @@ test("while a turn runs, Restart asks; 'when they finish' waits and can be cance
   for (let i = 0; i < 100 && fake.requests.length === 0; i++) await Bun.sleep(50);
 
   await banner().getByRole("button", { name: "Restart to update" }).click();
-  await banner().getByText("1 session is running. Restarting ends their turns.").waitFor();
-  await banner().getByRole("button", { name: "Restart when they finish" }).click();
+  await banner().getByText("1 session is running. Restarting ends its turn.").waitFor();
+  await banner().getByRole("button", { name: "Restart when it finishes" }).click();
   await banner().getByText("Restarting when the running session finishes.").waitFor();
   await banner().getByRole("button", { name: "Cancel" }).click();
   await banner().getByRole("button", { name: "Restart to update" }).waitFor();
   expect(await Bun.file(join(launcher, "ran")).exists()).toBe(false);
 
+  // A narrow window hides the sidebar, and the notice with it: its button says one waits.
+  await page.setViewportSize({ width: 640, height: 700 });
+  await page.locator(".nav-trigger.has-update").waitFor();
+  await page.setViewportSize({ width: 1280, height: 720 });
   await banner().getByRole("button", { name: "Later" }).click();
   await banner().waitFor({ state: "detached" });
 }, 30_000);

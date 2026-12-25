@@ -129,6 +129,8 @@ test("Enter answers the goal question and resumes without Retry", async () => {
   const id = await openLive();
   await enter("goal: implement next phase");
   await page.locator('.run-bar[data-status="blocked"]').waitFor();
+  // The mark is for Quartermaster; the reader gets the question alone.
+  expect(await page.locator('.item.reply').last().innerText()).not.toContain("BLOCKED");
   await composer().fill("All three phases");
   await page.getByRole("button", { name: "Answer & resume" }).waitFor();
   await composer().press("Enter");

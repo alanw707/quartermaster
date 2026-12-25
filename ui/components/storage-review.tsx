@@ -76,7 +76,7 @@ export function SessionSizes({ rows, refresh, interrupted }: { rows: Row[]; refr
       if (result.preview) setReview({ id, plan: result.preview });
       else {
         followSessionList();
-        refresh(`Restored ${result.restored} sessions.` + (result.remaining ? ` ${result.remaining} storage entries need review. Inspect both locations before further changes.` : ""));
+        refresh(`Restored ${result.restored} ${result.restored === 1 ? "session" : "sessions"}.` + (result.remaining ? ` ${result.remaining} storage entries need review. Inspect both locations before further changes.` : ""));
       }
     } catch (e) {
       // A restore that stopped with copies left reloads Storage, so its settle prompt shows at once.

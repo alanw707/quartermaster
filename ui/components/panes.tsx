@@ -1,3 +1,4 @@
+import { updateShows } from "./update-banner.tsx";
 import { signal } from "@preact/signals";
 import { useRef } from "preact/hooks";
 import { drawerOpen } from "../state/drawer.ts";
@@ -110,7 +111,7 @@ export function paneStyle() {
 }
 export function SidebarToggle() {
   const hidden = collapsed.value;
-  return <button type="button" class="sidebar-toggle" aria-expanded={!hidden} aria-controls="sidebar"
+  return <button type="button" class={hidden && updateShows() ? "sidebar-toggle has-update" : "sidebar-toggle"} aria-description={hidden && updateShows() ? "An update notice is inside" : undefined} aria-expanded={!hidden} aria-controls="sidebar"
     aria-label={hidden ? "Expand sessions" : "Collapse sessions"} title={hidden ? "Expand sessions" : "Collapse sessions"}
     onClick={() => {
       setCollapsed(!hidden);

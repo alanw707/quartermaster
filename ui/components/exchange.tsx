@@ -79,6 +79,9 @@ export function resultRow(row: Row, { results, jobOrigins, approvals, failures }
   return row;
 }
 
+/** A warning without the command line's `notice:` label: its colour already says what it is. */
+export const noticeWords = (text: unknown): string => String(text).replace(/^notice: (.)/, (_, first: string) => first.toUpperCase());
+
 /** A recorded exchange: each item in order, a tool call's result inside its card, a turn at a time (turns.tsx). */
 export function ExchangeList({ items, mark }: { items: readonly any[]; mark?: TurnMark }) {
   const calls = indexChatCalls(items);
@@ -237,7 +240,7 @@ export function ExchangeItem({ item, after, results, result = results?.get(item.
     case "interrupt":
       return <div class="item meta">{`turn ${item.turn} interrupted during ${item.during ?? "?"}`}</div>;
     case "warning":
-      return <div class="item warning">{item.text}</div>;
+      return <div class="item warning">{noticeWords(item.text)}</div>;
     case "turn_usage": {
       const t = item.tokens;
       return (
