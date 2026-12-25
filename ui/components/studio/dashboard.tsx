@@ -63,7 +63,8 @@ export function Dashboard({ session, r, error }: { session: LiveSession; r: Prog
         : goal && r.status === "blocked" && ["rounds", "limit"].includes(blockReason(r) ?? "") ? "Choose Retry to continue with the token budget."
         : exhausted && !unconfirmed ? `${unprefixed(r.note)} Choose Adjust limits to raise the exhausted limit before resuming.`
         : busy && canQueue ? `Choose ${actionLabel} to continue your goal after this reply.`
-        : turnConflict ? "A reply was in progress. Please try again when it finishes." : unprefixed(r.note)}</div>
+        : turnConflict ? "A reply was in progress. Please try again when it finishes."
+        : goal ? unprefixed(r.note)?.replace(/ · round \d+$/, "") : unprefixed(r.note)}</div>
       {r.status === "running" && session.asking.value && (
         <button type="button" onClick={hide}>
           Return to session to answer
@@ -149,7 +150,7 @@ export function Dashboard({ session, r, error }: { session: LiveSession; r: Prog
             {goal ? "Adjust token budget" : "Adjust limits"}
           </button>}
           <button type="button" disabled={waiting || busy} onClick={() => act("stop")}>
-            Stop run
+            {!goal ? "Stop run" : r.status === "running" ? "Stop goal" : "Remove goal"}
           </button>
         </div>
       )}

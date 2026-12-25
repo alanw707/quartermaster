@@ -327,13 +327,13 @@ test("a session started from the form streams its reply and shows the turn's usa
   const ask = page.getByRole("group", { name: "End session?" });
   await ask.getByRole("button", { name: "No" }).click();
   await ask.waitFor({ state: "detached" });
-  expect(await page.locator("#live").getByText("Session ended by user", { exact: true }).count()).toBe(0);
+  expect(await page.locator("#live").getByText("Session ended by you", { exact: true }).count()).toBe(0);
   await page.getByRole("button", { name: "End session" }).click();
   await ask.getByRole("button", { name: "Yes" }).click();
   // Attached: the live session-end line folds into the finished turn (ADR-0017).
-  await page.locator("#live").getByText("Session ended by user").waitFor();
+  await page.locator("#live").getByText("Session ended by you").waitFor();
   // The session menu says so too: it was written while the session ran.
-  expect(await page.locator(".facts").textContent()).toEndWith(" · ended by user");
+  expect(await page.locator(".facts").textContent()).toEndWith(" · ended by you");
 }, 30_000);
 
 test("a write asked about in a session from the app is allowed from the page, and its result shown", async () => {
@@ -367,7 +367,7 @@ test("a write asked about in a session from the app is allowed from the page, an
   await live.locator("details.worked > summary").click();
   await page.keyboard.press("Control+o");
   expect(await live.locator(".result").textContent()).toContain("Created from-page.txt (8 characters).");
-  expect(await live.textContent()).toContain("write: allowed (by user)");
+  expect(await live.textContent()).toContain("write: allowed (by you)");
   expect(await page.getByRole("button", { name: "Allow", exact: true }).count()).toBe(0);
   await page.getByRole("button", { name: "Interrupt" }).waitFor({ state: "detached" });
   expect(readFileSync(join(box.work, "from-page.txt"), "utf8")).toBe("allowed\n");

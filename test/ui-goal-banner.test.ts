@@ -118,6 +118,13 @@ test("Stop goal cancels a delegated worker from the banner", async () => {
   const id = await openLive();
   await enter("goal: review the menu");
   await page.locator(".activity-card").getByText(/Writing/).waitFor();
+  // The panel names the action as the banner does, and says the round once.
+  await page.locator(".run-bar").getByRole("button", { name: "Progress" }).click();
+  const panel = page.getByRole("dialog", { name: "Progress" });
+  await panel.getByRole("button", { name: "Stop goal" }).waitFor();
+  expect((await panel.innerText()).match(/round 1/gi)).toHaveLength(1);
+  await page.keyboard.press("Escape");
+  await panel.waitFor({ state: "detached" });
   await page.locator(".run-bar").getByRole("button", { name: "Stop goal" }).click({ timeout: 3000 });
   await page.locator(".run-bar, .activity-card").first().waitFor({ state: "detached", timeout: 8000 });
   expect((await core!.json(`/api/sessions/${id}/run`)).desktopRun.status).toBe("stopped");

@@ -238,7 +238,7 @@ export function reduceLiveEvent(state: LiveState, event: LiveWireEvent, now: num
       // A read-only tool's decision (ticket 04) says nothing the card does not; yolo's, nothing the head does not (live#10).
       if (event.how === "read_only" || event.how === "yolo") break;
       // Denied for want of an answer, the command line's words; the developer's own answer, the page's.
-      line("meta", cliLine(event) || `${event.inner ?? event.name}: ${event.decision} (by ${event.by})`);
+      line("meta", (cliLine(event) || `${event.inner ?? event.name}: ${event.decision} (by ${event.by})`).replace("(by user)", "(by you)"));
       break;
     case "retry":
       line("meta", cliLine(event));
