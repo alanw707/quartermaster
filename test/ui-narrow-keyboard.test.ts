@@ -320,3 +320,18 @@ test("Jump to latest stays inside a short window, such as a small one at 200% zo
     expect(box.x + box.width).toBeLessThanOrEqual(width);
   }
 }, 40_000);
+
+test("the model name is whole while a turn runs in a narrow window", async () => {
+  await open(1024, 640);
+  await conversation(1);
+  fake.script({ chunks: ["Still", " going."], holdLast: true });
+  await page.getByRole("textbox", { name: "Message" }).fill("again");
+  await page.getByRole("textbox", { name: "Message" }).press("Enter");
+  await page.locator(".stop-turn").waitFor();
+  for (const width of [480, 512, 560, 600, 700]) {
+    await page.setViewportSize({ width, height: 640 });
+    await settle();
+    expect(await page.locator(".model-label").evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+  }
+  fake.release();
+}, 40_000);
