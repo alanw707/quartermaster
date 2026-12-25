@@ -162,8 +162,8 @@ test("qm run asks the gate on the terminal: approve, and the next stage runs", a
   const result = await box.run(RUN, "/workflow gated\na\n", env);
   expect(result.code).toBe(0);
   expect(result.stdout).toContain('Workflow "gated": stage "draft" (1 of 2) is done and waits for your approval. Approving starts stage "finish".\nApprove? [a]pprove · [r]eject · [l]ater ');
-  expect(result.stderr).toContain('qm: workflow "gated": stage "draft" waits for the developer\'s approval.');
-  expect(result.stderr).toContain('qm: workflow "gated": the developer approved stage "draft" (on the command line).');
+  expect(result.stderr).toContain('qm: workflow "gated": stage "draft" waits for your approval.');
+  expect(result.stderr).toContain('qm: workflow "gated": you approved stage "draft" (on the command line).');
   expect(result.stderr).toContain('qm: workflow "gated": stage "finish" started.');
   const events = box.records()[0]!;
   expect(ofType(events, "workflow_gate")[0]).toMatchObject({ decision: "approved", by: "developer", via: "cli" });

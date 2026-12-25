@@ -1251,6 +1251,8 @@ p.not-verified button.link:hover { text-decoration: underline; background: none;
 .window-bar #tabbar { flex: 1; min-width: 0; }
 .tab { white-space: nowrap; }
 .nav-trigger, .nav-shade { display: none; }
+.has-update { position: relative; }
+.has-update::after { content: ""; position: absolute; top: var(--s-2); right: var(--s-2); width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--accent); }
 .drawer-tabs { flex: none; flex-wrap: wrap; }
 .drawer-tabs button { white-space: nowrap; flex: 1 0 auto; padding-inline: var(--s-2); min-height: 2.25rem; }
 .session-head h2 { flex: 0 1 auto; min-width: 0; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
@@ -1773,7 +1775,7 @@ button:is(.welcome-action,.changed-value):hover:not(:disabled) { color: var(--ac
 .archive-total { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .past-session .section-head { flex-wrap: wrap; }
 #requests .did a, .record-table td a { display: inline-flex; align-items: center; min-height: 1.5rem; }
-#sidebar .delete-live {
+.delete-live {
   min-width: 0; width: min(24rem, calc(100vw - 5rem)); font-size: var(--text-md);
   font-weight: 400; overflow-wrap: anywhere; white-space: normal; text-align: start;
 }
@@ -1783,9 +1785,9 @@ button:is(.welcome-action,.changed-value):hover:not(:disabled) { color: var(--ac
 #sidebar button.remove-folder:is(:hover,:focus-visible) { color: var(--bad); }
 .delete-live .answer { justify-content: end; }
 .delete-live .discard-warning { color: var(--warn); }
-#sidebar .delete-live button { font-size: var(--text-md); min-height: var(--control); padding-inline: var(--s-3); color: var(--text); border-color: var(--control-line); }
-#sidebar .delete-live button.danger { color: var(--bad); border-color: var(--bad); }
-#sidebar .delete-live button.danger:hover { background: var(--bad-bg); }
+.delete-live button { font-size: var(--text-md); min-height: var(--control); padding-inline: var(--s-3); color: var(--text); border-color: var(--control-line); }
+.delete-live button.danger { color: var(--bad); border-color: var(--bad); }
+.delete-live button.danger:hover { background: var(--bad-bg); }
 @container workspace (max-width: 68rem) {
   #sessions, #sessions tbody { display: block; }
   #sessions thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -2003,8 +2005,8 @@ button.open-external:hover {background:var(--accent-soft)}
 #sidebar .pinned-sessions { font-size:var(--text-sm); padding:var(--s-1); border-bottom:1px solid var(--line); margin-bottom:var(--s-2); }
 #sidebar .pinned-sessions div { display:flex; align-items:center; }
 #sidebar .pinned-sessions a { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-#sidebar .sidebar-rename { max-width:min(24rem,90vw); }
-#sidebar .sidebar-rename input { width:100%; box-sizing:border-box; }
+.sidebar-rename { max-width:min(24rem,90vw); }
+.sidebar-rename input { width:100%; box-sizing:border-box; }
 .part-breakdown .part-name { padding-left: var(--s-4); font-size: var(--text-sm); }
 .base_instructions { background: var(--cat-1); }
 .persona { background: color-mix(in srgb, var(--cat-1) 65%, var(--cat-2)); }

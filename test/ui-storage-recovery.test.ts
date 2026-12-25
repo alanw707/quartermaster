@@ -44,7 +44,7 @@ test("restore from Storage, restart offline, replay and inspect changes sharing 
     await page.getByText(/1 interrupted/).waitFor();
     expect((await core.json("/api/maintenance")).trashRecords).toBe(1);
     await button("Restore linked sessions").click();
-    await page.getByText(/Restored 1 session/).waitFor();
+    await page.getByText("Restored 1 session.", { exact: false }).waitFor();
     await page.close();
     await core.stop();
     core = await serve(box);

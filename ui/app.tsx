@@ -4,7 +4,8 @@ import { Announcer } from "./components/announcer.tsx";
 import { expanded, collapsed, setCollapsed, paneStyle, SidebarToggle, Splitter } from "./components/panes.tsx";
 import { Studio } from "./components/studio.tsx";
 import { Drawer } from "./components/drawer.tsx";
-import { Sidebar } from "./components/sidebar.tsx";
+import { Sidebar, SidebarDialogs } from "./components/sidebar.tsx";
+import { updateShows } from "./components/update-banner.tsx";
 import { TabBar } from "./components/tabs.tsx";
 import { drawerOpen } from "./state/drawer.ts";
 import { openSessions } from "./state/sessions.ts";
@@ -205,11 +206,12 @@ export function App() {
       <SkipLink message={current.view === "live" && !!openSessions.value.get(current.id)?.running} />
       {nav && <button type="button" class="nav-shade" aria-label="Close navigation" onClick={() => { setNav(false); requestAnimationFrame(() => trigger.current?.focus()); }} />}
       {(nav || !collapsed.value) && <Sidebar />}
+      <SidebarDialogs />
       {!collapsed.value && <Splitter side="left" />}
       <main id="main">
         <h1 class="page-heading">Quartermaster</h1>
         <div class="window-bar">
-          <button type="button" ref={trigger} class="nav-trigger" aria-label="Sessions and settings" aria-controls="sidebar" aria-expanded={nav} onClick={() => setNav(!nav)}>
+          <button type="button" ref={trigger} class={updateShows() ? "nav-trigger has-update" : "nav-trigger"} aria-label="Sessions and settings" aria-description={updateShows() ? "An update notice is inside" : undefined} aria-controls="sidebar" aria-expanded={nav} onClick={() => setNav(!nav)}>
             <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M2 4h16M2 10h16M2 16h16" stroke="currentColor" stroke-width="1.6" /></svg>
           </button>
           {collapsed.value && <SidebarToggle />}

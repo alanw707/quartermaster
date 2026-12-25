@@ -40,6 +40,14 @@ import { UpdateBanner } from "./update-banner.tsx";
 import { collapsed, SidebarToggle } from "./panes.tsx";
 import { update, type UpdateState } from "../state/update.ts";
 
+/** The sidebar's dialogs, kept outside it: a narrow window hides the sidebar, and a dialog inside would go with it. */
+export function SidebarDialogs() {
+  return <>
+    <RenameDialog />
+    {trashPreview.value && <TrashConfirmation {...trashPreview.value} />}
+  </>;
+}
+
 export function Sidebar() {
   const [search, setSearch] = useState("");
   const query = search.trim().toLowerCase();
@@ -170,8 +178,6 @@ export function Sidebar() {
           </div>
         ))}
       </div>
-      <RenameDialog />
-      {trashPreview.value && <TrashConfirmation {...trashPreview.value} />}
       <UpdateBanner />
       <footer class="sidebar-footer">
         <Version />

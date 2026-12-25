@@ -1,4 +1,5 @@
 /** A run's progress: its stage, limits and reports, and what can be done with it (part of the Studio: workflows, goals and workers; components/studio.tsx). */
+import { unprefixed } from "../reply-text.tsx";
 import { useState } from "preact/hooks";
 import { goalBudget, DEFAULT_GOAL_TOKENS, limitReached, blockReason, canQueueResume, answerableDecisionKey, runStatus, type Plan, type Progress } from "../../../src/studio.ts";
 import { ApiProblem, post } from "../../api.ts";
@@ -60,9 +61,9 @@ export function Dashboard({ session, r, error }: { session: LiveSession; r: Prog
       <div role="status">{r.resumeQueued ? "Resume queued. Your goal will continue after this reply finishes."
         : exhausted && goal ? "Token budget reached. Increase the total to continue."
         : goal && r.status === "blocked" && ["rounds", "limit"].includes(blockReason(r) ?? "") ? "Choose Retry to continue with the token budget."
-        : exhausted && !unconfirmed ? `${r.note} Choose Adjust limits to raise the exhausted limit before resuming.`
+        : exhausted && !unconfirmed ? `${unprefixed(r.note)} Choose Adjust limits to raise the exhausted limit before resuming.`
         : busy && canQueue ? `Choose ${actionLabel} to continue your goal after this reply.`
-        : turnConflict ? "A reply was in progress. Please try again when it finishes." : r.note}</div>
+        : turnConflict ? "A reply was in progress. Please try again when it finishes." : unprefixed(r.note)}</div>
       {r.status === "running" && session.asking.value && (
         <button type="button" onClick={hide}>
           Return to session to answer

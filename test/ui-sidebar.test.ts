@@ -97,6 +97,19 @@ function seed(id: string, cwd: string, link?: Record<string, unknown>, ended = t
 const childOf = (chief: string) => ({ kind: "brief", chief, job: 1, toolCallId: "delegate" });
 const inTrash = (id: string) => existsSync(join(box.home, "trash", "sessions", id + ".jsonl"));
 
+test("the delete confirmation stays when the window narrows and hides the sidebar", async () => {
+  await open();
+  const id = await startByApi();
+  const row = page.locator(`#sidebar [data-session="${id}"]`);
+  await row.hover();
+  await row.locator(".delete-session").click();
+  const modal = page.getByRole("dialog", { name: "Delete session?" });
+  await modal.waitFor();
+  await page.setViewportSize({ width: 320, height: 640 });
+  await modal.getByRole("button", { name: "Cancel" }).click({ timeout: 3000 });
+  await modal.waitFor({ state: "detached" });
+}, 30000);
+
 test("a collision after preview refuses Trash without ending the live Chief", async () => {
   await open();
   const id = await startByApi();
@@ -300,7 +313,7 @@ test("waiting to restart, the banner and its Cancel stay even when a later check
   for (let i = 0; i < 100 && fake.requests.length === 0; i++) await Bun.sleep(50);
 
   await banner().getByRole("button", { name: "Restart to update" }).click();
-  await banner().getByRole("button", { name: "Restart when they finish" }).click();
+  await banner().getByRole("button", { name: "Restart when it finishes" }).click();
   await banner().getByText("Restarting when the running session finishes.").waitFor();
 
   registry.platformTarballMissing = true;

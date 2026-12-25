@@ -197,23 +197,23 @@ export function stageWords(fields: Pick<StageFields, "name" | "stage" | "status"
   const checks = fields.checks && fields.checks.length > 0 ? ` (${checkList(fields.checks)})` : "";
   switch (fields.status) {
     case "started":
-      return fields.reopened ? `${at} reopened: the developer did not approve it` : `${at} started`;
+      return fields.reopened ? `${at} reopened: you did not approve it` : `${at} started`;
     case "claimed":
       return `${at} claimed done; its checks run when the turn ends`;
     case "checks_failed":
       return `${at}: its checks did not pass${checks}; not done`;
     case "awaiting_approval":
-      return `${at} waits for the developer's approval${checks}`;
+      return `${at} waits for your approval${checks}`;
     case "done":
-      return `${at} done${fields.approval === "approved" ? ", approved by the developer" : ""}${checks}`;
+      return `${at} done${fields.approval === "approved" ? ", approved by you" : ""}${checks}`;
     case "stopped":
-      return `workflow ${quoted(fields.name)} stopped by the developer at stage ${quoted(fields.stage)}`;
+      return `workflow ${quoted(fields.name)} stopped by you at stage ${quoted(fields.stage)}`;
   }
 }
 
 /** A `workflow_gate` in one line. */
 export function gateWords(fields: Pick<GateFields, "name" | "stage" | "decision" | "via">): string {
-  return `workflow ${quoted(fields.name)}: the developer ${fields.decision} stage ${quoted(fields.stage)} (${fields.via === "app" ? "in the app" : "on the command line"})`;
+  return `workflow ${quoted(fields.name)}: you ${fields.decision} stage ${quoted(fields.stage)} (${fields.via === "app" ? "in the app" : "on the command line"})`;
 }
 
 /** The gate's question, as the command line asks it and the app's prompt heads it. */
