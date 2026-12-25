@@ -3,7 +3,7 @@ import { ownMark } from "./running-mark.ts";
 import { randomBytes } from "node:crypto";
 import { dirname } from "node:path";
 /** Windows refuses a rename over, or a read of, a file another process has open for a moment. */
-const BUSY = new Set(["EPERM", "EACCES", "EBUSY"]);
+export const BUSY = new Set(["EPERM", "EACCES", "EBUSY"]);
 
 /** Run `work`, trying again for a short while while Windows says the file is busy. */
 export function patiently<T>(work: () => T): T {

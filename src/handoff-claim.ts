@@ -1,5 +1,6 @@
 import { closeSync, mkdirSync, openSync, rmSync, statSync, writeSync } from "node:fs";
 import { join } from "node:path";
+import { BUSY } from "./file-update.ts";
 import { sessionsDir } from "./paths.ts";
 
 /**
@@ -47,7 +48,7 @@ async function withClaim<T>(path: string, busy: string, work: () => T, options: 
   const { waitMs = 5_000, staleMs = 10_000 } = options;
   mkdirSync(sessionsDir(), { recursive: true });
   for (const deadline = Date.now() + waitMs; ; await Bun.sleep(20)) {
-    if (take(path, staleMs)) break;
+    if (take(path, staleMs, deadline)) break;
     if (Date.now() >= deadline) throw new Error(busy);
   }
   try {
@@ -57,24 +58,30 @@ async function withClaim<T>(path: string, busy: string, work: () => T, options: 
   }
 }
 
-/** Create the claim; false when another holds it. A stale claim is removed and taken. */
-function take(path: string, staleMs: number): boolean {
+/**
+ * Create the claim; false when another holds it. A stale claim is removed and taken.
+ * Windows says `EPERM`, not `EEXIST`, while another process is removing its claim:
+ * that is waited out too, and reported as itself if it lasts to `deadline`.
+ */
+function take(path: string, staleMs: number, deadline: number): boolean {
   try {
     const file = openSync(path, "wx");
     writeSync(file, `${process.pid}\n`);
     closeSync(file);
     return true;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    const code = (error as NodeJS.ErrnoException).code ?? "";
+    if (BUSY.has(code) && Date.now() < deadline) return false;
+    if (code !== "EEXIST") throw error;
   }
   let age: number;
   try {
     age = Date.now() - statSync(path).mtimeMs;
   } catch {
     // Given back between the two calls: try again at once.
-    return take(path, staleMs);
+    return take(path, staleMs, deadline);
   }
   if (age < staleMs) return false;
   rmSync(path, { force: true });
-  return take(path, staleMs);
+  return take(path, staleMs, deadline);
 }
