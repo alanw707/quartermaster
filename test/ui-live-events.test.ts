@@ -152,7 +152,7 @@ describe("dialogs, gates and the session's end", () => {
     const waiting = initial({ stopping: true, refreshing: true, dialogs: [{ dialogId: "d" } as any], gate: { name: "w" } as any, activeChecks: {} as any });
     const { state, effects } = run(waiting, { type: "session_ended", reason: "user_exit", cli: cli("") });
     expect(state).toMatchObject({ stopping: false, refreshing: false, dialogs: [], gate: undefined, activeChecks: undefined, ended: "user_exit" });
-    expect(lines(effects)).toEqual([["meta ended", "Session ended by user"]]);
+    expect(lines(effects)).toEqual([["meta ended", "Session ended by you"]]);
   });
 });
 

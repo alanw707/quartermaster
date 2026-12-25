@@ -223,7 +223,7 @@ export function ExchangeItem({ item, after, results, result = results?.get(item.
           {/* Blocked by an extension's `tool_call` handler (ticket 03), with the reason the model was given. */}
           {item.how === "extension"
             ? `${item.inner ?? item.name}: blocked by the extension ${item.by}: ${item.reason ?? "no reason given"}`
-            : `${item.inner ?? item.name}: ${item.decision} (by ${item.by})`}
+            : `${item.inner ?? item.name}: ${item.decision} (by ${item.by === "user" ? "you" : item.by})`}
           {/* An "always" answer's rule, in the command line's words (cli-output.ts describeRule). */}
           {item.saved &&
             `; always allowed from now on: ${item.saved.prefix !== undefined ? `${item.saved.tool} commands starting with "${item.saved.prefix}"` : `every ${item.saved.tool} call`}, saved in ${item.saved.file}`}

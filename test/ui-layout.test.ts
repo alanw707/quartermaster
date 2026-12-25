@@ -199,7 +199,7 @@ test("an ended session offers Continue; continued, it takes messages in its tab,
   await page.getByRole("group", { name: "End session?" }).getByRole("button", { name: "Yes" }).click();
   // The live line, not the first ending's, which the history shows above it.
   // Attached: the live session-end line folds into the finished turn (ADR-0017).
-  await live.locator(".item.meta pre", { hasText: "Session ended by user" }).waitFor();
+  await live.locator(".item.meta pre", { hasText: "Session ended by you" }).waitFor();
   await page.getByRole("button", { name: "Continue" }).click();
   await page.getByLabel("Message").waitFor();
   expect(await page.locator("#tabs [aria-pressed]").count()).toBe(1);
