@@ -61,7 +61,7 @@ test("the page opened with the token lists a past session, and opens its exchang
 
   await page.goto(core.open);
 
-  const row = page.locator(`#sessions tbody tr:has(td:nth-child(2) [data-session-link="${id}"])`);
+  const row = page.locator(`#sessions tbody tr:has(td:nth-child(2) .record-title [data-session-link="${id}"])`);
   await row.waitFor();
   // The provider and unit every cost shares are said once, in the heading.
   expect(await row.textContent()).toContain("$0.0087");
@@ -94,13 +94,13 @@ test("sessions linked by a Handoff show where each came from, and a past session
   core = await serve(box);
 
   await page.goto(core.open);
-  const row = page.locator(`#sessions tbody tr:has(td:nth-child(2) [data-session-link="${next}"])`);
+  const row = page.locator(`#sessions tbody tr:has(td:nth-child(2) .record-title [data-session-link="${next}"])`);
   await row.waitFor();
   expect(await row.locator(`[data-session-link="${first}"]`).count()).toBe(1);
   expect(await row.innerText()).not.toContain(first);
   expect(await row.textContent()).toContain("Handoff drafted, not started");
   // The first session is named in the second's "from" cell too, so its row is found by its own cell.
-  const firstRow = page.locator(`#sessions tbody tr:has(td:nth-child(2) [data-session-link="${first}"])`);
+  const firstRow = page.locator(`#sessions tbody tr:has(td:nth-child(2) .record-title [data-session-link="${first}"])`);
   expect(await firstRow.textContent()).toContain("handed off");
   expect(await firstRow.textContent()).not.toContain("not started");
 
@@ -315,7 +315,7 @@ test("a session started from the form streams its reply and shows the turn's usa
   // Back to the list: the session is there, idle between turns, as the sidebar says; and it opens live again.
   await page.getByRole("link", { name: "Quartermaster" }).click();
   const id = basename(box.recordFiles()[0]!, ".jsonl");
-  const row = page.locator(`#sessions tbody tr:has(td:nth-child(2) [data-session-link="${id}"])`);
+  const row = page.locator(`#sessions tbody tr:has(td:nth-child(2) .record-title [data-session-link="${id}"])`);
   await row.waitFor();
   expect(await row.textContent()).toContain("idle");
   await row.locator(`a[data-session-link="${id}"]`).click();
@@ -378,7 +378,7 @@ test("a past session repriced against a model picked from another provider's tab
   const id = await session("say hello\n");
   core = await serve(box);
   await page.goto(core.open);
-  await page.locator(`#sessions tbody tr:has(td:nth-child(2) [data-session-link="${id}"])`).locator(`a[data-session-link="${id}"]`).click();
+  await page.locator(`#sessions tbody tr:has(td:nth-child(2) .record-title [data-session-link="${id}"])`).locator(`a[data-session-link="${id}"]`).click();
 
   await page.getByRole("link", { name: "Reprice" }).click();
   await page.getByLabel("Model").selectOption({ label: "copilot / claude-haiku-4.5" });
@@ -404,7 +404,7 @@ test("a past session's context usage report: per-turn table and bars by category
   const id = await session("read the notes\n");
   core = await serve(box);
   await page.goto(core.open);
-  await page.locator(`#sessions tbody tr:has(td:nth-child(2) [data-session-link="${id}"])`).locator(`a[data-session-link="${id}"]`).click();
+  await page.locator(`#sessions tbody tr:has(td:nth-child(2) .record-title [data-session-link="${id}"])`).locator(`a[data-session-link="${id}"]`).click();
 
   // Usage by turn opens the drawer's Usage tab.
   await page.getByRole("button", { name: "Usage by turn" }).click();
@@ -580,7 +580,7 @@ test("a past session whose Handoff was never started shows it, and starts it fro
   core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
   await page.goto(core.open);
 
-  await page.locator(`#sessions tbody tr:has(td:nth-child(2) [data-session-link="${id}"])`).locator(`a[data-session-link="${id}"]`).click();
+  await page.locator(`#sessions tbody tr:has(td:nth-child(2) .record-title [data-session-link="${id}"])`).locator(`a[data-session-link="${id}"]`).click();
   const text = page.getByLabel("Handoff text");
   await text.waitFor();
   expect(await text.inputValue()).toBe(HANDOFF);

@@ -1,15 +1,28 @@
 import { Beacon } from "../components/team.tsx";
 import { useEffect, useState } from "preact/hooks";
 import { go } from "../state/route.ts";
-/** The sessions list: every recorded session, newest first, with the totals by provider and unit. */
+/** The sessions list: every conversation, the latest worked on first, with the totals by provider and unit. */
 import { api } from "../api.ts";
-import { localTime, shortFigures } from "../format.ts";
+import { localTime, plural, shortFigures } from "../format.ts";
 import { SessionLink, Table, useLoad } from "../components/common.tsx";
-import { entryOf, listed, needsAttention, openListed, sessionName, statusWords, type ListEntry } from "../state/session-list.ts";
+import { conversations, entryOf, listed, needsAttention, openListed, sessionName, statusWords, type ListEntry } from "../state/session-list.ts";
 import { sharedCostUnit } from "../state/session-words.ts";
+
+/** When it was last worked on: its end, else the latest message, else its start. */
+const lastActive = (e: ListEntry) => [e.endedAt, e.askedAt, e.started].reduce<string>((latest, time) => time && time > latest ? time : latest, "");
+
+/** "today 14:20", "yesterday 09:05", else the date and time: the recent ones are told apart at a glance. */
+function when(iso: string) {
+  const full = localTime(iso);
+  const day = (ago: number) => { const date = new Date(); date.setDate(date.getDate() - ago); return localTime(date.toISOString()).slice(0, 10); };
+  if (full.startsWith(day(0))) return "today" + full.slice(10);
+  if (full.startsWith(day(1))) return "yesterday" + full.slice(10);
+  return full;
+}
 
 export function SessionsView() {
   const [search, setSearch] = useState("");
+  const [showEmpty, setShowEmpty] = useState(false);
   const list = useLoad(() => api("/api/sessions"));
   const first = list?.sessions.length === 0;
   // Nothing can start before a provider is connected, so on a first run that is the one thing to do.
@@ -43,24 +56,42 @@ export function SessionsView() {
   const statusOf = new Map<string, string>(list.sessions.map((s: any) => [s.id, s.status]));
   // The provider and unit every cost shares, said once in the heading.
   const costs = sharedCostUnit(list.sessions.map((s: any) => s.costText));
+  const costOf = new Map<string, string>(list.sessions.map((s: any, i: number) => [s.id, costs.cells[i]!]));
+  // Where each stands as the sidebar says it, kept live by the list's stream; the list as loaded until that arrives.
+  const entries: ListEntry[] = list.sessions.map((s: any) => entryOf(s.id) ?? s);
+  // A worker belongs to its chief's row, and an automatic continuation to its conversation's.
+  const all = conversations(entries);
+  const workers = new Map<string, number>();
+  for (const e of all) if (e.brief) workers.set(e.brief.chief, (workers.get(e.brief.chief) ?? 0) + 1);
+  const chiefs = all.filter(e => !e.brief);
+  const empty = chiefs.filter(e => !e.title && !e.turns && !e.live && !needsAttention(e));
   const query = search.trim().toLowerCase();
-  const rows = list.sessions.flatMap((s: any, i: number) => {
-    // Where it stands as the sidebar says it, kept live by the list's stream; the list as loaded until that arrives.
-    const entry: ListEntry = entryOf(s.id) ?? s;
-    if (query && ![s.title, s.id, s.cwd, s.model, s.provider, statusWords(entry)].some(x => x?.toLowerCase().includes(query))) return [];
-    return [[
-      localTime(s.started),
-      <span class="record-title"><SessionLink id={s.id} status={entry.status} /></span>,
-      // A session named in started_from may have no record; then it is shown, not linked.
-      s.from ? statusOf.has(s.from) ? <SessionLink id={s.from} status={statusOf.get(s.from)} /> : "Earlier conversation" : null,
-      s.provider ?? "?",
-      s.model ?? "?",
-      String(s.turns),
-      <span title={costs.cells[i]}>{shortFigures(costs.cells[i]!)}</span>,
+  // A search looks through everything, workers and empty sessions too.
+  const shown = (query
+    ? all.filter(s => [sessionName(s.id, s), s.title, s.latest, s.id, s.cwd, s.model, s.provider, statusWords(s)].some(x => x?.toLowerCase().includes(query)))
+    : showEmpty ? chiefs : chiefs.filter(e => !empty.includes(e))
+  ).sort((a, b) => lastActive(b).localeCompare(lastActive(a)));
+  const rows = shown.map(entry => {
+    const folder = entry.cwd?.split(/[\\/]/).filter(Boolean).pop();
+    const latest = entry.latest;
+    const cost = costOf.get(entry.id)!;
+    return [
+      <span title={"Started " + localTime(entry.started)}>{when(lastActive(entry))}</span>,
+      <>
+        <span class="record-title"><SessionLink id={entry.id} status={entry.status} /></span>
+        {latest && <span class="record-detail" title={latest}>Latest: {latest}</span>}
+        {/* A session named in started_from may have no record; then it is shown, not linked. */}
+        {entry.from && !entry.autoFrom && <span class="record-detail record-from">From {statusOf.has(entry.from) ? <SessionLink id={entry.from} status={statusOf.get(entry.from)} /> : "an earlier conversation"}</span>}
+        {workers.has(entry.id) && <span class="record-detail">{plural(workers.get(entry.id)!, "worker")}</span>}
+      </>,
+      <>
+        <span class="record-project" title={entry.cwd}>{folder ?? "?"}</span>
+        <span class="record-detail" title={entry.provider}>{entry.model ?? "?"}</span>
+      </>,
       statusWords(entry),
-      // Cut from the left by the stylesheet when the column is narrow, so its last parts stay; the whole path on hover.
-      s.cwd ? <span class="folder" dir="ltr" title={s.cwd}>{s.cwd}</span> : "?",
-    ]];
+      entry.turns ? String(entry.turns) : "",
+      <span title={cost}>{shortFigures(cost)}</span>,
+    ];
   });
   const totals = [...list.totals, ...list.unpriced];
   return (
@@ -74,15 +105,16 @@ export function SessionsView() {
         </button>)}</div>
       </section>}
       <div class="record-search">
-        <input type="search" placeholder="Title, folder, model or status" aria-label="Filter session records" value={search} onInput={event => setSearch(event.currentTarget.value)} />
-        <span role="status">{rows.length} of {list.sessions.length} {list.sessions.length === 1 ? "record" : "records"}</span>
+        <input type="search" placeholder="Title, message, folder, model or status" aria-label="Filter session records" value={search} onInput={event => setSearch(event.currentTarget.value)} />
+        <span role="status">{query ? plural(shown.length, "match", "matches") : plural(shown.length, "session")}</span>
+        {!query && empty.length > 0 && <button type="button" aria-pressed={showEmpty} onClick={() => setShowEmpty(!showEmpty)}>{showEmpty ? "Hide" : "Show"} {plural(empty.length, "empty session")}</button>}
       </div>
-      {!rows.length && <p>No matching sessions. <button type="button" onClick={() => setSearch("")}>Clear search</button></p>}
+      {!rows.length && query && <p>No matching sessions. <button type="button" onClick={() => setSearch("")}>Clear search</button></p>}
       <div class="record-table" role="region" aria-label="Session records" tabIndex={0}>
       <Table
-        headings={["started", "session", "from", "provider", "model", "turns", costs.unit ? `cost (${costs.unit})` : "cost", "status", "folder"]}
+        headings={["last active", "session", "project", "status", "turns", costs.unit ? `cost (${costs.unit})` : "cost"]}
         rows={rows}
-        numeric={[5, 6]}
+        numeric={[4, 5]}
         id="sessions"
       />
       </div>

@@ -256,9 +256,12 @@ table { border-collapse: collapse; margin: var(--s-2) 0; }
 th, td { text-align: left; padding: var(--s-1) var(--s-3); border-bottom: 1px solid var(--line); white-space: nowrap; }
 th { font-weight: 600; font-size: var(--text-xs); color: var(--muted); }
 th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
-/* The sessions list: the folder takes the width left and is cut from the left (rtl puts the ellipsis there), so the table fits the page. */
+/* The sessions list: the session, its title and latest message, takes the width left; the table fits the page. */
 #sessions { width: 100%; }
-#sessions td:last-child { font-size: var(--text-sm); color: var(--muted); max-width: 0; width: 30%; min-width: 8rem; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
+#sessions td { vertical-align: top; }
+#sessions td:nth-child(2) { width: 100%; max-width: 0; min-width: 12rem; }
+#sessions td:not(:nth-child(2)) { white-space: nowrap; }
+.record-from .session-link { display: inline; }
 .totals { color: var(--muted); }
 p.totals { margin: var(--s-2) 0 0; }
 .facts { color: var(--muted); margin: 0 0 var(--s-1); font-size: var(--text-sm); }
@@ -1684,8 +1687,9 @@ button:is(.welcome-action,.changed-value):hover:not(:disabled) { color: var(--ac
 .record-search { display: flex; gap: var(--s-3); align-items: center; flex-wrap: wrap; margin-bottom: var(--s-4); color: var(--muted); }
 .record-search input { box-sizing: border-box; width: min(26rem,100%); min-height: var(--control); }
 .record-table { overflow: auto; max-width: 100%; }
-.record-title { display: block; max-width: 28ch; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
-.record-title + a { font-size: var(--text-xs); }
+.record-title { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.record-detail { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: var(--text-sm); }
+.record-project { display: block; }
 .record-table tr:is(:hover,:focus-within) td { background: var(--surface); }
 
 /* Starting work, reading an answer and acting on the result. */
@@ -1800,12 +1804,11 @@ button:is(.welcome-action,.changed-value):hover:not(:disabled) { color: var(--ac
   #sessions thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   #sessions tr { display: flex; align-items: baseline; gap: .2rem .85rem; flex-wrap: wrap; padding-block: var(--s-3); border-block-start: 1px solid var(--line); }
   #sessions td { font-size: var(--text-xs); color: var(--muted); border: 0; white-space: normal; padding: 0; min-width: 0; max-width: 100%; overflow-wrap: anywhere; text-align: left; }
-  #sessions td:nth-child(2) { order: -2; flex: 1 1 18rem; }
-  #sessions td:nth-child(8) { order: -1; color: var(--text); }
-  #sessions td:nth-child(3):not(:empty)::before { content: "From "; }
+  #sessions td:nth-child(2) { order: -2; flex: 0 0 100%; max-width: 100%; }
+  #sessions td:nth-child(4) { color: var(--text); order: -1; }
   #sessions td:empty { display: none; }
-  #sessions td:nth-child(6)::before { content: "Turns "; }
-  #sessions td:last-child { flex: 1 1 100%; min-width: 0; width: auto; max-width: 100%; direction: ltr; white-space: nowrap; }
+  #sessions td:nth-child(5)::before { content: "Turns "; }
+  #sessions td:nth-child(3) .record-project, #sessions td:nth-child(3) .record-detail { display: inline; margin-inline-end: var(--s-2); }
   #sessions .record-title { max-width: 100%; color: var(--text); font-size: var(--text-md); }
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -1828,7 +1831,6 @@ button:is(.welcome-action,.changed-value):hover:not(:disabled) { color: var(--ac
 #settings-table tr[hidden] { display: none; }
 #sessions .record-title a { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; line-height: 1.6; }
 .session-link { overflow-wrap: anywhere; }
-#sessions td:nth-child(3) .session-link { display: block; max-width: 18ch; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .session-head h2 { max-inline-size: 36ch; }
 .team-map:has(.activity-history:not([open])) { padding-block: 0 var(--s-2); }
 .activity-history summary, .review-details { font-size: var(--text-sm); }

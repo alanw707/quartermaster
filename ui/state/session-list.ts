@@ -28,6 +28,9 @@ export type ListEntry = {
   cwd?: string;
   /** The first line of the developer's first message; absent before one is sent. */
   title?: string;
+  /** The developer's latest message when it differs from the title, and when it was sent. */
+  latest?: string;
+  askedAt?: string;
   turns: number;
   /** Interrupted and held by no process: Continue recovers it (the core's `SessionListEntry.recoverable`). */
   recoverable?: true;

@@ -68,7 +68,7 @@ async function session(input: string, extra: string[] = []): Promise<string> {
 async function openPast(id: string): Promise<void> {
   core = await serve(box);
   await page.goto(core.open);
-  await page.locator(`#sessions tbody tr:has(td:nth-child(2) [data-session-link="${id}"])`).locator(`a[data-session-link="${id}"]`).click();
+  await page.locator(`#sessions tbody tr:has(td:nth-child(2) .record-title [data-session-link="${id}"])`).locator(`a[data-session-link="${id}"]`).click();
   await page.locator("#exchange").waitFor();
 }
 

@@ -49,6 +49,9 @@ export type SessionSummary = {
   continued?: number;
   /** The session's title: the first line of the developer's first message (`titleOf`); absent before one is sent. */
   title?: string;
+  /** The developer's latest message when it differs from the title, and when it was sent. */
+  latest?: string;
+  askedAt?: string;
   /** A Worker's link to its Chief, from its `started_from { kind: "brief" }` (ADR-0023): the Session Tree's edge. Absent for any other session. */
   brief?: WorkerLink;
 };
@@ -113,6 +116,8 @@ export function summarise(path: string, events: readonly SessionEvent[], unreada
   const brief = workerLink(startedFrom);
   // The model the session runs on now, or ended on: the last switch's (ADR-0018).
   const inEffect = modelInEffect(events);
+  const asked = events.findLast((e) => e.type === "user_message" && titleOf([e]) !== undefined);
+  const latest = asked && titleOf([asked]);
   return {
     id: text(start?.sessionId) ?? basename(path, ".jsonl"),
     path,
@@ -130,6 +135,8 @@ export function summarise(path: string, events: readonly SessionEvent[], unreada
     handoff: events.some((e) => e.type === "handoff"),
     ...(continued > 0 ? { continued } : {}),
     ...withTitle((brief ? briefTitle(startedFrom?.text) : undefined) ?? titleOf(events)),
+    ...(!brief && latest && latest !== titleOf(events) ? { latest } : {}),
+    ...(typeof asked?.time === "string" ? { askedAt: asked.time } : {}),
     ...(brief ? { brief } : {}),
   };
 }
@@ -351,6 +358,9 @@ export type SessionListEntry = {
   continued?: number;
   /** The first line of the developer's first message (`titleOf`); absent before one is sent. */
   title?: string;
+  /** The developer's latest message, when it says something the title does not, and when it was sent. */
+  latest?: string;
+  askedAt?: string;
   /** A Worker's chief, `delegate` call and job (`SessionSummary.brief`); absent for any other session. */
   brief?: WorkerLink;
   /**
@@ -459,6 +469,8 @@ export function listEntry(s: SessionSummary): SessionListEntry {
     ...(s.autoFrom ? { autoFrom: s.autoFrom } : {}),
     ...(s.continued ? { continued: s.continued } : {}),
     ...withTitle(s.title),
+    ...(s.latest ? { latest: s.latest } : {}),
+    ...(s.askedAt ? { askedAt: s.askedAt } : {}),
     ...(s.brief ? { brief: s.brief } : {}),
   };
 }

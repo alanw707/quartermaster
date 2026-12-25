@@ -101,7 +101,7 @@ test("1,000 requests survive restart, lazy inspection, cache damage, and an appe
     const start = performance.now();
     await core.json("/api/sessions");
     const initial = performance.now() - start;
-    const cache = join(box.home, "cache", "history-v2");
+    const cache = join(box.home, "cache", "history-v3");
     const file = join(cache, readdirSync(cache).find(n => n.endsWith(".json"))!);
     expect(statSync(file).size).toBeLessThan(512 * 1024);
     expect(readFileSync(file, "utf8")).not.toContain("private-marker");
