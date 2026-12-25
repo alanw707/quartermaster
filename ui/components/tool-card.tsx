@@ -14,7 +14,7 @@
  */
 import type { BackgroundJob } from "../../src/job-display.ts";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { approxTokens, count, describeCommand, redirectsOutput, shellWords } from "../format.ts";
+import { approxTokens, count, describeCommand, plural, redirectsOutput, shellWords } from "../format.ts";
 import { autoCollapseOutput, details, isDetailsKey, resetDetails, toggleDetails } from "../state/details.ts";
 import { failed as failedCall, foundNothing, shellOutput } from "../state/exploration.ts";
 import { changesNothing, noChangeWords } from "../state/no-change.ts";
@@ -90,7 +90,7 @@ export function ChangeDiff({ name, args, previous }: { name: string; args: unkno
   return (
     <>
       <p class="note">{why}</p>
-      <pre class="written">{content}</pre>
+      <pre class="written" tabIndex={0}>{content}</pre>
     </>
   );
 }
@@ -219,9 +219,9 @@ function Body({ name, args, previous, result }: { name: string; args: Args; prev
         <>
           <pre class="command">{str(args.command) ?? ""}</pre>
           {output !== undefined && (
-            <pre class="output">
+            <pre class="output" tabIndex={0}>
               {lines.slice(0, OUTPUT_LINES).join("\n")}
-              {lines.length > OUTPUT_LINES && `\n… ${lines.length - OUTPUT_LINES} more lines in the full output`}
+              {lines.length > OUTPUT_LINES && `\n… ${plural(lines.length - OUTPUT_LINES, "more line")} in the full output`}
             </pre>
           )}
         </>
@@ -238,10 +238,10 @@ function Body({ name, args, previous, result }: { name: string; args: Args; prev
       // The task list (ticket 07): the list as the call set it.
       const tasks = tasksOf(args);
       if (tasks) return <TaskItems tasks={tasks} />;
-      return <pre class="arguments">{JSON.stringify(args, null, 2)}</pre>;
+      return <pre class="arguments" tabIndex={0}>{JSON.stringify(args, null, 2)}</pre>;
     }
     default:
-      return <pre class="arguments">{JSON.stringify(args, null, 2)}</pre>;
+      return <pre class="arguments" tabIndex={0}>{JSON.stringify(args, null, 2)}</pre>;
   }
 }
 

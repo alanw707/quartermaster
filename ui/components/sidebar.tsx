@@ -11,7 +11,7 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { post } from "../api.ts";
 import type { trashPreview as previewStorage } from "../../src/serve/trash-preview.ts";
-import { localTime, messageOf } from "../format.ts";
+import { localTime, messageOf, plural } from "../format.ts";
 import { splitLinks, trashGroup, type TrashTarget } from "../../src/workers/trash.ts";
 import { signal } from "@preact/signals";
 import {
@@ -266,7 +266,7 @@ function Node({ node, current, reveal }: { node: ListNode; current: string | und
               if (!reveal && now !== open) workersOpen.value = new Map(workersOpen.value).set(id, now);
             }}
           >
-            <summary aria-label={`Workers for ${sessionName(id)}`}>{workersWords(node)}</summary>
+            <summary aria-label={`${workersWords(node)} of ${sessionName(id)}`}>{workersWords(node)}</summary>
             <ul>
               {node.workers.map((worker) => (
                 <Node key={worker.session.id} node={worker} current={current} reveal={reveal} />
@@ -379,7 +379,7 @@ function StorageImpact({ ids, onReview }: { ids: string[]; onReview: (revision: 
       <p>{report.bytes.toLocaleString()} logical bytes. Moving to Trash does not free this space. Project folder availability is unverified.</p>
       {report.interrupted > 0 && <p>Interrupted sessions: {report.interrupted} (no clean end). Saved files from an unfinished command count as checkpoint references.</p>}
       {(report.missingCheckpoints > 0 || report.missingOutputs > 0) && <p>Not found at expected paths: {report.missingCheckpoints} checkpoint references · {report.missingOutputs} saved outputs.</p>}
-      {report.unknown > 0 && <p class="discard-warning">Incomplete preview: {report.unknown} entries could not be verified.</p>}
+      {report.unknown > 0 && <p class="discard-warning">Incomplete preview: {plural(report.unknown, "entry", "entries")} could not be verified.</p>}
     </div>}
   </div>;
 }

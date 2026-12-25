@@ -48,6 +48,12 @@ function renderer(decorate: boolean) {
     return renderLink(tokens, i, options, env, self);
   };
 
+  // A wide table scrolls sideways, so the keyboard has to reach it.
+  md.renderer.rules.table_open = (tokens, i, options, _env, self) => {
+    tokens[i]!.attrSet("tabindex", "0");
+    return self.renderToken(tokens, i, options);
+  };
+
   return md;
 }
 const md = renderer(true);

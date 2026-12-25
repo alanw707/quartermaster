@@ -4,7 +4,7 @@ import { LoadVersion } from "./common.tsx";
 import { listed } from "../state/session-list.ts";
 import { TeamMap } from "./team.tsx";
 import { api, post } from "../api.ts";
-import { messageOf } from "../format.ts";
+import { messageOf, plural } from "../format.ts";
 import { acceptedWords, assignmentLabel, reviewSummary } from "../state/worker-review.ts";
 import { hunkRows } from "../state/changes.ts";
 import {
@@ -382,7 +382,7 @@ function AcceptPreview({ id, callId, plan, cancel, done, failed }: { failed: (er
   return (
     <section class="accept-preview" aria-label="Accept preview">
       <h3 ref={heading} tabIndex={-1}>{`Accept changes from worker ${plan.job}`}</h3>
-      <p class="muted">{applying} of {plan.files.length} files ready to apply. Nothing is written until you confirm. Files in conflict are left as they are.</p>
+      <p class="muted">{applying} of {plural(plan.files.length, "file")} ready to apply. Nothing is written until you confirm. Files in conflict are left as they are.</p>
       {plan.files.map((file) => (
         <div class={`changes-file planned ${file.result}`} data-path={file.path} data-result={file.result}>
           <div class="changes-file-head">

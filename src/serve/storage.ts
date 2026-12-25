@@ -1,10 +1,22 @@
 import { lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";
+import { firstLines } from "../record.ts";
+import { titleOf } from "../sessions.ts";
+import type { SessionEvent } from "../session-types.ts";
+
+/** A trashed session's name is no longer in the session list: read it from the record's first lines. */
+function trashTitle(path: string) {
+  try {
+    return titleOf(firstLines(path, 200, 1024 * 1024).flatMap(line => {
+      try { return [JSON.parse(line) as SessionEvent]; } catch { return []; }
+    }));
+  } catch { return undefined; }
+}
 
 /** Logical bytes, not disk allocation or bytes safe to reclaim. No link traversal. */
 export async function storageInventory(home: string) {
   const totals = { drafts: 0, trashDrafts: 0, records: 0, bytes: 0, outputs: 0, trashRecords: 0, trashBytes: 0, trashOutputs: 0, checkpoints: 0, unknown: 0 };
-  const sizes = new Map<string, { id: string; trash: boolean; bytes: number; draft: number; outputs: number; record: boolean }>();
+  const sizes = new Map<string, { id: string; trash: boolean; bytes: number; draft: number; outputs: number; record: boolean; title?: string }>();
   type Category = "live" | "trash" | "outputs" | "trashOutputs" | "checkpoints";
   async function scan(path: string, category: Category, optional = false, owner?: string): Promise<void> {
     try {
@@ -31,7 +43,7 @@ export async function storageInventory(home: string) {
             const row = sizes.get(key) ?? { id, trash, bytes: 0, draft: 0, outputs: 0, record: false };
             row.bytes += stat.size;
             if (draft) row.draft += stat.size;
-            else if (root) row.record = true;
+            else if (root) { row.record = true; if (trash) row.title = trashTitle(file); }
             else row.outputs += stat.size;
             sizes.set(key, row);
           }

@@ -304,3 +304,15 @@ test("a restore stopped while still checking its selection leaves a journal, and
     expect(recover(again.preview.revision)).toMatchObject({ restored: 1, remaining: 0 });
   } finally { box.cleanup(); }
 });
+
+test("a trashed session is listed by its first message, and by its ID alone when it has none", async () => {
+  const { box, trash, record } = fixture();
+  try {
+    record("named");
+    record("silent");
+    writeFileSync(join(trash, "named.jsonl"), JSON.stringify({ type: "user_message", typed: "write one file" }) + "\n", { flag: "a" });
+    const rows = (await storageInventory(box.home)).sessions;
+    expect(rows.find(row => row.id === "named")?.title).toBe("write one file");
+    expect(rows.find(row => row.id === "silent")?.title).toBeUndefined();
+  } finally { box.cleanup(); }
+});
