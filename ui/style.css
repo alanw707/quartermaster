@@ -1259,6 +1259,8 @@ p.not-verified button.link:hover { text-decoration: underline; background: none;
 .composer-row .controls { flex-basis: 14rem; gap: var(--s-1); }
 .composer-row .controls:not(:has(.segments)) { flex-wrap: nowrap; }
 .composer-row .controls:not(:has(.segments, .thinking-control select)) { flex-basis: 7rem; }
+/* While a turn runs Stop, Queue and Steer take more room: the buttons go below rather than cut the model name short. */
+.composer-row:has(.stop-turn) .controls:not(:has(.segments, .thinking-control select)) { flex-basis: auto; }
 .composer-box { container: message-box / inline-size; }
 @container message-box (max-width: 32rem) {
   .composer-row .buttons { gap: 0; }
