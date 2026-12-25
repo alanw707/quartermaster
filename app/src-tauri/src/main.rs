@@ -14,6 +14,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 #[cfg(windows)]
+mod desktop_shortcut;
+#[cfg(windows)]
 mod graphics;
 #[cfg(windows)]
 mod shell_helper;
@@ -111,6 +113,19 @@ fn main() {
                     true
                 })
                 .build()?;
+
+            // A global npm install has no installer to make one; off the start's path, as it loads the shell's COM server.
+            #[cfg(windows)]
+            if std::env::var("QM_INSTALL").is_ok_and(|kind| kind == "npm") {
+                if let (Ok(desktop), Ok(user), Ok(exe)) = (app.path().desktop_dir(), app.path().home_dir(), std::env::current_exe()) {
+                    std::thread::spawn(move || {
+                        let marker = desktop_shortcut::data_folder(&user).join("desktop-shortcut");
+                        if let Err(error) = desktop_shortcut::create_once(&marker, &desktop, &exe, &user) {
+                            eprintln!("could not create the desktop shortcut: {error}");
+                        }
+                    });
+                }
+            }
 
             #[cfg(windows)]
             let selected = graphics.selected;

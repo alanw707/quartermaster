@@ -16,5 +16,9 @@ tauri-plugin-shell = "2"
 tauri-plugin-dialog = "2"
 serde_json = "1"
 
+[target.'cfg(windows)'.dependencies]
+# Writes the desktop shortcut of an npm install (desktop_shortcut.rs).
+windows = { version = "0.62", features = ["Win32_System_Com", "Win32_UI_Shell"] }
+
 [profile.release]
 strip = true
