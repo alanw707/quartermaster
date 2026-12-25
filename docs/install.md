@@ -58,6 +58,8 @@ To check a download, compare the output of `Get-FileHash <file>` with its line i
 
 The exe is not code-signed, so SmartScreen shows "Windows protected your PC". Choose **More info → Run anyway**. If the browser flags the download, keep it from the browser's download list.
 
+**The desktop shortcut.** The setup exe offers one on its last page, ticked already. A global npm install (`npm install -g`) gets one the first time you run `quartermaster`; delete it and it stays deleted. `npx` and the portable zip make none.
+
 **The portable zip.** Use this when policy blocks installers. Unzip it anywhere you can run programs from, and run `quartermaster.exe`. Keep `qm.exe` in the same folder: the app starts it as its core.
 
 **The command line (optional).** `qm.exe` sits beside `quartermaster.exe` in the install folder. To use `qm` in a terminal, add that folder to your user `PATH`, or copy `qm.exe` to a folder that is already on it.
@@ -91,7 +93,7 @@ The check asks the registry npm would install from, read from `npm_config_regist
 
 How to remove the app depends on how you installed it:
 
-- **npm:** `npm uninstall -g @alanw707/quartermaster`. A copy that `npx` ran is only in npm's cache. `npm cache clean --force` clears it, but there is no need to.
+- **npm:** `npm uninstall -g @alanw707/quartermaster`. Delete the desktop shortcut yourself. A copy that `npx` ran is only in npm's cache. `npm cache clean --force` clears it, but there is no need to.
 - **The installer:** **Settings → Apps → Installed apps → Quartermaster → Uninstall**.
 - **The portable zip:** delete the folder.
 

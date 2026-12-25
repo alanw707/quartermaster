@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { eventually, sandbox, serve, type Sandbox, type Served } from "./harness.ts";
 import { startFakeRegistry, type FakeRegistry } from "./fake-registry.ts";
-import { npmRegistry } from "../src/update.ts";
+import { installOf, npmRegistry } from "../src/update.ts";
 import { startFakeProvider } from "./fake-provider.ts";
 
 /**
@@ -352,4 +352,24 @@ test("qm update outside an npm install says how to update by hand; a registry th
   run = await box.run(["update", "--json"], "", updatableEnv());
   expect(run.code).toBe(1);
   expect(run.stderr).toContain("the registry answered 500");
+});
+
+test("an app started without the launcher, as from the desktop shortcut, still knows its global npm install", () => {
+  const scope = join(prefix, "node_modules", "@alanw707");
+  const launcher = join(scope, "quartermaster");
+  mkdirSync(join(launcher, "bin"), { recursive: true });
+  writeFileSync(join(launcher, "package.json"), JSON.stringify({ version: "0.2.0" }));
+  writeFileSync(join(launcher, "bin", "update.js"), "");
+  writeFileSync(join(prefix, "quartermaster.cmd"), "");
+  writeFileSync(join(prefix, "node.exe"), "");
+  const found = { kind: "npm", version: "0.2.0", prefix, launcher: join(launcher, "bin"), node: join(prefix, "node.exe") } as const;
+
+  // npm puts the platform package inside the launcher's node_modules, or hoists it beside the launcher.
+  expect(installOf({}, join(launcher, "node_modules", "@alanw707", "quartermaster-win32-x64", "qm.exe"))).toEqual(found);
+  expect(installOf({}, join(scope, "quartermaster-win32-x64", "qm.exe"))).toEqual(found);
+
+  // The installer's copy, and a project's (no shim in the prefix), are not ours to update.
+  expect(installOf({}, join(prefix, "Quartermaster", "qm.exe")).kind).toBe("other");
+  rmSync(join(prefix, "quartermaster.cmd"));
+  expect(installOf({}, join(scope, "quartermaster-win32-x64", "qm.exe")).kind).toBe("other");
 });

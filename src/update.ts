@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import pkg from "../package.json";
 import { networkFetch } from "./network-log.ts";
 
@@ -39,7 +39,8 @@ export type Install = {
 
 type Env = Record<string, string | undefined>;
 
-export function installOf(env: Env = process.env): Install {
+export function installOf(env: Env = process.env, exe: string = process.execPath): Install {
+  if (env.QM_INSTALL === undefined) env = installOfExe(exe) ?? env;
   const kind = env.QM_INSTALL;
   const known = kind === "npm" || kind === "npx" || kind === "npm-local";
   return {
@@ -48,6 +49,36 @@ export function installOf(env: Env = process.env): Install {
     ...(known && env.QM_INSTALL_PREFIX ? { prefix: env.QM_INSTALL_PREFIX } : {}),
     ...(known && env.QM_INSTALL_LAUNCHER ? { launcher: env.QM_INSTALL_LAUNCHER } : {}),
     ...(known && env.QM_INSTALL_NODE ? { node: env.QM_INSTALL_NODE } : {}),
+  };
+}
+
+/**
+ * What the launcher would have set, for an app started without it (the desktop
+ * shortcut): read from where the running exe sits in a global npm install, with
+ * the platform package nested in the launcher's or beside it. Undefined elsewhere.
+ */
+function installOfExe(exe: string): Env | undefined {
+  const folder = dirname(exe);
+  if (!/[\\/]node_modules[\\/]@alanw707[\\/]quartermaster-[a-z0-9]+-[a-z0-9]+$/.test(folder)) return undefined;
+  const nested = join(folder, "..", "..", "..");
+  const launcher = existsSync(join(nested, "bin", "update.js")) ? nested : join(folder, "..", "quartermaster");
+  const modules = dirname(dirname(launcher));
+  const prefix = dirname(modules);
+  if (!existsSync(join(launcher, "bin", "update.js")) || !existsSync(join(prefix, "quartermaster.cmd"))) return undefined;
+  let version: unknown;
+  try {
+    version = JSON.parse(readFileSync(join(launcher, "package.json"), "utf8")).version;
+  } catch {
+    return undefined;
+  }
+  const beside = join(prefix, "node.exe");
+  const node = existsSync(beside) ? beside : (Bun.which("node") ?? undefined);
+  return {
+    QM_INSTALL: "npm",
+    QM_INSTALL_VERSION: typeof version === "string" ? version : undefined,
+    QM_INSTALL_PREFIX: prefix,
+    QM_INSTALL_LAUNCHER: join(launcher, "bin"),
+    QM_INSTALL_NODE: node,
   };
 }
 
