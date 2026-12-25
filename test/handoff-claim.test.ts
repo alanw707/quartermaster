@@ -95,3 +95,17 @@ test("continuing a session takes its own claim, which holds off a second continu
   const failed = await withContinueClaim("s-old", () => "continued", { waitMs: 100 }).catch((error) => error);
   expect((failed as Error).message).toBe("another continue of session s-old is under way; try again in a moment");
 });
+
+// Windows refuses to create a file that another process is still removing (EPERM).
+test("processes taking the same claim over and over all get it, none fails", async () => {
+  const script = join(home, "contend.ts");
+  const module = join(import.meta.dir, "..", "src", "handoff-claim.ts").replaceAll("\\", "/");
+  writeFileSync(
+    script,
+    `import { withHandoffClaim } from "${module}";\n` +
+      `for (const end = Date.now() + 1500; Date.now() < end; ) await withHandoffClaim("s-old", () => {});\n`,
+  );
+  const runs = Array.from({ length: 4 }, () => Bun.spawn([process.execPath, script], { env: { ...process.env, QM_HOME: home }, stderr: "pipe" }));
+  const failures = await Promise.all(runs.map(async (run) => ((await run.exited) === 0 ? "" : await new Response(run.stderr).text())));
+  expect(failures.filter(Boolean)).toEqual([]);
+}, 20_000);
