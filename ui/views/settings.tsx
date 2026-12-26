@@ -387,8 +387,9 @@ function Prompts({ cwd }: { cwd: string }) {
       <h3>System prompt</h3>
       <ul class="prompt-parts">
         <li>
-          <code>{p.system.name}</code> <PromptSource source={p.system} />
+          Selected base: <code>{p.system.name}</code> <PromptSource source={p.system} />
         </li>
+        {p.persona && <li><code>{p.persona.name}</code> <PromptSource source={p.persona} /></li>}
         {p.appendSystem.map((part: any) => (
           <li>
             <code>{part.name}</code> <PromptSource source={part} />
@@ -399,12 +400,7 @@ function Prompts({ cwd }: { cwd: string }) {
             instructions <Source layer={file.layer === "folder" ? "project" : "user"} /> <FilePath path={file.path} />
           </li>
         ))}
-        <li>
-          environment facts:{" "}
-          {Object.entries(p.environment)
-            .map(([name, value]) => `${name} ${value || "(none)"}`)
-            .join(", ")}
-        </li>
+
       </ul>
       <pre id="preview-system">{p.systemPrompt}</pre>
       <PromptParts preview={p} />
@@ -418,7 +414,7 @@ function Prompts({ cwd }: { cwd: string }) {
         </div>
       ))}
       <h3>Prompt files</h3>
-      <p class="facts">A built-in file is changed by copying it to your prompts folder or the project's and editing the copy.</p>
+      <p class="facts">Copy a built-in file to edit it. To change only the role, copy PERSONA.md. A copy of SYSTEM.md replaces the whole built-in composition: include {"{{persona}}"}, {"{{skills}}"}, {"{{instructions}}"}, or {"{{memory}}"} where you want those fragments.</p>
       {problem && <ErrorLine message={problem} />}
       <table id="prompt-files" class="settings-data">
         <thead>
@@ -462,25 +458,21 @@ function Prompts({ cwd }: { cwd: string }) {
 function PromptParts({ preview: p }: { preview: any }) {
   return (
     <>
-      <h3>
-        Skills <code class="placeholder">{"{{skills}}"}</code>
-      </h3>
-      {p.skills.length === 0 ? (
-        <p class="muted">No skills: the part is empty.</p>
+      <h3>Skills catalogue</h3>
+      {!p.skills.some((skill: any) => skill.sent) ? (
+        <p class="muted">No skill entries in this prompt.</p>
       ) : (
         <ul class="prompt-parts" id="preview-skills">
-          {p.skills.map((skill: any) => (
+          {p.skills.filter((skill: any) => skill.sent).map((skill: any) => (
             <li data-skill={skill.name} class={skill.layer === "project" ? "from-project" : undefined}>
-              <code>{skill.name}</code> <Source layer={skill.layer} /> {skill.commandOnly && <span class="muted">command only, not listed </span>}
+              <code>{skill.name}</code> <Source layer={skill.layer} />
               <FilePath path={skill.path} />
             </li>
           ))}
         </ul>
       )}
-      <h3>
-        Memory <code class="placeholder">{"{{memory}}"}</code>
-      </h3>
-      {p.memory.index.length === 0 ? (
+      <h3>Startup memory</h3>
+      {!p.memory.text ? (
         <p class="muted">No memory entries in this prompt. Search and recall can still use available memories.</p>
       ) : (
         <ul class="prompt-parts" id="preview-memory">

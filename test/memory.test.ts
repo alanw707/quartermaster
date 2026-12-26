@@ -2,7 +2,9 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { type SessionEvent } from "../src/record.ts";
-import { requestEvents, sha256 } from "../src/requests.ts";
+import { rebuildRequest, requestEvents, sha256 } from "../src/requests.ts";
+import { inspectRequest } from "../src/inspect.ts";
+import { contextReport } from "../src/context-report.ts";
 import { checkRecord } from "../src/rebuild-check.ts";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { sandbox, type Sandbox } from "./harness.ts";
@@ -165,7 +167,7 @@ test("with no memories the system prompt has no memory part, and no note is reca
 
 test("a developer message gets one recall note before it: the best unseen matches above the threshold, best first", async () => {
   copyFixtures();
-  fake.script({ chunks: ["One."] }, { chunks: ["Two."] }, { chunks: ["Three."] });
+  fake.script({ chunks: ["One."], usage: { input: 3000, output: 5, cacheRead: 600 } }, { chunks: ["Two."] }, { chunks: ["Three."] });
 
   await box.run(RUN, "the fake provider in tests\nhow do I run the tests with bun\nthe fake provider in tests, once more\n", env);
 
@@ -206,6 +208,30 @@ test("a developer message gets one recall note before it: the best unseen matche
     ["user", "how do I run the tests with bun"],
   ]);
   expectRecordPassesBothChecks(events);
+
+  const inspected = inspectRequest(events, 1);
+  const rebuilt = rebuildRequest(events, 1);
+  if (!inspected?.verified || !rebuilt.ok) throw new Error("captured request did not verify");
+  expect(rebuilt.bytes).toEqual(fake.requests[0]!.bytes);
+  expect(inspected.hash).toBe(sha256(fake.requests[0]!.bytes));
+  const sections = inspected.parts.flatMap(part => part.breakdown ?? []);
+  expect(sections.find(section => section.category === "startup_memory")?.text).toContain("Pinned memories:");
+  expect(sections.find(section => section.category === "recalled_memory")?.text).toBe(textOf(users[0].message.content));
+  for (const part of inspected.parts.filter(part => part.breakdown)) {
+    expect(part.breakdown!.reduce((sum, section) => sum + section.estimatedTokens, 0)).toBe(part.estimatedTokens);
+    expect(part.breakdown!.reduce((sum, section) => sum + section.cachedTokens, 0)).toBe(part.cachedTokens);
+  }
+  const turn = contextReport(events).turns[0];
+  if (!turn || turn.request === null) throw new Error("request must appear in the context report");
+  for (const category of ["persona", "startup_memory", "recalled_memory"] as const) expect(turn.categories[category]).toBeGreaterThan(0);
+  expect(Object.values(turn.categories).reduce((sum, count) => sum + count, 0)).toBe(turn.total);
+
+  // Same verified wire but no trustworthy alignment: do not infer recall from its text.
+  const changed = events.map(e => e.seq === users[0].seq ? { ...e, message: { role: "user", content: "Not the sent note" } } : e);
+  const unaligned = inspectRequest(changed, 1);
+  if (!unaligned?.verified) throw new Error("changing message evidence must not affect wire verification");
+  expect(unaligned.cache).toEqual(inspected.cache);
+  expect(unaligned.parts.flatMap(p => p.breakdown ?? []).some(s => s.category === "recalled_memory")).toBe(false);
 });
 
 test("a pinned memory is seen from the start and never recalled", async () => {

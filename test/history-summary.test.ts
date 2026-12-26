@@ -13,7 +13,7 @@ import { applySummary, chooseSummary, DEFAULT_HISTORY_SETTINGS, resolveSummarisi
 import { replay } from "../src/context/replay.ts";
 import { FileOutputStore } from "../src/context/output-store.ts";
 import { checkRecord } from "../src/rebuild-check.ts";
-import { toolResultCosts } from "../src/inspect.ts";
+import { inspectRequest, toolResultCosts } from "../src/inspect.ts";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
 
@@ -206,6 +206,15 @@ test("past the threshold, the older messages go as one summary, by a decision re
   expect((events.find((e) => e.type === "tool_result")!.message as any).content[0].text).toContain("line 1900 of a long file");
   expect(checkRecord(events)).toEqual([]);
   expect(checkRecord(events.filter((e) => e.type !== "history_summarised")).map((f) => f.index)).toEqual([3, 4]);
+  // Even if the summary covers a recall, it is its own event, not the original note.
+  const withRecall = events.map(e => e.seq === messageSeqs[0] ? { ...e, by: "memory" } : e);
+  const recallCategories = (index: number) => {
+    const request = inspectRequest(withRecall, index);
+    if (!request?.verified || !request.rebuildCheck.ok) throw new Error("request and messages must verify");
+    return request.parts.flatMap(p => p.breakdown ?? []).map(section => section.category);
+  };
+  expect(recallCategories(1)).toContain("recalled_memory");
+  expect(recallCategories(3)).not.toContain("recalled_memory");
   // The Inspector's cost of each result stops at the summary that covers it.
   const costs = toolResultCosts(events);
   const sent = Object.fromEntries(costs.tools.flatMap((t) => t.calls).map((c) => [c.toolCallId, c.sent]));

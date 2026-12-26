@@ -5,6 +5,7 @@ import { loadExtensions } from "./extensions.ts";
 import { BUILTIN_SOURCE, catalogueText, createLookup, splitTools, TOOL_SEARCH, USE_TOOL } from "./lookup.ts";
 import { userMemoryDir } from "./memory/files.ts";
 import { SessionMemory } from "./memory/session.ts";
+import type { SystemSpan } from "./prompt-provenance.ts";
 import { pinsOnly, BUILTIN_PROMPTS, projectPromptsDir, resolvePrompt, sessionPrompts, userPromptsDir, type PromptLayer } from "./prompts.ts";
 import { ConfigError, loadSettings } from "./settings.ts";
 import { discoverSkills } from "./skills.ts";
@@ -37,13 +38,16 @@ export type PromptPreview = {
   systemPrompt: string;
   /** The tool definitions, in order, as the record and the first request carry them. */
   tools: { name: string; description: string; parameters: unknown }[];
-  /** The parts of the system prompt: `SYSTEM.md`, then each `APPEND_SYSTEM.md`; the instruction files `{{instructions}}` stood for; the environment facts. */
+  /** Actual sent ranges, in order, using offsets into `systemPrompt`. */
+  systemSpans: SystemSpan[];
+  /** The selected base (even if it sends no text), and sources of the fragments that send text. */
   system: PreviewSource;
+  persona: PreviewSource | null;
   appendSystem: PreviewSource[];
   instructions: { path: string; layer: "user" | "folder" }[];
-  /** The skills a session would find, in clash order (ticket 06); `{{skills}}` lists those not command-only. `skills.off` ones are left out. */
-  skills: { name: string; path: string; layer: "project" | "user"; commandOnly: boolean }[];
-  /** What `{{memory}}` stands for (ticket 09), and the memories it lists and pins, each with its layer. */
+  /** Discovered skills in clash order; `sent` marks entries in the system catalogue. */
+  skills: { name: string; path: string; layer: "project" | "user"; commandOnly: boolean; sent: boolean }[];
+  /** Startup memory, if sent (text of a single inclusion, even if repeated). */
   memory: { text: string; index: PreviewMemory[]; pinned: PreviewMemory[] };
   /**
    * What `tool_search`'s `{{catalogue}}` stands for (ticket 02), and its lines' sources: each source of
@@ -169,15 +173,21 @@ export async function previewPrompts(cwd: string, now?: Date, desktop = false): 
       bySource.set(source, entry);
     }
     const memoryRefs = (refs: readonly { id: string; path: string }[]) => refs.map(({ id, path }) => ({ id, path, layer: memoryLayer(path) }));
+    const hasSpan = (kind: SystemSpan["kind"]) => prompts.systemSpans.some(span => span.kind === kind);
+    const hasSkills = hasSpan("skills_catalogue");
     return {
       cwd,
       systemPrompt: prompts.systemPrompt,
+      systemSpans: prompts.systemSpans,
       tools,
       system: sourceOf(prompts.system),
+      persona: prompts.persona ? sourceOf(prompts.persona) : null,
       appendSystem: prompts.appendSystem.map(sourceOf),
       instructions: prompts.instructions.map(({ path, layer }) => ({ path, layer })),
-      skills: prompts.skills.map(({ name, path, layer, commandOnly }) => ({ name, path, layer, commandOnly })),
-      memory: { text: memoryStart.text, index: memoryRefs(memoryStart.recorded.index), pinned: memoryRefs(memoryStart.recorded.pinned) },
+      skills: prompts.skills.map(({ name, path, layer, commandOnly }) => ({ name, path, layer, commandOnly, sent: hasSkills && !commandOnly })),
+      memory: hasSpan("startup_memory")
+        ? { text: memoryStart.text.trimEnd(), index: memoryRefs(memoryStart.recorded.index), pinned: memoryRefs(memoryStart.recorded.pinned) }
+        : { text: "", index: [], pinned: [] },
       catalogue: lookupNames.length > 0 ? { text: catalogue, sources: [...bySource.values()], late: extensions.toolSources.map(({ name, by }) => ({ source: name, by })) } : null,
       extensions: extensions.sources.map(({ name, layer, path }) => ({ name, layer, path })),
       environment: { ...prompts.environment },

@@ -1780,6 +1780,9 @@ button.open-external:hover {background:var(--accent-soft)}
 #sidebar .sidebar-rename input { width:100%; box-sizing:border-box; }
 .part-breakdown .part-name { padding-left: var(--s-4); font-size: var(--text-sm); }
 .base_instructions { background: var(--cat-1); }
+.persona { background: color-mix(in srgb, var(--cat-1) 65%, var(--cat-2)); }
+.startup_memory { background: color-mix(in srgb, var(--cat-1) 55%, var(--cat-5)); }
+.recalled_memory { background: color-mix(in srgb, var(--cat-3) 55%, var(--cat-5)); }
 .instruction_file { background: color-mix(in srgb, var(--cat-1) 70%, var(--cat-4)); }
 .skills_catalogue { background: color-mix(in srgb, var(--cat-1) 50%, var(--cat-3)); }
 .invoked_skill { background: color-mix(in srgb, var(--cat-3) 60%, var(--cat-1)); }

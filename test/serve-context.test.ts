@@ -208,7 +208,8 @@ test("the context limit the provider stated at session start wins over the price
 test("Inspector and Context Usage separate the instructions and skills actually rendered by a custom prompt", async () => {
   const prompts = join(box.work, ".quartermaster", "prompts");
   mkdirSync(prompts, { recursive: true });
-  writeFileSync(join(prompts, "SYSTEM.md"), "Base: {{instructions}} / {{instructions}}\n\n{{skills}}\nBranch: {{gitBranch}}\nUnknown: {{custom}}\n");
+  writeFileSync(join(prompts, "SYSTEM.md"), "Role: [{{persona}}] / [{{persona}}]\nBase: {{instructions}} / {{instructions}}\n\n{{skills}}\nBranch: {{gitBranch}}\nUnknown: {{custom}}\n");
+  writeFileSync(join(prompts, "PERSONA.md"), "Fixture role 🧰 {{instructions}}");
   writeFileSync(join(box.work, "CLAUDE.md"), "Project rules with {{skills}} left literal.");
   writeFileSync(join(box.home, "AGENTS.md"), "Personal rules.");
   writeFileSync(join(box.home, "APPEND_SYSTEM.md"), "Added: {{skills}}!");
@@ -236,6 +237,9 @@ test("Inspector and Context Usage separate the instructions and skills actually 
   expect(payloadSystem).toContain("Added:");
   expect(system.breakdown.filter((part: any) => part.category === "instruction_file").map((part: any) => part.source)).toEqual([
     join(box.home, "AGENTS.md"), join(box.work, "CLAUDE.md"), join(box.home, "AGENTS.md"), join(box.work, "CLAUDE.md"),
+  ]);
+  expect(system.breakdown.filter((part: any) => part.category === "persona").map((part: any) => part.text)).toEqual([
+    "Fixture role 🧰 {{instructions}}", "Fixture role 🧰 {{instructions}}",
   ]);
   expect(system.breakdown.filter((part: any) => part.category === "skills_catalogue")).toHaveLength(2);
   const tally: Record<string, number> = {};
