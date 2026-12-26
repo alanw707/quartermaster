@@ -481,6 +481,9 @@ td.warning { color: var(--warn); }
 
 .suggestions { padding-left: 1.2em; }
 .suggestion { margin-bottom: var(--s-4); }
+.session-links ul { margin: 0; padding-left: 1.2em; }
+.session-links summary { cursor: pointer; color: var(--muted); }
+.suggestion-from { margin-block: var(--s-2); }
 .suggestion-sessions { list-style: none; padding: 0; }
 .suggestion-sessions li { padding-block: var(--s-2); border-top: 1px solid var(--line); }
 .suggestion-sessions summary { color: var(--muted); }

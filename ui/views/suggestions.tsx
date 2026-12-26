@@ -7,7 +7,7 @@
 import { useState } from "preact/hooks";
 import { api } from "../api.ts";
 import { messageOf } from "../format.ts";
-import { SessionLink, useLoad } from "../components/common.tsx";
+import { SessionLinks, useLoad } from "../components/common.tsx";
 import { EvalRuns } from "./eval-runs.tsx";
 
 /** Ratios and shares are shown as percentages; whole numbers with separators; text as it is. */
@@ -23,16 +23,19 @@ function SuggestionGroup({ found }: { found: any[] }) {
   const advice = parts[0]!.advice;
   const sessions = new Set(found.flatMap((s) => s.sessionIds)).size;
   if (found.length === 1 || parts.some((p) => !p.fact || p.advice !== advice)) return <>{found.map((s) => <SuggestionItem s={s} />)}</>;
+  // What the finding means (", so they paid …") is said once too, when it is the same for all.
+  const meaning = (fact: string) => fact.slice(fact.indexOf(", so ") >>> 0);
+  const shared = parts.every((p) => meaning(p.fact) === meaning(parts[0]!.fact)) ? meaning(parts[0]!.fact) : "";
   return (
     <li class="suggestion">
       <p>
-        <strong>{found[0].rule.replaceAll("_", " ")}</strong>{` in ${sessions} sessions: ${advice}`}
+        <strong>{found[0].rule.replaceAll("_", " ")}</strong>{` in ${sessions} sessions${shared}: ${advice}`}
       </p>
       <ul class="suggestion-sessions">
         {parts.map(({ s, fact }) => (
           <li>
-            {s.sessionIds.map((id: string, i: number) => <>{i > 0 && ", "}<SessionLink id={id} /></>)}
-            <details><summary>{fact}</summary><Figures s={s} /></details>
+            <SessionLinks ids={s.sessionIds} />
+            <details><summary>{fact.slice(0, fact.length - shared.length)}</summary><Figures s={s} /></details>
             <Caveat s={s} />
           </li>
         ))}
@@ -61,16 +64,8 @@ function SuggestionItem({ s }: { s: any }) {
       </p>
       <Figures s={s} />
       <Caveat s={s} />
-      <p>
-        {"From "}
-        {s.sessionIds.map((id: string, i: number) => (
-          <>
-            {i > 0 && ", "}
-            {/* A suggestion's sessions open in the past-session view. */}
-            <SessionLink id={id} />
-          </>
-        ))}
-      </p>
+      {/* A suggestion's sessions open in the past-session view. */}
+      <div class="suggestion-from">From <SessionLinks ids={s.sessionIds} /></div>
     </li>
   );
 }

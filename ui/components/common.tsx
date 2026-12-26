@@ -32,6 +32,22 @@ export function SessionLink({ id, status, plain = false }: { id: string; status?
   }}>{name}</a>;
 }
 
+/** How many sessions a list names before folding the rest away. */
+const NAMED = 5;
+
+/** The sessions something is about: one is a link in its line, several are a list, since names have commas of their own. */
+export function SessionLinks({ ids, note }: { ids: readonly string[]; note?: (index: number) => ComponentChildren }) {
+  const link = (id: string, i: number) => <><SessionLink id={id} />{note && <> {note(i)}</>}</>;
+  if (ids.length === 1) return link(ids[0]!, 0);
+  const items = ids.map((id, i) => <li>{link(id, i)}</li>);
+  return (
+    <div class="session-links">
+      <ul>{items.slice(0, NAMED)}</ul>
+      {items.length > NAMED && <details><summary>{items.length - NAMED} more</summary><ul>{items.slice(NAMED)}</ul></details>}
+    </div>
+  );
+}
+
 /** The one way a view says it is still loading. */
 export function Loading({ what }: { what?: string }) {
   return <p role="status" class="muted">Loading{what && " " + what}…</p>;

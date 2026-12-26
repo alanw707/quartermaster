@@ -16,7 +16,7 @@ import { post } from "../api.ts";
 import { messageOf } from "../format.ts";
 import { ErrorLine, FilePath, Source, useFresh } from "../components/settings-parts.tsx";
 import { RefreshSkills } from "./refresh-skills.tsx";
-import { Loading, SessionLink } from "../components/common.tsx";
+import { Loading, SessionLink, SessionLinks } from "../components/common.tsx";
 
 const query = (cwd: string) => (cwd ? `?cwd=${encodeURIComponent(cwd)}` : "");
 
@@ -455,7 +455,7 @@ function MemoryProvenance({ memory: m }: { memory: any }) {
     <dl class="memory-provenance">
       <div data-col="source">
         <dt>From</dt>
-        <dd>{m.source.length === 0 ? <span class="muted">by hand</span> : m.source.map((id: string, i: number) => <>{i > 0 && ", "}<SessionLink id={id} /></>)}</dd>
+        <dd>{m.source.length === 0 ? <span class="muted">by hand</span> : <SessionLinks ids={m.source} />}</dd>
       </div>
       <div data-col="approved">
         <dt>Approved</dt>
@@ -540,15 +540,10 @@ function MemoryRow({ memory: m, open, onOpen, call }: { memory: any; open: boole
             </p>
           )}
           {uses.length > 0 && (
-            <p class="facts memory-uses">
+            <div class="facts memory-uses">
               Reached:{" "}
-              {uses.map((use: any, i: number) => (
-                <>
-                  {i > 0 && ", "}
-                  <SessionLink id={use.sessionId} /> ({use.how === "get" ? "read" : "recalled"} {String(use.time).slice(0, 10)})
-                </>
-              ))}
-            </p>
+              <SessionLinks ids={uses.map((use) => use.sessionId)} note={(i) => `(${uses[i].how === "get" ? "read" : "recalled"} ${String(uses[i].time).slice(0, 10)})`} />
+            </div>
           )}
           {editing ? (
             <MemoryForm memory={m} mode={editing} onCancel={() => setEditing(undefined)} onSave={(changes) => call(`/api/memory/${editing}`, { ...target, changes }).then(() => setEditing(undefined))} />
