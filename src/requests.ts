@@ -171,10 +171,13 @@ export class RequestLog {
     return this.count;
   }
 
-  /** Record one request. Must return before the request is sent. */
-  write(request: SentRequest): void {
+  /**
+   * Record one request before it is sent. `acceptsImages` is the connected
+   * Copilot model's effective modality, not a claim from the request body.
+   */
+  write(request: SentRequest, acceptsImages?: boolean): void {
     const { bytes, ...rest } = request;
-    const base = { index: ++this.count, ...rest };
+    const base = { index: ++this.count, ...rest, ...(acceptsImages === undefined ? {} : { acceptsImages }) };
     if (!bytes) {
       this.record.append("request", { ...base, hash: null, byteLength: null, encoding: "none", body: null });
       return;

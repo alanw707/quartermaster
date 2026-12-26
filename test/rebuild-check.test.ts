@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
-import { checkMessages, checkRecord } from "../src/rebuild-check.ts";
+import { checkMessages, checkMessagesInBody, checkRecord } from "../src/rebuild-check.ts";
 import type { SessionEvent } from "../src/record.ts";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { sandbox, type Sandbox } from "./harness.ts";
@@ -108,3 +108,26 @@ test("qm request reports the rebuild check beside the hash check", async () => {
   expect(reprinted.stderr).toContain("Verified: request 2 of 3");
   expect(reprinted.stderr).toContain("Rebuilt: each of request 2's 3 messages follows from the record's message events, one by one.");
 }, 30_000);
+
+test("a text-only Copilot tool result explains only notices attributable to its recorded images", () => {
+  const image = { type: "image", data: "AA==", mimeType: "image/png" };
+  const notice = "(tool image omitted: model does not support images)";
+  const history = [
+    { type: "session_start", provider: "copilot", wire: "openai-completions", model: "test" },
+    { type: "assistant_message", message: { content: [{ type: "toolCall", id: "call_1", name: "render", arguments: {} }] } },
+    { type: "tool_result", message: { toolCallId: "call_1", content: [image, image, { type: "text", text: "Rendered." }, image] } },
+  ].map((event, seq) => ({ ...event, seq, time: "" }));
+  const request = { type: "request", seq: 3, time: "", acceptsImages: false };
+  const body = (content: string) => ({ messages: [
+    { role: "assistant", tool_calls: [{ function: { name: "render", arguments: "{}" } }] },
+    { role: "tool", content },
+  ] });
+  const sent = `${notice}\nRendered.\n${notice}`;
+  expect(checkMessagesInBody([...history, request], 3, body(sent), true)).toMatchObject({
+    ok: true, messages: [{ events: [1] }, { events: [2], tools: [{ seq: 2, toolCallId: "call_1" }] }],
+  });
+  expect(checkMessagesInBody([...history, request], 3, body(`${sent}\n${notice}`))).toMatchObject({ ok: false });
+  for (const acceptsImages of [undefined, true, "false"]) {
+    expect(checkMessagesInBody([...history, { ...request, acceptsImages }], 3, body(sent))).toMatchObject({ ok: false });
+  }
+});

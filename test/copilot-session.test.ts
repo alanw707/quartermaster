@@ -2,9 +2,11 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import { checkMessages, checkMessagesInBody } from "../src/rebuild-check.ts";
 import { startFakeCopilot, type FakeCopilot } from "./fake-copilot.ts";
 import { failure } from "./fake-provider.ts";
-import { sandbox, type Sandbox } from "./harness.ts";
+import { screenshot } from "./chat-image-fixture.ts";
+import { sandbox, serve, type Sandbox } from "./harness.ts";
 
 /**
  * Copilot sessions: what differs from the Anthropic API is credentials that
@@ -39,14 +41,14 @@ const sessionId = () => basename(box.recordFiles()[0]!, ".jsonl");
 const sha256 = (bytes: Uint8Array | string) => "sha256:" + createHash("sha256").update(bytes).digest("hex");
 const chatCalls = () => fake.hits("/chat/completions").concat(fake.hits("/v1/messages"));
 
-/** Wait until the running session has written its first turn's usage. */
-async function firstTurnDone() {
+/** Wait until the running session has written usage for the given number of turns. */
+async function turnDone(turns = 1) {
   for (let i = 0; i < 500; i++) {
     const file = box.recordFiles()[0];
-    if (file && readFileSync(file, "utf8").includes('"type":"turn_usage"')) return;
+    if (file && (readFileSync(file, "utf8").match(/"type":"turn_usage"/g)?.length ?? 0) >= turns) return;
     await Bun.sleep(20);
   }
-  throw new Error("the first turn never finished");
+  throw new Error("the turn never finished");
 }
 
 function priceGpt() {
@@ -211,7 +213,7 @@ test("a Copilot token refused mid-session is renewed and the request sent again,
   const stderr = new Response(child.stderr).text();
   child.stdin.write("first\n");
   child.stdin.flush();
-  await firstTurnDone();
+  await turnDone();
   const before = fake.copilotTokens.length;
   // Copilot drops the token well before its stated expiry.
   fake.revokeTokens();
@@ -248,7 +250,7 @@ test("a token that renewal cannot replace ends the turn with advice to log in ag
   const stderr = new Response(child.stderr).text();
   child.stdin.write("first\n");
   child.stdin.flush();
-  await firstTurnDone();
+  await turnDone();
   fake.revokeTokens();
   // And GitHub no longer accepts the stored login either.
   fake.githubToken = "gho_rotatedSoTheStoredOneIsRevoked";
@@ -339,3 +341,97 @@ test("the listing overrides Pi's table: a model Pi sends by responses that lists
 test("a model whose entry names no endpoints keeps Pi's choice", async () => {
   expect(await wireFor("gpt-4.1")).toEqual({ paths: ["/chat/completions"], wire: "openai-completions" });
 });
+
+for (const { model, vision, acceptsImages } of [
+  { model: "mai-code-2", vision: true, acceptsImages: true },
+  { model: "mai-code-2-flash", vision: true, acceptsImages: true },
+  { model: "mai-code-2", vision: false, acceptsImages: false },
+  { model: "unlisted-in-pi", vision: true, acceptsImages: true },
+  { model: "unlisted-in-pi", vision: "true", acceptsImages: false },
+  { model: "gpt-4.1", vision: "false", acceptsImages: true },
+  { model: "gpt-4.1", vision: false, acceptsImages: false },
+  { model: "gpt-4.1", vision: undefined, acceptsImages: true },
+  { model: "unlisted-in-pi", vision: undefined, acceptsImages: false },
+]) {
+  test(`Copilot image input follows the model listing for ${model} (vision ${vision})`, async () => {
+    fake.models = [{ id: model, vision, endpoints: ["/chat/completions"] }];
+    expect((await login()).code).toBe(0);
+    fake.chat.script({ chunks: ["Image received."] });
+    const core = await serve(box, fake.env);
+    try {
+      const post = (url: string, body: unknown) => core.api(url, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+      });
+      const started = await post("/api/sessions", { provider: "copilot", model, cwd: box.work, permissionLevel: "ask" });
+      expect(started.status, await started.clone().text()).toBe(201);
+      const { id } = await started.json() as { id: string };
+      const data = screenshot.toString("base64");
+      const response = await post(`/api/sessions/${id}/messages`, { text: "What is in this image?", image: { type: "image", mimeType: "image/png", data } });
+      expect(response.status).toBe(acceptsImages ? 202 : 400);
+      if (!acceptsImages) {
+        expect(await response.text()).toContain("does not support image attachments");
+        expect(fake.chat.requests).toHaveLength(0);
+        return;
+      }
+      await turnDone();
+      expect(fake.chat.requests[0]?.headers["copilot-vision-request"]).toBe("true");
+      expect(fake.chat.requests[0]?.json.messages.at(-1).content).toContainEqual({ type: "image_url", image_url: { url: `data:image/png;base64,${data}` } });
+    } finally {
+      await core.stop();
+    }
+  }, 30_000);
+}
+
+test("Copilot continues an image conversation as text when the model listing disables vision", async () => {
+  const listing = { id: "gpt-4.1", endpoints: ["/chat/completions"] };
+  fake.models = [{ ...listing, vision: true }];
+  expect((await login()).code).toBe(0);
+  fake.chat.script({ chunks: ["Image received."] }, { chunks: ["Continued in text."] });
+  const core = await serve(box, fake.env);
+  try {
+    const post = (url: string, body?: unknown) => core.api(url, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+    const started = await post("/api/sessions", { provider: "copilot", model: listing.id, cwd: box.work, permissionLevel: "ask" });
+    expect(started.status, await started.clone().text()).toBe(201);
+    const { id } = await started.json() as { id: string };
+    const path = `/api/sessions/${id}`;
+    const image = { type: "image", mimeType: "image/png", data: screenshot.toString("base64") };
+    expect((await post(`${path}/messages`, { text: "Look at this", image })).status).toBe(202);
+    await turnDone();
+    expect((await post(`${path}/end`)).status).toBe(200);
+
+    fake.models = [{ ...listing, vision: false }];
+    const continued = await post(`${path}/continue`);
+    expect(continued.status, await continued.clone().text()).toBe(201);
+    expect(await continued.json()).toMatchObject({ id });
+    expect((await post(`${path}/messages`, { text: "Another screenshot", image })).status).toBe(400);
+    const placeholder = "(image omitted: model does not support images)";
+    // The same text typed by the user must not be dropped or mistaken for Pi's placeholder.
+    expect((await post(`${path}/messages`, { text: placeholder })).status).toBe(202);
+    await turnDone(2);
+    expect((await post(`${path}/end`)).status).toBe(200);
+
+    expect(fake.chat.requests).toHaveLength(2);
+    const [first, second] = fake.chat.requests;
+    expect(first!.headers["copilot-vision-request"]).toBe("true");
+    const priorUser = second!.json.messages.find((m: any) => m.role === "user");
+    expect(priorUser.content).toEqual([{ type: "text", text: "Look at this" }, { type: "text", text: placeholder }]);
+    expect(second!.json.messages.at(-1).content).toEqual([{ type: "text", text: placeholder }]);
+    await expectAllVerified();
+    const record = box.records()[0]!;
+    expect(checkMessages(record, 1)).toMatchObject({ ok: true });
+    const checked = checkMessages(record, 2);
+    if (!checked.ok) throw new Error(checked.reason);
+    expect(checked.messages.filter(m => second!.json.messages[m.position].role === "user").map(m => m.events))
+      .toEqual(events("user_message").map(e => [e.seq]));
+    expect(second!.headers["copilot-vision-request"]).toBeUndefined();
+
+    const seq = events("request")[1]!.seq;
+    const withoutImage = record.map(e => e.type === "user_message" && e.seq === events("user_message")[0]!.seq
+      ? { ...e, message: { role: "user", content: [{ type: "text", text: "Look at this" }] } } : e);
+    expect(checkMessagesInBody(withoutImage, seq, second!.json)).toMatchObject({ ok: false });
+  } finally {
+    await core.stop();
+  }
+}, 30_000);

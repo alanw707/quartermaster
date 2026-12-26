@@ -1,6 +1,7 @@
 import type { SessionEvent } from "./record.ts";
 import { rebuildRequest, requestEvents } from "./requests.ts";
 import { modelInEffect } from "./model-switch.ts";
+import { downgradeImages } from "./image-downgrade.ts";
 import { masksInForce } from "./context/masking.ts";
 import { isMessageEvent, summaryInForce } from "./context/summary.ts";
 
@@ -31,8 +32,9 @@ import { isMessageEvent, summaryInForce } from "./context/summary.ts";
  *
  * Left out of the comparison: the system prompt and tool definitions (fixed
  * at `session_start` and checked by the hash), images, and the model's
- * reasoning, which a wire may carry encrypted or not at all. Reasoning sent
- * back as plain text is matched to the recorded thinking.
+ * reasoning, which a wire may carry encrypted or not at all. For text-only
+ * Copilot requests, a recorded image explains the text notice sent instead.
+ * Reasoning sent back as plain text is matched to the recorded thinking.
  */
 
 type Json = any;
@@ -105,7 +107,7 @@ const PI_PROVIDER: Record<string, string> = { anthropic: "anthropic", copilot: "
 type Target = { provider: string; api: string; model: string } | undefined;
 
 /** The record's message events before `seq`, as the pieces Pi sends for them to `target`. */
-function recordPieces(events: readonly SessionEvent[], before: number, target: Target, alignTools: boolean): RecordPiece[] {
+function recordPieces(events: readonly SessionEvent[], before: number, target: Target, alignTools: boolean, textOnlyCopilot: boolean): RecordPiece[] {
   const pieces: RecordPiece[] = [];
   // A masked result was sent as its one-line reference (ADR-0020): the masks recorded before this request.
   const masks = masksInForce(events, before);
@@ -138,7 +140,7 @@ function recordPieces(events: readonly SessionEvent[], before: number, target: T
     if (event.type === "user_message") {
       settle();
       const parts = typeof message.content === "string" ? [{ type: "text", text: message.content }] : message.content;
-      for (const part of Array.isArray(parts) ? parts : []) {
+      for (const part of Array.isArray(parts) ? (textOnlyCopilot ? downgradeImages(parts, "user") : parts) : []) {
         if (part?.type === "text" && !blank(part.text)) pieces.push({ kind: "user", text: part.text, ...at });
       }
     } else if (event.type === "assistant_message") {
@@ -169,7 +171,9 @@ function recordPieces(events: readonly SessionEvent[], before: number, target: T
     } else if (event.type === "tool_result") {
       answered.add(String(message.toolCallId));
       const mask = masks.get(String(message.toolCallId));
-      pieces.push({ kind: "result", text: mask ?? textOf(message.content), ...at,
+      const content = textOnlyCopilot && mask === undefined && Array.isArray(message.content)
+        ? downgradeImages(message.content, "toolResult") : message.content;
+      pieces.push({ kind: "result", text: mask ?? textOf(content), ...at,
         ...(alignTools && typeof message.toolCallId === "string"
           ? { toolCallId: message.toolCallId, ...(mask !== undefined ? { masked: true } : {}) } : {}) });
     }
@@ -261,7 +265,11 @@ export function checkMessagesInBody(events: readonly SessionEvent[], before: num
   // The model in effect when the request was sent (ADR-0018).
   const inEffect = modelInEffect(events, before);
   const target = inEffect.provider && inEffect.wire && inEffect.model ? { provider: PI_PROVIDER[inEffect.provider] ?? inEffect.provider, api: inEffect.wire, model: inEffect.model } : undefined;
-  const recorded = recordPieces(events, before, target, alignTools);
+  // The same model may advertise different modalities on continuation. Use
+  // the capability recorded for this request, never the placeholder on the wire.
+  const request = events.find(event => event.seq === before && event.type === "request");
+  const textOnlyCopilot = inEffect.provider === "copilot" && request?.acceptsImages === false;
+  const recorded = recordPieces(events, before, target, alignTools, textOnlyCopilot);
   const messages = sentMessages(body);
   const sent: SentPiece[] = messages.flatMap(({ item }, message) => {
     let slot = 0;

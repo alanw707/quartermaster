@@ -19,6 +19,8 @@ export type FakeCopilotRequest = {
 };
 
 export type FakeCopilotModel = {
+  /** Raw JSON value, including malformed values for listing tests. */
+  vision?: unknown;
   id: string;
   /** "chat" unless stated; Copilot also lists embedding models. */
   type?: string;
@@ -156,6 +158,7 @@ export function startFakeCopilot(): FakeCopilot {
             capabilities: {
               type: m.type ?? "chat",
               family: m.id,
+              ...(m.vision === undefined ? {} : { supports: { vision: m.vision } }),
               limits: {
                 max_context_window_tokens: m.contextWindow,
                 max_prompt_tokens: m.maxPrompt,
