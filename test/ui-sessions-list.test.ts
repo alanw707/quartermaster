@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, type Browser } from "playwright-core";
 import { sandbox, serve } from "./harness.ts";
+import { openSettingsPage } from "./settings-navigation.ts";
 
 /** The Sessions screen over records written by hand: what it hides stays findable. */
 
@@ -91,5 +92,35 @@ test("a name with nothing said since is told apart by when it started, and a cha
     expect(await remove("one")).not.toBe(await remove("two"));
     await page.locator("#sessions").getByRole("link", { name: "build the importer" }).click();
     await page.locator("#chain-links").getByRole("link", { name: /earlier part/ }).waitFor({ state: "attached" });
+  } finally { await done(); }
+});
+
+test("advice about several sessions lists them, the first five in sight and the rest behind a count", async () => {
+  const ids = ["one", "two", "three", "four", "five", "six", "seven"];
+  const { page, done } = await sessionsScreen(Object.fromEntries(ids.map(id => [id, { asks: ["continue", `post nothing, just tell me about ${id}`] }])));
+  try {
+    const suggestion = { rule: "cheaper_model", advice: "Across 7 sessions: use the cheaper one", figures: [], sessionIds: ids };
+    await page.route(/\/api\/suggestions/, route => route.fulfill({ json: { recent: 20, sessions: ids, skipped: [], rules: [], suggestions: [suggestion] } }));
+    await openSettingsPage(page, "Suggestions");
+    const list = page.locator(".suggestion .session-links");
+    await list.waitFor();
+    const shown = list.locator(":scope > ul > li");
+    expect(await shown.count()).toBe(5);
+    expect(await shown.first().textContent()).toBe("continue · post nothing, just tell me about one");
+    expect(await list.getByRole("link", { name: /about seven/ }).isVisible()).toBe(false);
+    await list.getByText("2 more", { exact: true }).click();
+    await list.getByRole("link", { name: /about seven/ }).waitFor();
+  } finally { await done(); }
+});
+
+test("one rule's advice, and what it means, is said once over the sessions it was found in", async () => {
+  const { page, done } = await sessionsScreen({ one: { asks: ["fix the menu"] }, two: { asks: ["fix the footer"] } });
+  try {
+    const found = (id: string, turns: string) => ({ rule: "repeated_cache_misses", advice: `${turns} turns read nothing, so they paid in full: look for what changes`, figures: [], sessionIds: [id] });
+    await page.route(/\/api\/suggestions/, route => route.fulfill({ json: { recent: 20, sessions: ["one", "two"], skipped: [], rules: [], suggestions: [found("one", "2 of 2"), found("two", "3 of 4")] } }));
+    await openSettingsPage(page, "Suggestions");
+    await page.locator(".suggestion").waitFor();
+    expect(await page.locator(".suggestion > p").allTextContents()).toEqual(["repeated cache misses in 2 sessions, so they paid in full: look for what changes"]);
+    expect(await page.locator(".suggestion-sessions summary").allTextContents()).toEqual(["2 of 2 turns read nothing", "3 of 4 turns read nothing"]);
   } finally { await done(); }
 });
