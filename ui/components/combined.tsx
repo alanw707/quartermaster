@@ -1,5 +1,5 @@
 /** Worker review, conflict preview and acceptance (ADR-0023). */
-import { useContext, useEffect, useRef, useState } from "preact/hooks";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { LoadVersion } from "./common.tsx";
 import { listed } from "../state/session-list.ts";
 import { TeamMap } from "./team.tsx";
@@ -123,7 +123,7 @@ function CombinedCall({ id, callId, progress }: { id: string; callId: string; pr
   const [pending, setPending] = useState(false);
   const [preview, setPreview] = useState<AcceptPlanView>();
   const alert = useRef<HTMLParagraphElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (problem) alert.current?.focus();
   }, [problem]);
   const toldKey = `${id} ${callId}`;
@@ -260,7 +260,7 @@ function WorkerSection({ worker, accept, discard, pending }: { pending: boolean;
   const discardButton = useRef<HTMLButtonElement>(null);
   const keepButton = useRef<HTMLButtonElement>(null);
   const wasAsking = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (asking) keepButton.current?.focus();
     else if (wasAsking.current) discardButton.current?.focus();
     wasAsking.current = asking;
@@ -361,7 +361,7 @@ function plannedWords(file: AcceptFile): string {
 
 function AcceptPreview({ id, callId, plan, cancel, done, failed }: { failed: (error: unknown) => void; id: string; callId: string; plan: AcceptPlanView; cancel: () => void; done: (words: string) => void }) {
   const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     heading.current?.focus();
     heading.current?.scrollIntoView({ block: "start" });
   }, [plan.planToken]);

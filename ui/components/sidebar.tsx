@@ -8,7 +8,7 @@
  * worktree of (milestone eight, ticket 08, read by the core). A chief's workers nest under it (milestone ten,
  * ticket 07), collapsed at first behind how many there are and how many run, open when one is shown.
  */
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { post } from "../api.ts";
 import type { trashPreview as previewStorage } from "../../src/serve/trash-preview.ts";
 import { localTime, messageOf, plural } from "../format.ts";
@@ -461,7 +461,7 @@ function DeleteControl({ id, onProblem }: { id: string; onProblem: (message: str
   /** Whether the developer has pressed it yet: focus moves with the control only then, never on first showing. */
   const pressed = useRef(false);
   // Focus follows the control as it changes, so the keyboard stays on it.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!pressed.current) return;
     (asking ? yes : button).current?.focus();
   }, [asking]);

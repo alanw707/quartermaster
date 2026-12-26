@@ -12,7 +12,7 @@ import { shellReady } from "../state/shell-ready.ts";
 import { providerTitle } from "../state/providers.ts";
 import { startForm } from "../state/start-settings.ts";
 import { signal, useSignal } from "@preact/signals";
-import { useEffect } from "preact/hooks";
+import { useEffect, useLayoutEffect } from "preact/hooks";
 import { ProblemLine, useLoad } from "../components/common.tsx";
 import { StartFields } from "../components/start-fields.tsx";
 
@@ -51,9 +51,10 @@ export function NewSessionView() {
   });
   const cwd = form?.cwd.value;
   const picking = pendingPick.value;
-  // Ready to type: the message, or the folder when that is what there is to choose.
+  // Ready to type: the message, or the folder when that is what there is to choose. As the form appears, not a
+  // moment later, when it would take the focus from a field just clicked and what is typed there with it.
   const loaded = form !== undefined;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (loaded) document.querySelector<HTMLElement>(`#new-session-form [name=${project?.choose ? "cwd" : "firstMessage"}]`)?.focus();
   }, [loaded]);
   // Where the session works is offered for a git folder (ticket 07): asked once typing pauses.
