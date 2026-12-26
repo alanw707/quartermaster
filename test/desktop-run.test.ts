@@ -35,6 +35,78 @@ afterEach(async () => {
   box.cleanup();
 });
 const met = { chunks: [JSON.stringify({ verdict: "met", evidence: ["Replayed the check"] })] };
+
+test("goal workers, approval and repeated side tasks share the original request and round limits", async () => {
+  const plan = { ...goal(), rounds: 1, requests: 6 };
+  plan.steps[0]!.jobs = [{ brief: "Inspect the fixture", access: "read" }];
+  const ask = (id: string) => ({ chunks: [], toolUse: { id, name: "shell", input: { command: "echo hi" } } });
+  fake.script({ chunks: ["Worker observation"] }, ask("first"), ask("second"), { chunks: ["Finished"] }, met);
+  const stream = await app.api(base + "/events");
+  const reader = stream.body!.pipeThrough(new TextDecoderStream()).getReader();
+  try {
+    expect((await run(plan)).status).toBe(202);
+    for (const id of ["first", "second"]) {
+      let buffer = "";
+      while (!buffer.includes('"type":"permission_asked"')) {
+        const chunk = await reader.read();
+        if (chunk.done) throw Error("Unexpected disconnect");
+        buffer += chunk.value;
+      }
+      expect((await post(base + "/queue", { kind: "steer", text: "Also check " + id })).ok).toBe(true);
+      expect((await post(base + "/permissions/" + id, { answer: "allow" })).ok).toBe(true);
+    }
+  } finally {
+    await reader.cancel();
+  }
+  const result = await wait("complete");
+  expect(result).toMatchObject({ plan, assigned: 0, used: 5, attempt: 1 });
+  expect(result.report).toContain("Worker observation");
+  expect(fake.requests).toHaveLength(5);
+  const messages = fake.requests.at(-1)!.json.messages;
+  for (const text of ["Also check first", "Also check second", plan.request, plan.criteria]) expect(JSON.stringify(messages)).toContain(text);
+  expect(JSON.stringify(messages.at(-1))).toContain(plan.criteria);
+}, 20000);
+
+async function configuredSession(config: unknown) {
+  await Bun.write(box.home + "/config.json", JSON.stringify(config));
+  const start = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "yolo" });
+  expect(start.status).toBe(201);
+  base = "/api/sessions/" + ((await start.json()) as any).id;
+}
+
+test("a known failing required check cannot pass a goal or reset its exhausted round", async () => {
+  await configuredSession({ checks: { list: [{ name: "fixture", command: "exit 1" }], baseline: false, knownFailures: ["fixture"] } });
+  fake.script({ chunks: ["All done"] }, met);
+  const plan = { ...goal(), rounds: 1 };
+  expect((await run(plan)).ok).toBe(true);
+  const r = await wait("blocked");
+  expect(r.note).toContain("fixture");
+  expect(r.note).toContain("known");
+  expect((await control(r.id, "resume")).ok).toBe(false);
+  expect((await post(base + "/run", { action: "resume", id: r.id, limits: { requests: 100 } })).ok).toBe(false);
+  expect(await wait("blocked")).toMatchObject({ plan, used: 1, attempt: 1 });
+  expect(fake.requests).toHaveLength(1);
+}, 15000);
+
+test("a hard tree spend ceiling blocks a goal before dispatch and survives resume", async () => {
+  await configuredSession({ budgets: { tree: { unit: "USD", amount: 0.01, hard: true } } });
+  const plan = { ...goal(), rounds: 1 };
+  async function declineRaise() {
+    for (let n = 0; n < 100; n++) {
+      if ((await post(base + "/budget", { answer: "stop" })).ok) return wait("blocked");
+      await Bun.sleep(20);
+    }
+    throw Error("No spend decision requested");
+  }
+  expect((await run(plan)).ok).toBe(true);
+  const r = await declineRaise();
+  expect((await control(r.id, "resume")).ok).toBe(true);
+  // Resume is not a new developer message; the original stop still applies.
+  expect(await wait("blocked")).toMatchObject({ plan, used: 0, attempt: 1 });
+  expect(box.records().flat().filter(e => e.type === "budget_reached")).toHaveLength(1);
+  expect(fake.requests).toHaveLength(0);
+}, 15000);
+
 test("a goal evaluates its outcome, repairs and audits again", async () => {
   fake.script(
     { chunks: ["Attempt 1"] },
@@ -69,6 +141,8 @@ test("pause and resume preserve the goal and reject duplicate starts and stale c
   expect((await run({ ...goal(), rounds: 1 })).ok).toBe(true);
   const r = await wait("running");
   while (!fake.requests.length) await Bun.sleep(10);
+  // The record at this point (before a clean pause) must also survive a crash.
+  expect(recoverRun(box.records()[0]!)).toMatchObject({ id: r.id, plan: r.plan, used: 1, attempt: 1, continueAttempt: true });
   expect((await run(goal())).ok).toBe(false);
   expect((await control("old", "stop")).ok).toBe(false);
   expect((await control(r.id, "pause")).ok).toBe(true);
@@ -126,7 +200,7 @@ test("a reopened goal retains its request count and waits for explicit resume", 
   expect((await wait("blocked")).id).toBe(r.id);
   expect(fake.requests).toHaveLength(2);
   expect((await control(r.id, "resume")).ok).toBe(true);
-  expect((await wait("complete")).used).toBe(4);
+  expect(await wait("complete")).toMatchObject({ attempt: 2, used: 4, plan: r.plan });
 });
 
 test("a stage halts at the retry limit and can be stopped without another turn", async () => {

@@ -105,6 +105,11 @@ export function saveTemplate(plan: Plan, replace: boolean) {
 
 type Hooks = { update: (progress: Progress) => void; workersEnded: () => void; switched: () => void };
 const active = (s: Progress) => !["stopped", "complete"].includes(s.status);
+// The general verdict tolerates known failures. A goal cannot call those passes.
+function unresolved(verdict: ReturnType<Session["verdict"]>) {
+  if (!verdict.verified) return verdict.whyNot.join(", ") || "Checks not verified.";
+  return verdict.checks.filter(check => check.required && check.outcome !== "pass").map(check => check.words).join(", ");
+}
 
 /** A run lives with the core, independent of the currently visible tab. Only an
  * explicit Resume re-arms a run recovered from a closed or crashed session. */
@@ -194,7 +199,11 @@ export class DesktopRun {
       requireValue(r.used < requests && r.elapsed < minutes * 60000,
         "Run limit reached. Raise the exhausted limits in Progress → Adjust limits.");
       const budgetBlocked = r.limitReached || r.note.startsWith("Request or time limit reached.");
-      if (r.status === "blocked" && !budgetBlocked && limits === undefined) {
+      // A goal has one round budget for its entire lifetime, including retries.
+      if (r.plan.kind === "goal") {
+        requireValue(r.review || r.continueAttempt || r.attempt < r.plan.rounds,
+          "Round limit reached. Stop this run before starting another goal.");
+      } else if (r.status === "blocked" && !budgetBlocked && limits === undefined) {
         r.attempt = 0;
         r.review = false;
         delete r.continueAttempt;
@@ -232,6 +241,7 @@ export class DesktopRun {
     this.since = Date.now();
     const until = this.since + p.minutes * 60000 - r.elapsed;
     let exhausted = false;
+    let checkIssue = "";
     const timeout = setTimeout(
       () => {
         exhausted = true;
@@ -240,7 +250,11 @@ export class DesktopRun {
       },
       Math.max(1, until - this.since),
     );
-    const alive = () => !controller.signal.aborted && !exhausted;
+    const alive = () => {
+      // A provider or check can settle after the deadline but before the timer runs.
+      if (!controller.signal.aborted && Date.now() >= until) exhausted = true;
+      return !controller.signal.aborted && !exhausted;
+    };
     session.desktopPermit = () => {
       if (!alive()) return false;
       if (r.used >= p.requests || Date.now() >= until) {
@@ -326,7 +340,7 @@ export class DesktopRun {
           this.update("running", "Reviewing evidence · round " + r.attempt);
         } else {
           if (!r.continueAttempt) {
-            if (r.attempt >= p.rounds) return this.update("blocked", "Round limit reached. " + (remaining || "Review the evidence before retrying."));
+            if (r.attempt >= p.rounds) return this.update("blocked", "Round limit reached. " + (remaining || checkIssue || "Review the evidence before starting a new run."));
             r.attempt++;
             r.evidence = undefined;
           }
@@ -334,6 +348,8 @@ export class DesktopRun {
             "Pursue this goal within the stated scope. Keep the original goal and open tasks when additional work arrives unless the developer explicitly changes them. Maintain the task list, address unmet criteria, verify the outcome and give concrete evidence. If you need a decision, begin your reply with BLOCKED: and explain.\n" +
             objective +
             evidence;
+          // Persist before dispatch: a crash mid-turn must not spend another round on resume.
+          r.continueAttempt = true;
           this.update("running", "Working · round " + r.attempt + " of " + p.rounds);
         }
         this.reviewInterrupted = false;
@@ -342,9 +358,11 @@ export class DesktopRun {
           if (!r.review && (exhausted || (p.kind === "goal" && !this.stopping))) r.continueAttempt = true;
           break;
         }
-        delete r.continueAttempt;
-        if (!ok || session.lastTurnInterrupted)
+        if (!ok || session.lastTurnInterrupted) {
+          if (flow) delete r.continueAttempt;
           return this.update("blocked", "Turn interrupted or provider unavailable. Check the session.");
+        }
+        delete r.continueAttempt;
         const reply = session.lastReply()?.trim() ?? "";
         if (/^BLOCKED:/i.test(reply)) return this.update("blocked", reply.slice(0, 400));
         if (flow) continue;
@@ -359,10 +377,8 @@ export class DesktopRun {
               if (exhausted || (p.kind === "goal" && !this.stopping)) r.continueAttempt = true;
               break;
             }
-            if (!verdict.verified) {
-              r.note = verdict.whyNot.join(", ");
-              continue;
-            }
+            checkIssue = unresolved(verdict);
+            if (checkIssue) continue;
           }
           r.review = true;
           continue;
@@ -376,11 +392,15 @@ export class DesktopRun {
         }
         r.evidence = Array.isArray(audit?.evidence) ? audit.evidence.filter((s: unknown) => typeof s === "string" && s.trim()) : [];
         if (audit?.verdict === "met" && r.evidence!.length >= p.criteria.split("\n").filter((s) => s.trim()).length) {
-          if (r.openTasks || (session.checks.length && !session.verdict().verified)) continue;
+          if (r.openTasks) continue;
+          if (session.checks.length) {
+            checkIssue = unresolved(session.verdict());
+            if (checkIssue) continue;
+          }
           return this.update(
             "complete",
             session.checks.length
-              ? "Model review and configured checks passed."
+              ? "Model review and required checks passed."
               : "Model review passed. No project checks configured.",
           );
         }
