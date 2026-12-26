@@ -17,6 +17,37 @@ function figureText(name: string, value: unknown): string {
   return value.toLocaleString("en-US");
 }
 
+/** One rule's advice said once, then what it found in each session. The core writes both as "what was found: what to do". */
+function SuggestionGroup({ found }: { found: any[] }) {
+  const parts = found.map((s) => { const at = s.advice.indexOf(": "); return { s, fact: s.advice.slice(0, at), advice: s.advice.slice(at + 2) }; });
+  const advice = parts[0]!.advice;
+  if (found.length === 1 || parts.some((p) => p.advice !== advice)) return <>{found.map((s) => <SuggestionItem s={s} />)}</>;
+  return (
+    <li class="suggestion">
+      <p>
+        <strong>{found[0].rule.replaceAll("_", " ")}</strong>{` in ${found.length} sessions: ${advice}`}
+      </p>
+      <ul class="suggestion-sessions">
+        {parts.map(({ s, fact }) => (
+          <li>
+            {s.sessionIds.map((id: string, i: number) => <>{i > 0 && ", "}<SessionLink id={id} /></>)}
+            <details><summary>{fact}</summary><Figures s={s} /></details>
+          </li>
+        ))}
+      </ul>
+    </li>
+  );
+}
+
+function Figures({ s }: { s: any }) {
+  return <>
+    <dl class="figures">
+      {s.figures.map((f: any) => <><dt>{f.label}</dt><dd>{figureText(f.name, f.value)}</dd></>)}
+    </dl>
+    {s.notice && <p class="notice" role="note">{s.notice}</p>}
+  </>;
+}
+
 function SuggestionItem({ s }: { s: any }) {
   return (
     <li class="suggestion">
@@ -25,19 +56,7 @@ function SuggestionItem({ s }: { s: any }) {
         {": "}
         {s.advice}
       </p>
-      <dl class="figures">
-        {s.figures.map((f: any) => (
-          <>
-            <dt>{f.label}</dt>
-            <dd>{figureText(f.name, f.value)}</dd>
-          </>
-        ))}
-      </dl>
-      {s.notice && (
-        <p class="notice" role="note">
-          {s.notice}
-        </p>
-      )}
+      <Figures s={s} />
       <p>
         {"From "}
         {s.sessionIds.map((id: string, i: number) => (
@@ -140,8 +159,8 @@ function Suggestions({ body }: { body: any }) {
         </>
       ) : (
         <ul class="suggestions">
-          {body.suggestions.map((s: any) => (
-            <SuggestionItem s={s} />
+          {[...new Set<string>(body.suggestions.map((s: any) => s.rule))].map((rule) => (
+            <SuggestionGroup key={rule} found={body.suggestions.filter((s: any) => s.rule === rule)} />
           ))}
         </ul>
       )}

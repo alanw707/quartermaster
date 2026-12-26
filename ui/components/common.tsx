@@ -3,7 +3,7 @@ import { cloneElement, createContext, type ComponentChildren, type JSX } from "p
 import { useContext, useEffect, useRef, useState } from "preact/hooks";
 import { forget, resource, type Resource } from "../state/resource.ts";
 import type { Problem } from "../state/start-settings.ts";
-import { entryOf, sessionName } from "../state/session-list.ts";
+import { entryOf, plainName, sessionName } from "../state/session-list.ts";
 import { fail, openSessionView } from "../state/route.ts";
 import { ProblemText } from "./login-link.tsx";
 import { layerName } from "../format.ts";
@@ -24,27 +24,34 @@ export function Link({ action, children }: { action: () => void; children: Compo
 }
 
 /** A link to a session: its live view when this core is running it, else the past-session view. */
-export function SessionLink({ id, status }: { id: string; status?: string }) {
-  const name = sessionName(id);
+export function SessionLink({ id, status, plain = false }: { id: string; status?: string; plain?: boolean }) {
+  const name = plain ? plainName(id) : sessionName(id);
   return <a href="#" class="session-link" data-session-link={id} title={name} onClick={event => {
     event.preventDefault();
     openSessionView(id, status);
   }}>{name}</a>;
 }
 
-/** A table with a header row. `numeric` columns are right-aligned. */
+/** The one way a view says it is still loading. */
+export function Loading({ what }: { what?: string }) {
+  return <p role="status" class="muted">Loading{what && " " + what}…</p>;
+}
+
+/** A table with a header row. `onRow` opens a row from anywhere on it; its link stays the way in from the keyboard. `numeric` columns are right-aligned. */
 export function Table({
   headings,
   rows,
   id,
   numeric = [],
   caption,
+  onRow,
 }: {
   headings: string[];
   rows: ComponentChildren[][];
   id?: string;
   numeric?: number[];
   caption?: string;
+  onRow?: (index: number) => void;
 }) {
   const num = (i: number) => (numeric.includes(i) ? "num" : undefined);
   return (
@@ -58,8 +65,12 @@ export function Table({
         </tr>
       </thead>
       <tbody>
-        {rows.map((row) => (
-          <tr>
+        {rows.map((row, at) => (
+          <tr onClick={onRow && (event => {
+            // A link or button does its own work, and selecting text is not a click on the row.
+            if ((event.target as Element).closest("a, button") || getSelection()?.toString()) return;
+            onRow(at);
+          })}>
             {row.map((c, i) => (
               <td class={num(i)}>{c}</td>
             ))}

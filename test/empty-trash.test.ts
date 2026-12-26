@@ -76,7 +76,7 @@ test("Empty Trash requires confirmation, includes filtered sessions and leaves l
     const button = (name: string) => page.getByRole("button", { name, exact: true });
     await button("App menu").click();
     await page.locator("#app-menu").getByRole("link", { name: "Storage & maintenance" }).click();
-    await page.getByLabel("Find by session ID").fill("first");
+    await page.getByLabel("Find a session").fill("first");
     await button("Empty Trash…").click();
     await page.getByText(/permanently deletes 2 records/).waitFor();
     const confirm = button("Permanently delete all trashed sessions");

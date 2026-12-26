@@ -331,3 +331,18 @@ test("a trashed session with large requests is still named, and a trashed worker
     expect(rows.find(row => row.id === "torn")?.title).toBe("cut off by a crash");
   } finally { box.cleanup(); }
 });
+
+test("trashed sessions of one name carry their latest message, project and time", async () => {
+  const { box, trash } = fixture();
+  try {
+    const write = (id: string, ...asks: string[]) => writeFileSync(join(trash, id + ".jsonl"),
+      [{ type: "session_start", cwd: "C:\\work\\site" }, ...asks.map(typed => ({ type: "user_message", typed }))].map(e => JSON.stringify(e)).join("\n") + "\n");
+    write("a", "continue", "the menu still overlaps");
+    write("b", "continue", "why is startup slow?");
+    write("c", "fix the footer", "now the header");
+    const row = new Map((await storageInventory(box.home)).sessions.map(r => [r.id, r]));
+    expect(row.get("a")).toMatchObject({ title: "continue", latest: "the menu still overlaps", cwd: "C:\\work\\site", active: expect.any(String) });
+    expect(row.get("b")?.latest).toBe("why is startup slow?");
+    expect(row.get("c")?.latest).toBeUndefined();
+  } finally { box.cleanup(); }
+});

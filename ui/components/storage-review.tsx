@@ -4,8 +4,8 @@ import type { storageInventory } from "../../src/serve/storage.ts";
 import type { EmptyPreview } from "../../src/serve/empty-trash.ts";
 import type { RestorePreview } from "../../src/serve/restore-trash.ts";
 import { api, post } from "../api.ts";
-import { messageOf, plural } from "../format.ts";
-import { conversationKey, entryOf, followSessionList, sessionName, sidebar } from "../state/session-list.ts";
+import { dayTime, messageOf, plural } from "../format.ts";
+import { conversationKey, entryOf, followSessionList, lastActive, sessionName, sidebar } from "../state/session-list.ts";
 
 export function size(bytes: number) {
   if (bytes < 1024) return bytes + " B";
@@ -35,6 +35,11 @@ export function WorktreeSizes() {
 }
 
 type Row = Awaited<ReturnType<typeof storageInventory>>["sessions"][number];
+/** What a row calls its session, as the rest of the app does; a trashed one by what the core read from its record. */
+const nameOf = (row: Row) => row.trash ? row.title && (row.latest ? `${row.title} · ${row.latest}` : row.title) : entryOf(row.id) && sessionName(row.id);
+const activeOf = (row: Row) => { const entry = row.trash ? undefined : entryOf(row.id); return entry ? lastActive(entry) : row.active; };
+/** "2 drafts · 1 output file", without the kinds there are none of. */
+const some = (...counts: [number, string, string?][]) => counts.filter(([n]) => n > 0).map(([n, one, many]) => plural(n, one, many)).join(" · ");
 type RestoreStatus = { phase?: "prepare" | "publish" | "cleanup"; recoverable: boolean };
 const stopped = (status: RestoreStatus) => status.phase === "cleanup" ? "A restore placed every copy, then stopped while clearing Trash."
   : status.phase === "publish" ? "A restore stopped while placing copies. Every original is still in Trash."
@@ -48,7 +53,9 @@ export function SessionSizes({ rows, refresh, interrupted }: { rows: Row[]; refr
   const [older, setOlder] = useState(false);
   const [filter, setFilter] = useState("");
   const groups = new Map<string, Row[]>();
-  for (const row of rows) {
+  // Trash is looked through for what was deleted lately, the rest for what is large.
+  const recent = rows.filter(row => row.trash).sort((a, b) => (b.active ?? "").localeCompare(a.active ?? ""));
+  for (const row of [...rows.filter(row => !row.trash), ...recent]) {
     const entry = row.trash ? undefined : entryOf(row.id);
     if (older && (!entry?.endedAt || entry.status !== "ended" || !(Date.parse(entry.endedAt) < Date.now() - 90 * 86400000) ||
         row.draft || entry.brief || sidebar.value.pins.includes(conversationKey(entry)))) continue;
@@ -100,7 +107,7 @@ export function SessionSizes({ rows, refresh, interrupted }: { rows: Row[]; refr
   const plan = review?.plan;
   return <section style={{overflowWrap:"anywhere"}}>
     <h3>Session sizes and recovery</h3>
-    <p>Archive only hides history. Moving to Trash frees 0 bytes. No automatic removal or purge.</p>
+    <p>Deleted sessions keep their space until you empty Trash.</p>
     {interrupted && (interrupted.recoverable
       ? <div role="alert" class="interrupted-restore">
         <p>{stopped(interrupted)} Restoring and emptying Trash wait until it is settled. Settling compares every file with its original first and never removes one that changed.</p>
@@ -110,34 +117,34 @@ export function SessionSizes({ rows, refresh, interrupted }: { rows: Row[]; refr
     {rows.some(row => row.trash) && !empty && <button type="button" disabled={busy} onClick={() => void emptyTrash()}>Empty Trash…</button>}
     {empty && <fieldset>
       <legend>Empty all session Trash?</legend>
-      <p>This permanently deletes {plural(empty.ids.length, "record")}, {plural(empty.drafts, "saved draft")} and {plural(empty.outputs, "stored output")} across all projects, including hidden matches. This cannot be undone.</p>
-      <p>{size(empty.bytes)} logical size, not guaranteed free space. Live sessions, project files, worktrees and shared checkpoints stay. Links to deleted sessions will break.</p>
+      <p>This permanently deletes {some([empty.ids.length, "record"], [empty.drafts, "saved draft"], [empty.outputs, "stored output"])}, in every project, also those your search hides. This cannot be undone.</p>
+      <p>Up to {size(empty.bytes)} is freed. Live sessions, project files and worktrees stay.</p>
       <details><summary>Review all session IDs</summary><ul>{empty.ids.map(id => <li key={id}>{id}</li>)}</ul></details>
-      <label>Type EMPTY to confirm <input value={confirmation} onInput={e => setConfirmation(e.currentTarget.value)} /></label>
+      <label>Type EMPTY to confirm <input value={confirmation} onInput={e => setConfirmation(e.currentTarget.value)} /></label>{" "}
       <button type="button" onClick={() => setEmpty(undefined)}>Cancel</button>{" "}
       <button type="button" disabled={busy || confirmation !== "EMPTY"} onClick={() => void emptyTrash(empty.revision)}>Permanently delete all trashed sessions</button>
     </fieldset>}
     <div class="storage-filters">
     <label><input type="checkbox" checked={older} onChange={e => setOlder(e.currentTarget.checked)} /> Review unpinned sessions ended over 90 days ago</label>
-    <label>Find by session ID <input type="search" value={filter} onInput={e => setFilter(e.currentTarget.value.trim())} /></label>
+    <label>Find a session <input type="search" value={filter} onInput={e => setFilter(e.currentTarget.value)} /></label>
     </div>
     {older && <p>Excludes workers and saved drafts. Age alone does not mean a session is safe to remove.</p>}
     {!groups.size && <p>No matching sessions.</p>}
     {[...groups].map(([name, items]) => {
-      const visible = items.filter(row => row.id.includes(filter));
+      const visible = items.filter(row => [row.id, nameOf(row), row.cwd].some(text => text?.toLowerCase().includes(filter.trim().toLowerCase())));
       return visible.length > 0 && <details key={name} open={!!filter || name === "Trash"}>
         <summary>{name} · {visible.length} · {size(visible.reduce((n, row) => n + row.bytes, 0))}</summary>
-        <ul>{visible.map(row => <li key={row.id}>
-          {row.trash ? row.title && row.title + " · " : sessionName(row.id) + " · "}{row.id} · {size(row.bytes)} including outputs {size(row.outputs)} and draft {size(row.draft)}
-          {!row.record ? " · missing record" : row.trash && <>{" "}<button disabled={busy} onClick={() => void recover(row.id)}>Preview restore</button></>}
+        <ul class="storage-rows">{visible.map(row => <li key={row.id} title={row.id}>
+          <div><span class="record-title">{nameOf(row) ?? row.id}</span>
+            <span class="muted">{[row.active && dayTime(activeOf(row)), row.trash && row.cwd?.split(/[\\/]/).filter(Boolean).pop(), size(row.bytes), row.outputs > 0 && "outputs " + size(row.outputs), row.draft > 0 && "draft " + size(row.draft), !row.record && "missing record"].filter(Boolean).join(" · ")}</span></div>
+          {row.record && row.trash && <><button disabled={busy} onClick={() => void recover(row.id)}>Preview restore</button></>}
           {review?.id === row.id && plan && <div role="region" aria-label="Restore selection">
-            <p>Restore {plural(plan.ids.length, "session")} ({plural(plan.workers, "worker")}, {plan.interrupted} interrupted) · {plural(plan.drafts, "draft")} · {plural(plan.outputs, "output file")} · {size(plan.bytes)} temporary space required</p>
-            <p>{plural(plan.checks, "recorded check")}. Project folder availability not verified.</p>
-            {(plan.missingCheckpoints > 0 || plan.missingOutputs > 0) && <p>Not found at expected paths: {plan.missingCheckpoints} checkpoint references · {plan.missingOutputs} saved outputs.</p>}
-            {plan.unavailable > 0 && <p role="alert">{plan.unavailable} evidence references could not be verified. Restoring history cannot recreate missing evidence.</p>}
+            <p>Restore {[some([plan.ids.length, "session"], [plan.workers, "worker"], [plan.interrupted, "interrupted", "interrupted"], [plan.drafts, "draft"], [plan.outputs, "output file"], [plan.checks, "recorded check"]), `needs ${size(plan.bytes)} while it copies`].join(" · ")}. The project folder was not checked.</p>
+            {(plan.missingCheckpoints > 0 || plan.missingOutputs > 0) && <p>Not found: {some([plan.missingCheckpoints, "checkpoint"], [plan.missingOutputs, "saved output"])}.</p>}
+            {plan.unavailable > 0 && <p role="alert">{plural(plan.unavailable, "piece", "pieces")} of evidence could not be found, and restoring will not bring it back.</p>}
             {plan.ids.length > 256 && <p role="alert">More than 256 sessions cannot be locked safely.</p>}
-            <p>{plan.ids.map(id => { const title = rows.find(r => r.id === id && r.trash)?.title; return title ? `${title} (${id})` : id; }).join(", ")}</p>
-            <p>{plural(plan.retained.length, "linked session stays", "linked sessions stay")} in history. Project files and checkpoints are unchanged.</p>
+            {plan.ids.length > 1 && <p>{plan.ids.map(id => { const title = rows.find(r => r.id === id && r.trash)?.title; return title ? title : id; }).join(", ")}</p>}
+            {plan.retained.length > 0 && <p>{plural(plan.retained.length, "linked session is", "linked sessions are")} already in history.</p>}
             {plan.interruptedRestore && <div role="alert">
               <p>{stopped(plan.interruptedRestore)}</p>
               {plan.interruptedRestore.recoverable
@@ -150,7 +157,7 @@ export function SessionSizes({ rows, refresh, interrupted }: { rows: Row[]; refr
             {plan.conflicts.length > 0 && <p role="alert">Destination conflicts: {plan.conflicts.join(", ")}. Back up both locations and preserve conflicting live files separately before retrying. Nothing will be overwritten.</p>}
             {plan.blocked && <button disabled={busy} onClick={() => void recover(row.id)}>Check again</button>}
             {(plan.unknown > 0 || plan.missing.length > 0) && <p role="alert">Cannot verify linked sessions: {plan.unknown} unreadable records, {plan.missing.length} missing links.</p>}
-            <button onClick={() => setReview(undefined)}>Cancel</button>
+            <button onClick={() => setReview(undefined)}>Cancel</button>{" "}
             <button disabled={plan.blocked} onClick={() => void recover(row.id, plan.revision)}>Restore linked sessions</button>
           </div>}
         </li>)}</ul>

@@ -1,27 +1,18 @@
-import { Beacon } from "../components/team.tsx";
 import { useEffect, useState } from "preact/hooks";
 import { go, openSessionView } from "../state/route.ts";
 /** The sessions list: every conversation, the latest worked on first, with the totals by provider and unit. */
 import { api } from "../api.ts";
-import { localTime, plural, shortFigures } from "../format.ts";
-import { SessionLink, Table, useLoad } from "../components/common.tsx";
-import { conversations, entryOf, listed, needsAttention, openListed, sessionName, statusWords, type ListEntry } from "../state/session-list.ts";
+import { dayTime, localTime, plural, shortFigures } from "../format.ts";
+import { Loading, SessionLink, Table, useLoad } from "../components/common.tsx";
+import { conversations, entryOf, lastActive, listed, needsAttention, openListed, plainName, sessionName, statusWords, type ListEntry } from "../state/session-list.ts";
 import { sharedCostUnit } from "../state/session-words.ts";
 
-/** When it was last worked on: the latest of its end, its latest turn, its latest message and its start. */
-const lastActive = (e: ListEntry) => [e.endedAt, e.workedAt, e.askedAt, e.started].reduce<string>((latest, time) => time && time > latest ? time : latest, "");
-
-/** "today 14:20", "yesterday 09:05", else the date and time: the recent ones are told apart at a glance. */
-function when(iso: string) {
-  const full = localTime(iso);
-  const day = (ago: number) => { const date = new Date(); date.setDate(date.getDate() - ago); return localTime(date.toISOString()).slice(0, 10); };
-  if (full.startsWith(day(0))) return "today" + full.slice(10);
-  if (full.startsWith(day(1))) return "yesterday" + full.slice(10);
-  return full;
-}
+const ORDINARY = new Set(["ended", "ended when the app closed", "reported"]);
 
 export function SessionsView() {
   const [search, setSearch] = useState("");
+  // One chief's workers shown under it, by the chief's id.
+  const [chief, setChief] = useState<string>();
   const [showEmpty, setShowEmpty] = useState(false);
   const list = useLoad(() => api("/api/sessions"));
   // "today" and "yesterday" move on with a page left open past midnight.
@@ -33,9 +24,9 @@ export function SessionsView() {
   useEffect(() => {
     if (first) api("/api/providers").then(({ providers }) => setConnected(providers.some((p: { loggedIn: boolean }) => p.loggedIn)), () => setConnected(true));
   }, [first]);
-  if (!list) return <p role="status" class="team-status"><Beacon active />Loading conversations…</p>;
+  if (!list) return <Loading />;
   const waiting = listed.value.filter(needsAttention);
-  if (first && connected === undefined) return <p role="status" class="team-status"><Beacon active />Loading…</p>;
+  if (first && connected === undefined) return <Loading />;
   if (first)
     return (
       <section class="session-welcome">
@@ -88,7 +79,7 @@ export function SessionsView() {
   // An earlier part is found by what was said in it; its model and status are not the row's.
   const matches = (s: ListEntry) => has([sessionName(s.id, s), ...words(s), s.model, s.provider, statusWords(s), s.brief?.chief]) || parts(s).some(part => has(words(part)));
   // A search looks through everything, workers and empty sessions too.
-  const shown = (query
+  const shown = (chief ? all.filter(e => e.id === chief || e.brief?.chief === chief) : query
     ? all.filter(matches)
     : showEmpty ? chiefs : chiefs.filter(e => !empty.includes(e))
   ).sort((a, b) => lastActive(b).localeCompare(lastActive(a)));
@@ -97,9 +88,9 @@ export function SessionsView() {
     const latest = entry.latest;
     const cost = costOf.get(entry.id)!;
     return [
-      <span title={"Started " + localTime(entry.started)}>{when(lastActive(entry))}</span>,
+      <span title={"Started " + localTime(entry.started)}>{dayTime(lastActive(entry))}</span>,
       <>
-        <span class="record-title"><SessionLink id={entry.id} status={entry.status} /></span>
+        <span class="record-title"><SessionLink id={entry.id} status={entry.status} plain /></span>
         {latest && <span class="record-detail" title={latest}>Latest: {latest}</span>}
         {entry.autoFrom && statusOf.has(entry.autoFrom) && <span class="record-detail record-from">Continued from <a href="#" class="session-link" data-session-link={entry.autoFrom} onClick={event => {
           event.preventDefault();
@@ -107,13 +98,14 @@ export function SessionsView() {
         }}>an earlier part</a></span>}
         {/* A session named in started_from may have no record; then it is shown, not linked. */}
         {entry.from && !entry.autoFrom && <span class="record-detail record-from">From {statusOf.has(entry.from) ? <SessionLink id={entry.from} status={statusOf.get(entry.from)} /> : "an earlier conversation"}</span>}
-        {workers.has(entry.id) && <button type="button" class="record-workers" onClick={() => setSearch(entry.id)}>{plural(workers.get(entry.id)!, "worker")}</button>}
+        {workers.has(entry.id) && <button type="button" class="record-workers" aria-pressed={chief === entry.id} onClick={() => setChief(chief === entry.id ? undefined : entry.id)}>{plural(workers.get(entry.id)!, "worker")}</button>}
       </>,
       <>
         <span class="record-project" title={entry.cwd}>{folder ?? "?"}</span>
         <span class="record-detail" title={entry.provider}>{entry.model ?? "?"}</span>
       </>,
-      statusWords(entry),
+      // Nearly every row has ended as it should: only what differs is worth a word.
+      ORDINARY.has(statusWords(entry)) ? "" : statusWords(entry),
       entry.turns ? String(entry.turns) : "",
       <span title={cost}>{shortFigures(cost)}</span>,
     ];
@@ -126,13 +118,15 @@ export function SessionsView() {
       {waiting.length > 0 && <section aria-label="Needs attention">
         <h3>Needs you · {waiting.length}</h3>
         <div class="start-modes">{waiting.slice(0,3).map(entry => <button key={entry.id} onClick={() => openListed(entry)}>
-          {sessionName(entry.id)} · {statusWords(entry)}
+          {/* Under "Needs you", what can be done about it goes without saying. */}
+          {sessionName(entry.id)} · {statusWords(entry).split(",")[0]} · {dayTime(lastActive(entry))}
         </button>)}</div>
       </section>}
       <div class="record-search">
-        <input type="search" placeholder="Title, message, folder, model or status" aria-label="Filter session records" value={search} onInput={event => setSearch(event.currentTarget.value)} />
-        <span role="status">{query ? `${plural(shown.length, "match", "matches")} of ${all.length}` : plural(shown.length, "session")}</span>
-        {!query && empty.length > 0 && <button type="button" aria-pressed={showEmpty} onClick={() => setShowEmpty(!showEmpty)}>{showEmpty ? "Hide" : "Show"} {plural(empty.length, "empty session")}</button>}
+        <input type="search" placeholder="Title, message, folder, model or status" aria-label="Filter session records" value={search} onInput={event => { setChief(undefined); setSearch(event.currentTarget.value); }} />
+        <span role="status">{chief ? `${plainName(chief)}: ${plural(shown.length - 1, "worker")}` : query ? `${plural(shown.length, "match", "matches")} of ${all.length}` : plural(shown.length, "session")}</span>
+        {chief && <button type="button" onClick={() => setChief(undefined)}>Show all sessions</button>}
+        {!chief && !query && empty.length > 0 && <button type="button" aria-pressed={showEmpty} onClick={() => setShowEmpty(!showEmpty)}>{showEmpty ? "Hide" : "Show"} {plural(empty.length, "empty session")}</button>}
       </div>
       {!rows.length && (query
         ? <p>No matching sessions. <button type="button" onClick={() => setSearch("")}>Clear search</button></p>
@@ -143,6 +137,7 @@ export function SessionsView() {
         rows={rows}
         numeric={[4, 5]}
         id="sessions"
+        onRow={at => openListed(shown[at]!)}
       />
       </div>}
       {/* The totals are of every record, so say so when the rows are not all of them. */}

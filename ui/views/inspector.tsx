@@ -9,7 +9,7 @@ import { useState } from "preact/hooks";
 import { api, apiText } from "../api.ts";
 import { approxTokens, count, percent, tokens, took } from "../format.ts";
 import { fail, go } from "../state/route.ts";
-import { Link, useLoad } from "../components/common.tsx";
+import { Loading, Link, useLoad } from "../components/common.tsx";
 import { callLine } from "../components/tool-card.tsx";
 import { fillPercent } from "../state/bars.ts";
 
@@ -558,7 +558,7 @@ export function InspectorView({ id, r, embedded = false }: { id: string; r: any;
 
 function PartText({id, n, position, hash}: {id: string; n: number; position: number; hash: string}) {
   const part = useLoad(() => api(requestsPath(id, n) + "/parts/" + position));
-  if (!part) return <p>Loading…</p>;
+  if (!part) return <Loading />;
   if (part.hash !== hash) return <p>Request changed. Reopen the Inspector.</p>;
   return <>
     {part.typed !== undefined && <p class="typed meta">{`typed: ${part.typed}`}</p>}

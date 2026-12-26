@@ -96,6 +96,9 @@ export function conversationTitle(entry: ListEntry, all = byId.value) {
   return title;
 }
 
+/** When it was last worked on: the latest of its end, its latest turn, its latest message and its start. */
+export const lastActive = (e: ListEntry) => [e.endedAt, e.workedAt, e.askedAt, e.started].reduce<string>((latest, time) => time && time > latest ? time : latest, "");
+
 /** Whether the list's stream is connected: until its snapshot arrives, the list is not known. */
 export const listKnown = signal(false);
 
@@ -258,7 +261,31 @@ export function needsAttention(e: ListEntry) {
   return e.live?.status === "waiting" || !!e.recoverable || !!e.handoffNotStarted;
 }
 
+/** The names more than one listed conversation has ("continue", "fix the tests"). */
+const sharedNames = computed(() => {
+  const seen = new Set<string>(), shared = new Set<string>();
+  for (const entry of conversationList.value) {
+    if (entry.brief) continue;
+    const name = shortName(entry);
+    (seen.has(name) ? shared : seen).add(name);
+  }
+  return shared;
+});
+
+/** What tells a conversation from others of its name: its latest message. Undefined when its name is its own. */
+export function toldApartBy(entry: ListEntry): string | undefined {
+  return !entry.brief && sharedNames.value.has(shortName(entry)) ? entry.latest : undefined;
+}
+
+/** A conversation's name wherever it stands alone: with its latest message when others share the name. */
 export function sessionName(id: string, fallback?: ListEntry) {
+  const entry = entryOf(id) ?? fallback;
+  const latest = entry && toldApartBy(entry);
+  return latest ? `${plainName(id, fallback)} · ${latest}` : plainName(id, fallback);
+}
+
+/** Its name alone, for its own heading and where its latest message is shown beside it. */
+export function plainName(id: string, fallback?: ListEntry) {
   const entry = entryOf(id) ?? fallback;
   if (!entry) return "Conversation";
   const name = sidebar.value.sessions[conversationKey(entry)] ?? conversationTitle(entry)?.trim();

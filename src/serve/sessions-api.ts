@@ -53,8 +53,8 @@ export function addSessionRoutes(router: Router, live?: LiveSessions): void {
   router.get("/api/sessions/:id/cost", async ({ params }) => {
     const record = await openRecord(params.id!, live, "meta");
     const report = costReport(record.summary);
-    // A session still running has no session_end yet, and that is no news.
-    const notes = record.session.status === "running" ? report.notes.filter((note) => !note.includes("no session_end")) : report.notes;
+    // The page says itself that a session is running or was interrupted.
+    const notes = report.notes.filter((note) => !note.includes("no session_end"));
     return json({ ...report, notes, session: record.session });
   });
 

@@ -3,6 +3,7 @@
  * conversation's layout. A pick shows on the page at once, in every open
  * window, and is saved to the user's settings, so every window opens in it.
  */
+import { Loading } from "../components/common.tsx";
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { post } from "../api.ts";
@@ -90,7 +91,7 @@ export function Appearance() {
     setUndo(undefined);
   }, [remote]);
   if (config.error) return <ErrorLine message={config.error} />;
-  if (!config.data) return <p class="muted">Loading…</p>;
+  if (!config.data) return <Loading />;
   saved.current ??= fromRows(config.data.settings);
   const shown = look ?? saved.current;
 

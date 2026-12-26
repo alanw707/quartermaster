@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { renameSync, readFileSync, writeFileSync } from "node:fs";
 import { chromium } from "playwright-core";
 import { sandbox, serve } from "./harness.ts";
@@ -34,7 +34,7 @@ async function fixture() {
   const choose = async (path: string) => {
     await button("App menu").click();
     await page.locator("#app-menu").getByRole("link", { name: "Projects", exact: true }).click();
-    await button("Work in " + path).click();
+    await button("Work in " + basename(path)).click();
     await page.getByLabel("Project folder", { exact: true }).waitFor();
   };
   const start = async () => {
