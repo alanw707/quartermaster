@@ -1,3 +1,5 @@
+import { inspectRequest } from "../src/inspect.ts";
+import { rebuildRequest, sha256 } from "../src/requests.ts";
 import { contextReport } from "../src/context-report.ts";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -64,9 +66,10 @@ test("a turn's context is split by category, adding up to the reported total of 
   const [turn] = report.turns;
   // The turn's last successful request is the second; its reported input total is 300 + 2000 + 100.
   expect(turn).toMatchObject({ turn: 1, request: 2, total: 2400, basis: "reported", countedLocally: false });
-  expect(Object.keys(turn.categories)).toEqual(["system_prompt", "tool_definitions", "user_message", "model_reply", "tool_result"]);
+  expect(turn.categories.system_prompt).toBe(0);
+  expect(turn.categories.base_instructions).toBeGreaterThan(0);
   expect(sum(turn.categories)).toBe(2400);
-  for (const tokens of Object.values(turn.categories)) expect(tokens).toBeGreaterThan(0);
+  for (const category of ["tool_definitions", "user_message", "model_reply", "tool_result"]) expect(turn.categories[category]).toBeGreaterThan(0);
   expect(turn.share).toBeCloseTo(2400 / 200000, 9);
   const events = box.records()[0]!;
   const switched = contextReport([...events, { ...events.at(-1)!, seq: events.at(-1)!.seq + 1,
@@ -200,4 +203,58 @@ test("the context limit the provider stated at session start wins over the price
   } finally {
     await copilot.stop();
   }
+}, 30_000);
+
+test("Inspector and Context Usage separate the instructions and skills actually rendered by a custom prompt", async () => {
+  const prompts = join(box.work, ".quartermaster", "prompts");
+  mkdirSync(prompts, { recursive: true });
+  writeFileSync(join(prompts, "SYSTEM.md"), "Base: {{instructions}} / {{instructions}}\n\n{{skills}}\nBranch: {{gitBranch}}\nUnknown: {{custom}}\n");
+  writeFileSync(join(box.work, "CLAUDE.md"), "Project rules with {{skills}} left literal.");
+  writeFileSync(join(box.home, "AGENTS.md"), "Personal rules.");
+  writeFileSync(join(box.home, "APPEND_SYSTEM.md"), "Added: {{skills}}!");
+  const skill = join(box.home, "skills", "diagnosing-bugs");
+  mkdirSync(skill, { recursive: true });
+  writeFileSync(join(skill, "SKILL.md"), "---\nname: diagnosing-bugs\ndescription: Diagnose a fixture bug.\n---\nFixture skill body.\n");
+  fake.script({ chunks: ["Done."], usage: { input: 3000, output: 5, cacheRead: 600 } });
+  const id = await session(SONNET, "/diagnosing-bugs fixture\n");
+  core = await serve(box);
+  const inspected = await core.json(`/api/sessions/${id}/requests/1`);
+  const report = await core.json(`/api/sessions/${id}/context`);
+  expect(inspected.verified).toBe(true);
+  for (const category of ["instruction_file", "skills_catalogue", "invoked_skill"]) expect(report.turns[0].categories[category]).toBeGreaterThan(0);
+  const events = box.records()[0]!;
+  const payload = fake.requests[0]!;
+  const payloadSystem = payload.json.system[0].text;
+  const rebuilt = rebuildRequest(events, 1);
+  if (!rebuilt.ok) throw new Error(rebuilt.reason);
+  expect(rebuilt.bytes).toEqual(payload.bytes);
+  expect(inspected.hash).toBe(sha256(payload.bytes));
+  const system = inspected.parts.find((p: any) => p.category === "system_prompt");
+  expect(system.breakdown.map((part: any) => part.text).join("")).toBe(payloadSystem);
+  expect(payloadSystem).not.toContain("Branch:");
+  expect(payloadSystem).toContain("Unknown: {{custom}}");
+  expect(payloadSystem).toContain("Added:");
+  expect(system.breakdown.filter((part: any) => part.category === "instruction_file").map((part: any) => part.source)).toEqual([
+    join(box.home, "AGENTS.md"), join(box.work, "CLAUDE.md"), join(box.home, "AGENTS.md"), join(box.work, "CLAUDE.md"),
+  ]);
+  expect(system.breakdown.filter((part: any) => part.category === "skills_catalogue")).toHaveLength(2);
+  const tally: Record<string, number> = {};
+  for (const part of inspected.parts) {
+    const sections = part.breakdown ?? [part];
+    expect(sections.reduce((sum: number, section: any) => sum + section.estimatedTokens, 0)).toBe(part.estimatedTokens);
+    expect(sections.reduce((sum: number, section: any) => sum + section.cachedTokens, 0)).toBe(part.cachedTokens);
+    for (const section of sections) tally[section.category] = (tally[section.category] ?? 0) + section.estimatedTokens;
+  }
+  for (const [key, value] of Object.entries(tally)) expect(report.turns[0].categories[key]).toBe(value);
+
+  // A historical record or a future metadata version is not re-attributed from files on disk.
+  for (const promptProvenance of [undefined, { version: 999 }, { version: 1, system: [{ start: 0, end: 2 }] }]) {
+    const historical = events.map(e => e.type === "session_start" ? { ...e, promptProvenance } : e);
+    const other = inspectRequest(historical, 1);
+    if (!other?.verified) throw new Error("attribution must not affect verification");
+    expect(other.parts.find(p => p.category === "system_prompt")?.breakdown).toBeUndefined();
+    expect(other.parts[system.position]?.estimatedTokens).toBe(system.estimatedTokens);
+    expect(other.cache).toEqual(inspected.cache);
+  }
+  expect(sum(report.turns[0].categories)).toBe(3600);
 }, 30_000);

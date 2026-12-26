@@ -247,10 +247,15 @@ export function checkMessages(events: readonly SessionEvent[], index: number): M
     return { ok: false, reason: "the request body is not JSON, so its messages cannot be checked" };
   }
 
+  return checkMessagesInBody(events, request.seq, body);
+}
+
+/** Compare the messages of an already hash-verified body. */
+export function checkMessagesInBody(events: readonly SessionEvent[], before: number, body: unknown): MessageCheck {
   // The model in effect when the request was sent (ADR-0018).
-  const inEffect = modelInEffect(events, request.seq);
+  const inEffect = modelInEffect(events, before);
   const target = inEffect.provider && inEffect.wire && inEffect.model ? { provider: PI_PROVIDER[inEffect.provider] ?? inEffect.provider, api: inEffect.wire, model: inEffect.model } : undefined;
-  const recorded = recordPieces(events, request.seq, target);
+  const recorded = recordPieces(events, before, target);
   const messages = sentMessages(body);
   const sent: SentPiece[] = messages.flatMap(({ item }, message) => piecesOfItem(item).map((piece) => ({ ...piece, message })));
   const explained = messages.map(({ position }) => ({ position, events: [] as number[] }));

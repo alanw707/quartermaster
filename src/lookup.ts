@@ -184,12 +184,19 @@ export function createLookup(
       const { query } = args as { query: string };
       const notes = await listLate();
       const found = searchTools(query, hidden);
-      const answer =
-        found.length === 0
-          ? `No tool matches "${query}". Behind tool_search:\n${catalogueText(hidden)}`
-          : `${found.length === 1 ? "1 tool matches" : `${found.length} tools match`} "${query}". Call one with use_tool.\n\n${found.map(describeMatch).join("\n\n")}`;
-      const text = notes.length > 0 ? `${answer}\n\n${notes.join("\n")}` : answer;
-      return { content: [{ type: "text", text }], details: {} };
+      if (found.length === 0) {
+        const answer = `No tool matches "${query}". Behind tool_search:\n${catalogueText(hidden)}`;
+        return { content: [{ type: "text", text: notes.length > 0 ? answer + "\n\n" + notes.join("\n") : answer }], details: {} };
+      }
+      let text = `${found.length === 1 ? "1 tool matches" : `${found.length} tools match`} "${query}". Call one with use_tool.`;
+      const definitions = found.map(entry => {
+        text += "\n\n";
+        const start = text.length;
+        text += describeMatch(entry);
+        return { name: entry.tool.name, source: entry.source, start, end: text.length };
+      });
+      if (notes.length > 0) text += "\n\n" + notes.join("\n");
+      return { content: [{ type: "text", text }], details: { lookupDefinitions: { version: 1, definitions } } };
     },
   };
 

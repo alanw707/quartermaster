@@ -5,7 +5,7 @@ import { isMessageEvent } from "./context/summary.ts";
 import type { SessionEvent } from "./record.ts";
 import { opOf } from "./tools/file-op.ts";
 import { failedStatement, rebuildRequest, requestEvents, sha256, verifiedStatement } from "./requests.ts";
-import { checkMessages, rebuildFailedStatement, rebuiltStatement } from "./rebuild-check.ts";
+import { checkMessages, checkMessagesInBody, rebuildFailedStatement, rebuiltStatement, type MessageCheck } from "./rebuild-check.ts";
 import { handoffMessage, messageSource, type HandoffMessage } from "./exchange.ts";
 import { prefixChangeAt } from "./warnings.ts";
 
@@ -167,9 +167,9 @@ export function allRequests(events: SessionEvent[]): RequestSummary[] {
   return summarise(placements(events));
 }
 
-/** The report only needs each answered request's split. Avoid rebuilding its predecessor,
- * labelling sources or retaining full bodies for every turn. */
+/** The report needs each answered request's split, not its predecessor or the full body after inspection. */
 export function contextRequests(events: SessionEvent[]) {
+  const needsMessageCheck = events.some(e => (e.type === "user_message" && e.skill !== undefined) || (e.type === "session_start" && isObject(e.promptProvenance) && Array.isArray(e.promptProvenance.mcp) && e.promptProvenance.mcp.length > 0));
   return placements(events).map(place => ({
     index: place.index,
     seq: place.event.seq,
@@ -178,7 +178,7 @@ export function contextRequests(events: SessionEvent[]) {
     inspect() {
       const result = analyse(events, place);
       if (!result.ok) return result;
-      const parts = result.parts.map((part, i) => ({ ...part, ...result.cache[i]! }));
+      const parts = withBreakdown(events, place.event.seq, result, needsMessageCheck ? checkMessagesInBody(events, place.event.seq, result.body) : undefined);
       return { ok: true as const, parts, split: result.split };
     },
   }));
@@ -372,6 +372,7 @@ export function toolResultCosts(events: SessionEvent[]): ToolResultCosts {
 // ------------------------------------------------------------------ parts
 
 /** What a part of a request is, as the Context Usage Report groups them. */
+export type ContextCategory = PartCategory | "base_instructions" | "instruction_file" | "skills_catalogue" | "invoked_skill" | "mcp_definitions" | "mcp_call" | "mcp_result";
 export type PartCategory = "system_prompt" | "tool_definitions" | "user_message" | "model_reply" | "tool_result";
 
 /** The wire format a body was read as, recognised from its shape. */
@@ -546,7 +547,12 @@ export type SplitPart = Part & {
   cachedTokens: number;
   /** The tool calls a model reply made, or the one a tool result answers, from the record; absent when none or unknown. */
   calls?: RequestCall[];
+  /** Display-only sections partition the wire part's estimated totals. */
+  breakdown?: BreakdownPart[];
 };
+
+type BreakdownText = { category: ContextCategory; text: string; source?: string };
+export type BreakdownPart = BreakdownText & PartCache & { estimatedTokens: number };
 
 /**
  * Where the cached prefix ended. With `reported: false` the provider did not
@@ -767,6 +773,161 @@ function analyse(events: SessionEvent[], place: Placement): Analysis {
   return { ok: true, hash: rebuilt.hash, wire: wireOf(rebuilt.body), parts, split, response, cacheReported, cache, cachedReadTokens, body: rebuilt.body };
 }
 
+/** Optional attribution for verified bytes. Missing or inconsistent evidence leaves the wire part intact. */
+function withBreakdown(events: SessionEvent[], before: number, analysis: Extract<Analysis, { ok: true }>, checked: MessageCheck | undefined) {
+  const start = events.find(e => e.type === "session_start" && e.seq < before);
+  const provenance = isObject(start?.promptProvenance) && start.promptProvenance.version === 1 ? start.promptProvenance : undefined;
+  const wire = bodyParts(analysis.body);
+  const bySeq = new Map(checked?.ok ? events.filter(e => e.seq < before).map(e => [e.seq, e]) : []);
+  const explained = new Map(checked?.ok ? checked.messages.map(m => [m.position, m.events]) : []);
+  const mcp = new Map<string, string>();
+  if (Array.isArray(provenance?.mcp)) for (const entry of provenance.mcp) {
+    if (isObject(entry) && typeof entry.name === "string" && typeof entry.server === "string" && entry.server) mcp.set(entry.name, entry.server);
+  }
+  const tools = toolBreakdown(analysis, start, mcp);
+  const resident = new Set(tools?.filter(tool => tool.category === "mcp_definitions").map(tool => tool.name));
+  // A continuation keeps the wire definitions, but reloads extension implementations and deferred schemas.
+  const resumedAt = events.find(e => e.type === "session_resumed")?.seq ?? Infinity;
+  const lookup = new Set(Array.isArray(start?.lookup) ? start.lookup : []);
+  const calls = new Map<string, string>();
+  if (checked?.ok && mcp.size > 0) for (const event of bySeq.values()) {
+    if (event.seq >= resumedAt || event.type !== "tool_call" || typeof event.toolCallId !== "string") continue;
+    const name = event.name === "use_tool" && typeof event.inner === "string" && lookup.has(event.inner)
+      ? event.inner : resident.has(event.name as string) ? event.name as string : undefined;
+    const server = name ? mcp.get(name) : undefined;
+    if (server) calls.set(event.toolCallId, server);
+  }
+  return analysis.parts.map((part, i) => {
+    const cache = analysis.cache[i]!;
+    let texts: BreakdownText[] | undefined;
+    if (part.category === "system_prompt") {
+      texts = systemBreakdown(wire[i]!.value, start?.systemPrompt, provenance?.system);
+    } else if (part.category === "tool_definitions") {
+      texts = tools?.map(({ name: _name, ...tool }) => tool);
+    } else if (part.category === "user_message" && part.item !== undefined) {
+      const seqs = explained.get(part.item);
+      const event = seqs?.length === 1 ? bySeq.get(seqs[0]!) : undefined;
+      const skill = event?.skill;
+      if (event?.type === "user_message" && event.by === undefined && typeof event.typed === "string" &&
+          isObject(skill) && typeof skill.name === "string" && typeof skill.source === "string" && typeof skill.hash === "string") {
+        // The unit is the sent expansion, including any arguments, not SKILL.md in isolation.
+        texts = [{ category: "invoked_skill", text: part.text, source: skill.source }];
+      }
+    }
+    if (mcp.size && checked?.ok && part.item !== undefined && (part.category === "model_reply" || part.category === "tool_result")) {
+      const results = new Map<string, SessionEvent>();
+      if (part.category === "tool_result") for (const seq of explained.get(part.item) ?? []) {
+        const event = bySeq.get(seq);
+        if (event?.type === "tool_result" && event.seq < resumedAt && isObject(event.message) && typeof event.message.toolCallId === "string") results.set(event.message.toolCallId, event);
+      }
+      texts = mcpConversation(wire[i]!.value, part, calls, results, mcp, lookup);
+    }
+    if (!texts?.length) return { ...part, ...cache };
+    const shares = shareOut(part.estimatedTokens, texts.map(section => Math.max(1, section.text.length)));
+    const breakdown: (BreakdownText & { estimatedTokens: number })[] = [];
+    texts.forEach((section, j) => {
+      const previous = breakdown.at(-1);
+      if (previous && previous.category === section.category && previous.source === section.source) {
+        previous.text += part.category === "system_prompt" ? section.text : "\n" + section.text;
+        previous.estimatedTokens += shares[j]!;
+      } else breakdown.push({ ...section, estimatedTokens: shares[j]! });
+    });
+    const sectionCache = cachedTokensByPart(breakdown, cache.cachedTokens);
+    return { ...part, ...cache, breakdown: breakdown.map((section, j) => ({ ...section, ...sectionCache[j]! })) };
+  });
+}
+
+/** The wire may include provider-supplied system blocks. Require one exact, unambiguous match. */
+function systemBreakdown(raw: Json, recorded: unknown, spans: unknown): BreakdownText[] | undefined {
+  if (typeof recorded !== "string" || !recorded || !Array.isArray(spans)) return undefined;
+  const value = isObject(raw) ? raw.content : raw;
+  const blocks = typeof value === "string" ? [value] : Array.isArray(value) && value.every(block => isObject(block) && TEXT_TYPES.has(block.type) && typeof block.text === "string")
+    ? value.map(block => block.text as string) : [];
+  if (blocks.filter(text => text === recorded).length !== 1) return undefined;
+  const sections: BreakdownText[] = [];
+  let end = 0;
+  for (const span of spans) {
+    if (!isObject(span) || span.start !== end || !Number.isInteger(span.end) || span.end <= end || span.end > recorded.length ||
+        !["base_instructions", "instruction_file", "skills_catalogue"].includes(span.kind) || typeof span.source !== "string" || !span.source) return undefined;
+    sections.push({ category: span.kind, text: recorded.slice(end, span.end), source: span.source });
+    end = span.end;
+  }
+  if (end !== recorded.length) return undefined;
+  return blocks.flatMap(text => text === recorded ? sections : [{ category: "system_prompt", text }]);
+}
+
+/** Only tools whose exact definition is present on the wire count. A lookup name is not a schema. */
+function toolBreakdown(analysis: Extract<Analysis, { ok: true }>, start: SessionEvent | undefined, mcp: Map<string, string>) {
+  const sent = analysis.body?.tools;
+  if (mcp.size === 0 || !Array.isArray(sent) || !Array.isArray(start?.tools)) return undefined;
+  const definitions = new Map(start.tools.filter(isObject).map(tool => [tool.name, tool]));
+  const tools: (BreakdownText & { name?: string })[] = sent.map(tool => {
+    const value = withoutCacheMarks(tool);
+    const fn = value?.function ?? value;
+    const definition = definitions.get(fn?.name);
+    const server = mcp.get(fn?.name);
+    const schema = definition?.parameters;
+    // Anthropic sends only properties and required; OpenAI sends the schema as recorded.
+    const expected = analysis.wire === "anthropic-messages" && isObject(schema)
+      ? { type: "object", properties: schema.properties ?? {}, required: schema.required ?? [] } : schema;
+    const match = !!server && !!definition && definition.description === fn.description && isObject(expected) &&
+      JSON.stringify(fn.input_schema ?? fn.parameters) === JSON.stringify(expected);
+    return { category: match ? "mcp_definitions" : "tool_definitions", text: JSON.stringify(value), ...(match ? { source: server, name: fn.name as string } : {}) };
+  });
+  return tools.some(tool => tool.category === "mcp_definitions") ? tools : undefined;
+}
+
+/** Keep conversation text and non-MCP calls/results in their original categories. */
+function mcpConversation(raw: Json, part: Pick<Part, "category">, calls: Map<string, string>, results: Map<string, SessionEvent>, mcp: Map<string, string>, lookup: Set<unknown>): BreakdownText[] | undefined {
+  const reply = part.category === "model_reply";
+  const attributed = (value: Json, id: unknown): BreakdownText[] => {
+    const content = value?.content ?? value?.output;
+    const exact = typeof content === "string" ? content : Array.isArray(content) && content.length === 1 && TEXT_TYPES.has(content[0]?.type) ? content[0].text : undefined;
+    if (!reply && typeof id === "string" && typeof exact === "string") {
+      const definitions = lookupBreakdown(exact, results.get(id), mcp, lookup);
+      if (definitions) return definitions;
+    }
+    const source = typeof id === "string" ? calls.get(id) : undefined;
+    return [{ category: source ? (reply ? "mcp_call" : "mcp_result") : part.category, text: readable(withoutCacheMarks(value)), ...(source ? { source } : {}) }];
+  };
+  let pieces: BreakdownText[];
+  if (raw?.type === "function_call" || raw?.type === "function_call_output" || raw?.role === "tool") {
+    pieces = attributed(raw, raw.call_id ?? raw.tool_call_id);
+  } else if (Array.isArray(raw?.tool_calls)) {
+    const { tool_calls, ...rest } = raw;
+    pieces = [ ...(rest.content || rest.reasoning_content ? attributed(rest, undefined) : []),
+      ...tool_calls.flatMap((call: Json) => attributed(call, call.id)) ];
+  } else if (Array.isArray(raw?.content)) {
+    pieces = raw.content.flatMap((block: Json) => attributed(block, block?.type === "tool_use" ? block.id : block?.type === "tool_result" ? block.tool_use_id : undefined));
+  } else return undefined;
+  return pieces.some(section => section.source) ? pieces : undefined;
+}
+
+/** Attribute only schema-bearing matches in a verbatim, unmodified tool_search result. */
+function lookupBreakdown(text: string, event: SessionEvent | undefined, mcp: Map<string, string>, lookup: Set<unknown>): BreakdownText[] | undefined {
+  const message = event?.message;
+  if (!isObject(message) || message.toolName !== "tool_search" || event?.changedBy !== undefined ||
+      !Array.isArray(message.content) || message.content.length !== 1 || message.content[0]?.type !== "text" || message.content[0].text !== text) return undefined;
+  const info = message.details?.lookupDefinitions;
+  if (!isObject(info) || info.version !== 1 || !Array.isArray(info.definitions)) return undefined;
+  const sections: BreakdownText[] = [];
+  let end = 0;
+  let previousEnd = 0;
+  for (const def of info.definitions) {
+    if (!isObject(def) || !Number.isInteger(def.start) || !Number.isInteger(def.end) || def.start < previousEnd || def.end <= def.start || def.end > text.length) return undefined;
+    previousEnd = def.end;
+    const source = lookup.has(def.name) ? mcp.get(def.name) : undefined;
+    if (source && source === def.source) {
+      if (def.start > end) sections.push({ category: "tool_result", text: text.slice(end, def.start) });
+      sections.push({ category: "mcp_definitions", text: text.slice(def.start, def.end), source });
+      end = def.end;
+    }
+  }
+  if (!sections.length) return undefined;
+  if (end < text.length) sections.push({ category: "tool_result", text: text.slice(end) });
+  return sections;
+}
+
 /**
  * Request `index` (from 1) of a session, taken apart; undefined when the
  * session sent no such request. The request is rebuilt from the record and
@@ -788,7 +949,7 @@ export function inspectRequest(events: SessionEvent[], index: number): Inspectio
   const before = beforePlace ? analyse(events, beforePlace) : undefined;
   const previous = before?.ok ? before.parts : [];
   // Which record events each message was rebuilt from (ADR-0013), for the parts' sources.
-  const checked = checkMessages(events, index);
+  const checked = checkMessagesInBody(events, place.event.seq, analysis.body);
   const handoff = handoffMessage(events);
   const sourceOf = (item: number | undefined) => {
     if (!checked.ok || item === undefined) return undefined;
@@ -836,7 +997,7 @@ export function inspectRequest(events: SessionEvent[], index: number): Inspectio
     });
     return calls.length > 0 ? calls : undefined;
   };
-  const parts: SplitPart[] = analysis.parts.map(({ item, ...part }) => {
+  const parts: SplitPart[] = withBreakdown(events, place.event.seq, analysis, checked).map(({ item, ...part }) => {
     const old = previous[part.position];
     const source = sourceOf(item);
     const typed = typedOf(item);

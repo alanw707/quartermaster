@@ -146,7 +146,7 @@ test("the inspector opens on a request from the session's request list, with its
   const request = page.locator("#requests tbody tr", { hasText: "2" }).last();
   await request.getByRole("link").click();
 
-  const parts = page.locator("#parts tbody tr");
+  const parts = page.locator("#parts tbody tr:not(.part-breakdown)");
   await parts.first().waitFor();
   expect(await parts.count()).toBe(5);
   expect(await page.locator("#parts").textContent()).toContain("tool result · Read notes.txt");
@@ -206,7 +206,7 @@ test("the inspector shows a part the cache ended inside as partly cached, with i
   await page.locator(".archive-requests > summary").click();
   await page.locator("#requests tbody tr", { hasText: "2" }).last().getByRole("link").click();
 
-  const row = page.locator("#parts tbody tr").nth(2);
+  const row = page.locator("#parts tbody tr:not(.part-breakdown)").nth(2);
   await row.waitFor();
   const cached = message.cachedTokens.toLocaleString("en-US");
   expect(await row.textContent()).toContain(`partly, ≈ ${cached}`);
