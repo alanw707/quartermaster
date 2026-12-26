@@ -83,11 +83,13 @@ export function SessionsView() {
     }
     return found;
   };
-  const matches = (s: ListEntry) => [sessionName(s.id, s), s.title, s.latest, s.id, s.cwd, s.model, s.provider, statusWords(s), s.brief?.chief]
-    .some(x => x?.toLowerCase().includes(query));
+  const has = (values: (string | undefined)[]) => values.some(x => x?.toLowerCase().includes(query));
+  const words = (s: ListEntry) => [s.title, s.latest, s.id, s.cwd];
+  // An earlier part is found by what was said in it; its model and status are not the row's.
+  const matches = (s: ListEntry) => has([sessionName(s.id, s), ...words(s), s.model, s.provider, statusWords(s), s.brief?.chief]) || parts(s).some(part => has(words(part)));
   // A search looks through everything, workers and empty sessions too.
   const shown = (query
-    ? all.filter(s => parts(s).some(matches))
+    ? all.filter(matches)
     : showEmpty ? chiefs : chiefs.filter(e => !empty.includes(e))
   ).sort((a, b) => lastActive(b).localeCompare(lastActive(a)));
   const rows = shown.map(entry => {

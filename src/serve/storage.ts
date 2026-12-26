@@ -6,6 +6,8 @@ import type { SessionEvent } from "../session-types.ts";
 
 /** What one record line calls its session: a worker's job, else the developer's message. */
 function nameIn(line: string) {
+  // Most lines are large and name nothing: not worth parsing.
+  if (!line.includes('"user_message"') && !line.includes('"started_from"')) return undefined;
   try {
     const event = JSON.parse(line) as SessionEvent;
     if (event.type === "started_from") return event.kind === "brief" ? briefTitle(event.text) : undefined;
@@ -33,6 +35,8 @@ async function trashTitle(path: string) {
       }
       parts.push(chunk.subarray(start));
     }
+    // A record cut off by a crash ends without a newline.
+    return nameIn(Buffer.concat(parts).toString("utf8"));
   } catch { /* unreadable: listed by its ID */ }
   return undefined;
 }

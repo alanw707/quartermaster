@@ -324,8 +324,10 @@ test("a trashed session with large requests is still named, and a trashed worker
     const request = { type: "request", body: "x".repeat(2 * 1024 * 1024) };
     write("large", [{ type: "session_start" }, { type: "user_message", typed: "fix the menu" }, request]);
     write("helper", [{ type: "session_start" }, { type: "started_from", kind: "brief", chief: "large", text: "# Worker\n\n## Brief\nread the footer" }, { type: "user_message", typed: "You are a worker." }]);
+    writeFileSync(join(trash, "torn.jsonl"), JSON.stringify({ type: "user_message", typed: "cut off by a crash" }));
     const rows = (await storageInventory(box.home)).sessions;
     expect(rows.find(row => row.id === "large")?.title).toBe("fix the menu");
     expect(rows.find(row => row.id === "helper")?.title).toBe("read the footer");
+    expect(rows.find(row => row.id === "torn")?.title).toBe("cut off by a crash");
   } finally { box.cleanup(); }
 });
