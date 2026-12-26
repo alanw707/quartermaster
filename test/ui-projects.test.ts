@@ -1,6 +1,6 @@
 import { test, expect } from "bun:test";
 import { chromium } from "playwright-core";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { mkdirSync, existsSync, renameSync } from "node:fs";
 import { sandbox, serve } from "./harness.ts";
 import { startFakeProvider } from "./fake-provider.ts";
@@ -46,9 +46,9 @@ test("a story can precede two folders, link an unsent draft, survive a restart a
     for (const path of [box.work,second]) {
       await page.getByLabel("Folder path").fill(path);
       await button("Link folder").click();
-      await button("Work in " + path).waitFor();
+      await button("Work in " + basename(path)).waitFor();
     }
-    await button("Work in " + second).click();
+    await button("Work in " + basename(second)).click();
     await page.getByLabel("Project folder", {exact:true}).waitFor();
     expect(await page.getByLabel("Project folder", {exact:true}).inputValue()).toBe(second);
     await button("Start").click();

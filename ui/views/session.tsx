@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { openSessions } from "../state/sessions.ts";
-import { listed, sessionName } from "../state/session-list.ts";
+import { listed, plainName } from "../state/session-list.ts";
 import { Beacon } from "../components/team.tsx";
 import { EarlierMessages } from "../components/history.tsx";
 import { endStatus } from "../state/session-words.ts";
@@ -15,7 +15,7 @@ import { count, localTime } from "../format.ts";
 import { drawerOpen, drawerTab } from "../state/drawer.ts";
 import { readyHandoff, type ReadyHandoff } from "../state/handoff.ts";
 import { go } from "../state/route.ts";
-import { Link, Notes, SessionLink, StartFacts, Table, useLoad, type StartFactsBody } from "../components/common.tsx";
+import { Link, Loading, Notes, SessionLink, StartFacts, Table, useLoad, type StartFactsBody } from "../components/common.tsx";
 import { shortFolder } from "./live.tsx";
 import { ExchangeList } from "../components/exchange.tsx";
 import { notVerifiedMark } from "../components/checks.tsx";
@@ -130,7 +130,7 @@ export function SessionView({ id }: { id: string }) {
   }, [chief, loaded, activity, running]);
   const retryButton = <button type="button" onClick={() => { setFresh(undefined); retry(attempt + 1); }}>Try again</button>;
   if (!loaded || error) return <div class="past-session">
-    <h2>{sessionName(id)}</h2>
+    <h2>{plainName(id)}</h2>
     {error ? <div role="alert">Couldn’t open conversation. {error} {retryButton}</div>
       : <p class="team-status" role="status"><Beacon active />Opening conversation…</p>}
   </div>;
@@ -157,7 +157,7 @@ export function SessionView({ id }: { id: string }) {
           {activity?.output && <pre>{activity.output}</pre>}
         </div>}
       </section>
-      {loaded.pending && <p class="muted" role="status">Loading session details…</p>}
+      {loaded.pending && <Loading />}
       {!!loaded.unavailable?.length && <p role="status">Couldn’t load {loaded.unavailable.join(", ")}. {retryButton}</p>}
       {chief ? <details class="worker-details" onToggle={event => setInspect(event.currentTarget.open)}>
         <summary>Cost, session history and requests</summary>
@@ -210,7 +210,7 @@ function PastHead({ session: s, start, total }: { session: any; start?: StartFac
   return (
     <div class="session-head past-head">
       <div class="head-line">
-        <h2 data-conversation={s.id} title={sessionName(s.id, s)}>{sessionName(s.id, s)}</h2>
+        <h2 data-conversation={s.id} title={plainName(s.id, s)}>{plainName(s.id, s)}</h2>
         <span class="facts" title={`${s.provider ?? "?"}, ${s.model ?? "?"} in ${folder}`}>
           {` · ${s.model ?? "?"} · `}
           <span class="folder">{shortFolder(folder)}</span>
@@ -235,7 +235,7 @@ function ArchiveRequests({ id }: { id: string }) {
   const result = useLoad(() => api<RequestList>(requestsPath(id)).then(
     list => ({ list }), error => ({ error: String(error) }),
   ));
-  if (!result) return <p role="status">Loading requests…</p>;
+  if (!result) return <Loading />;
   if ("error" in result) return <p role="alert" class="error">{result.error}</p>;
   return <RequestsSection id={id} list={result.list} />;
 }

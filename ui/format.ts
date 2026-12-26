@@ -20,6 +20,15 @@ export function localTime(iso: string | undefined): string {
   return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}:${two(date.getMinutes())}`;
 }
 
+/** "today 14:20", "yesterday 09:05", else the date and time: the recent ones are told apart at a glance. */
+export function dayTime(iso: string | undefined): string {
+  const full = localTime(iso);
+  const day = (ago: number) => { const date = new Date(); date.setDate(date.getDate() - ago); return localTime(date.toISOString()).slice(0, 10); };
+  if (full.startsWith(day(0))) return "today" + full.slice(10);
+  if (full.startsWith(day(1))) return "yesterday" + full.slice(10);
+  return full;
+}
+
 /** An error's message, for a problem line or the page's alert. */
 export const messageOf = (error: unknown) => String((error as Error)?.message ?? error);
 

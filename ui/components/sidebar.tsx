@@ -25,7 +25,7 @@ import {
   listKnown,
   statusWords,
   conversationList,
-  sessionName, shortName,
+  sessionName, shortName, toldApartBy,
   treeByFolder,
   workersWords,
   type ListEntry,
@@ -297,6 +297,7 @@ function Item({ entry, current, worker = false }: { entry: ListEntry; current: b
   const words = statusWords(entry);
   const key = conversationKey(entry);
   const label = shortName(entry);
+  const latest = toldApartBy(entry);
   const stamp = localTime(entry.started);
   const compact = stamp.startsWith(localTime(new Date().toISOString()).slice(0, 10))
     ? stamp.slice(11) : stamp.slice(0, 4) === String(new Date().getFullYear()) ? stamp.slice(5, 10) : stamp.split(" ")[0];
@@ -312,14 +313,14 @@ function Item({ entry, current, worker = false }: { entry: ListEntry; current: b
       <a
         href="#"
         aria-description="Right arrow for pin, rename and delete"
-        title={`${label} · ${words}${entry.live?.writing ? " · changed files this turn" : ""}\n${entry.provider ?? "?"}, ${entry.model ?? "?"}\n${entry.cwd ?? "?"}`}
+        title={`${latest ? `${label} · ${latest}` : label} · ${words}${entry.live?.writing ? " · changed files this turn" : ""}\n${entry.provider ?? "?"}, ${entry.model ?? "?"}\n${entry.cwd ?? "?"}`}
         onClick={(event) => {
           event.preventDefault();
           openListed(entry);
         }}
       >
         <span class="status" title={words}>{words}</span>
-        <span class="title">{label}</span>
+        <span class="title">{latest ? <><span class="name">{label}</span><span class="latest">{latest}</span></> : label}</span>
         {entry.live?.writing && <span class="stamp-full">changed files this turn</span>}
         <span class="when" title={stamp}><span class="stamp-full">{stamp}</span><span aria-hidden="true">{compact}</span></span>
       </a>

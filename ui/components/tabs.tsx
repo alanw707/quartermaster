@@ -10,7 +10,7 @@ import { SessionMenu } from "./session-menu.tsx";
 import { activeShells } from "./terminal.tsx";
 import { drawerOpen } from "../state/drawer.ts";
 import { currentSessionId, go, route } from "../state/route.ts";
-import { sessionName, shortName, entryOf, statusWords } from "../state/session-list.ts";
+import { sessionName, shortName, entryOf, statusWords, markOf } from "../state/session-list.ts";
 import { closeTab, openSessions, type LiveSession } from "../state/sessions.ts";
 
 export function TabBar() {
@@ -104,7 +104,7 @@ export function TabBar() {
           <path d="M10 2.5v11" stroke="currentColor" />
           {drawerOpen.value && <rect x="10" y="2.5" width="4.5" height="11" fill="currentColor" opacity="0.35" />}
         </svg>
-        Tools{running && !drawerOpen.value && <span class="shell-dot" title="Terminal running"/>}
+        <span class="toggle-text">Tools</span>{running && !drawerOpen.value && <span class="shell-dot" title="Terminal running"/>}
       </button>
     </div>
   );
@@ -115,7 +115,9 @@ function Tab({ session, selected, focusable, close }: { session: LiveSession; se
   const s = session.session;
   const entry = entryOf(session.id);
   const ended = session.endReason;
-  const title = entry ? shortName(entry) : sessionName(session.id, s);
+  const name = entry ? shortName(entry) : sessionName(session.id, s);
+  const latest = entry && markOf(entry);
+  const title = latest ? `${name} · ${latest}` : name;
   const state = ended !== undefined ? endStatus(ended) : entry ? statusWords(entry) : session.busy.value ? "running" : "idle";
   // The status dot's colour, as the sidebar shows it.
   const dot = ended !== undefined ? "ended" : entry?.live?.status === "waiting" ? "waiting" : entry?.live?.busy || entry?.live?.background || session.busy.value ? "busy" : "idle";
@@ -128,7 +130,7 @@ function Tab({ session, selected, focusable, close }: { session: LiveSession; se
         title={`${title}\n${s.model ?? "Session"} · ${state}\n${s.cwd ?? "?"}`}
         onClick={() => { if (!selected) go({ view: "live", id: session.id }); }}
       >
-        <span class="tab-title">{title}</span>{" "}
+        <span class="tab-title">{latest ? <><span class="name">{name}</span><span class="latest">{latest}</span></> : name}</span>{" "}
         {/* Its dot says idle or running; the words show when there is more to say. */}
         <span class={`status${state === "running" || state === "idle" ? ` ${state}` : ""}`}>{state}</span>
       </button>

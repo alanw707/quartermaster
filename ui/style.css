@@ -147,8 +147,14 @@ a.new-session:hover { background: light-dark(#2836a6, #2c3560); border-color: li
 .session-item.waiting .status { color: var(--warn); font-weight: 600; }
 /* Delete: a small button, shown on hover or keyboard focus of the item; transparent, not hidden, so Tab still reaches it. */
 .session-item .item-foot { display: flex; align-items: center; flex: none; }
-.session-item:has(.delete-confirm, [role="alert"]) { flex-wrap: wrap; }
-.session-item:has(.delete-confirm, [role="alert"]) > a { flex-basis: 100%; }
+.session-item:has([role="alert"]) { flex-wrap: wrap; }
+.session-item:has([role="alert"]) > a { flex-basis: 100%; }
+.session-item:has(.delete-confirm) .when { display: none; }
+/* A name others share, then what tells it apart: both keep some room. */
+:is(.title, .tab-title):has(> .latest) { display: flex; gap: .35em; }
+:is(.title, .tab-title) > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:is(.title, .tab-title) > .name { flex: 0 0 auto; max-width: 50%; }
+:is(.title, .tab-title) > .latest { flex: 1; min-width: 0; color: var(--muted); font-weight: normal; }
 #sidebar .session-item:has(.delete-confirm) .sidebar-edit { display: none; }
 @media (hover: hover) {
   .session-item:not(:hover,:focus-within,:has(.delete-confirm,[role="alert"])) .item-foot { position: absolute; right: 0; opacity: 0; pointer-events: none; }
@@ -475,7 +481,10 @@ td.warning { color: var(--warn); }
 
 .suggestions { padding-left: 1.2em; }
 .suggestion { margin-bottom: var(--s-4); }
-.figures { display: grid; grid-template-columns: max-content auto; gap: 0.125rem var(--s-4); margin: var(--s-1) 0; }
+.suggestion-sessions { list-style: none; padding: 0; }
+.suggestion-sessions li { padding-block: var(--s-2); border-top: 1px solid var(--line); }
+.suggestion-sessions summary { color: var(--muted); }
+.figures { display: grid; grid-template-columns: minmax(0, max-content) auto; gap: 0.125rem var(--s-4); margin: var(--s-1) 0; }
 .figures dd { margin: 0; }
 
 .unsent-draft { display: grid; gap: var(--s-1); margin-block: var(--s-2); font-size: var(--text-sm); color: var(--muted); }
@@ -587,12 +596,12 @@ table.diff tr.fold td { color: var(--muted); font-style: italic; }
 .settings-sections { display: flex; flex-wrap: wrap; gap: var(--s-1); border-bottom: 1px solid var(--line); margin: var(--s-3) 0; }
 .settings-sections button { background: none; border: 0; border-radius: 0; padding: var(--s-2) var(--s-3); font: inherit; color: var(--muted); cursor: pointer; }
 .settings-sections button[aria-pressed="true"] { color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); font-weight: 600; }
-.source { display: inline-block; padding: 0 0.4em; border-radius: 4px; font-size: var(--text-xs); border: 1px solid var(--line); color: var(--muted); }
-.source.user { color: var(--accent); border-color: var(--accent); }
+/* Where a value comes from is plain text; only the exceptions, a project's override and a pin, are badges. */
+.source { font-size: var(--text-xs); color: var(--muted); }
+.source:is(.project, .pinned) { display: inline-block; padding: 0 0.4em; border-radius: 4px; border: 1px solid; }
 .source.project { color: var(--warn); border-color: var(--warn); font-weight: 600; }
 /* Ticket 03: the Inspector names where a part came from in plain words, not as a chip. */
 #parts .source, #part .source { display: inline; border: 0; padding: 0; }
-tr.from-project td:first-child, li.from-project { box-shadow: inset 3px 0 0 var(--warn); padding-left: var(--s-3); }
 #settings-table td.change { white-space: normal; }
 #settings-table td.value { white-space: normal; max-width: 16rem; word-break: break-word; }
 /* Milestone five's tabs (ticket 11): switches, extension cards, the MCP and skills tables, memory. */
@@ -608,7 +617,6 @@ button.switch[aria-checked="true"] .switch-track::after { transform: translateX(
 .write-to { margin: var(--s-2) 0; font-size: var(--text-sm); }
 .settings-items { list-style: none; margin: var(--s-3) 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-3); }
 .settings-item { border: 1px solid var(--line); border-radius: var(--radius); padding: var(--s-2) var(--s-3); }
-.settings-item.from-project { box-shadow: inset 3px 0 0 var(--warn); }
 .settings-item-head { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; }
 .settings-tools { margin: var(--s-2) 0 0; font-size: var(--text-sm); }
 .settings-tools td.sent { color: var(--muted); }
@@ -840,7 +848,7 @@ details.item.thinking .markdown { margin-top: var(--s-1); color: var(--muted); f
 .model-group-name { color: var(--muted); font-size: var(--text-xs); padding: var(--s-2) var(--s-3) var(--s-1); }
 .model-item { display: flex; align-items: baseline; gap: var(--s-2); padding: var(--s-2) var(--s-3); border-radius: 8px; cursor: pointer; }
 .model-item:hover, .model-item:focus { background: var(--surface-hover); outline: none; }
-.model-item:focus-visible { box-shadow: inset 2px 0 0 var(--accent); }
+.model-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .model-item[aria-checked="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .model-item .check { display: none; }
 .model-item .label { flex: 1; }
@@ -1003,7 +1011,7 @@ details.item.thinking .markdown { margin-top: var(--s-1); color: var(--muted); f
   #settings .settings-data tr { display: grid; grid-template-columns: minmax(0, 1fr); padding-block: var(--s-3); border-top: 1px solid var(--line); gap: var(--s-2); }
   #settings .settings-data td { display: block; border: 0; padding: 0; min-width: 0; max-width: none; width: auto; text-align: left; }
   #settings .settings-data td[data-caption]::before { content: attr(data-caption); color: var(--muted); font-size: var(--text-xs); font-weight: 600; margin-right: var(--s-2); }
-  #settings .settings-data tr.from-project td:first-child { box-shadow: none; }
+  #settings .settings-tools td:first-child { width: auto; }
   #settings .settings-data td button { margin-block: 2px; }
   #settings #skills-table tr { grid-template-columns: auto minmax(0, 1fr); gap: var(--s-3); }
   #settings #skills-table td:first-child { width: auto; }
@@ -1212,10 +1220,8 @@ p.not-verified button.link:hover { text-decoration: underline; background: none;
 .combined-actions, .discard-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin-top: var(--s-2); }
 .discard-confirm p { flex-basis: 100%; margin: 0; }
 
-/* Milestone twelve, model routing (ADR-0026): the model menu's roles, set apart from the providers' models;
-   a fallback's quiet line in the exchange, marked by a rule at its side. */
+/* Milestone twelve, model routing (ADR-0026): the model menu's roles, set apart from the providers' models. */
 .model-roles { border-bottom: 1px solid var(--line); padding-bottom: var(--s-1); margin-bottom: var(--s-1); }
-.item.meta.model-changed.fallback { border-left: 2px solid var(--line); padding-left: var(--s-2); }
 
 /* Milestone twelve, ticket 03: a reached budget's question, laid out as a permission prompt is,
    with the amount to raise by beside its buttons. */
@@ -1524,7 +1530,7 @@ button.run-label {min-width:0; flex:1; justify-content:flex-start}
 .live-layout:has(.workflow-gate) .item.workflow.gate-pending { display: none; }
 /* At the narrowest, the tab's dot says its state and the name keeps the room; a task's name outranks its detail. */
 @media (max-width: 30rem) {
-  .tab .status, .activity-task:not(:only-child) small { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
+  .toggle-text, .tab .status, .activity-task:not(:only-child) small { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
 }
 @media (max-width: 560px) {
   .studio {width:calc(100% - 1rem);border-radius:12px}
@@ -1691,7 +1697,8 @@ button:is(.welcome-action,.changed-value):hover:not(:disabled) { color: var(--ac
 .record-detail { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: var(--text-sm); }
 .record-project { display: block; }
 .record-workers { display: block; border: 0; padding: 0; min-height: 1.5rem; background: none; color: var(--muted); font-size: var(--text-sm); text-decoration: underline; cursor: pointer; }
-.record-table tr:is(:hover,:focus-within) td { background: var(--surface); }
+.record-table tbody tr { cursor: pointer; }
+.record-table tbody tr:is(:hover,:focus-within) { background: var(--surface); }
 
 /* Starting work, reading an answer and acting on the result. */
 .session-start { margin: clamp(1rem, 8vh, 6rem) auto var(--s-4); max-width: 31rem; }
@@ -2063,6 +2070,10 @@ button.open-external:hover {background:var(--accent-soft)}
 .project-hub :is(textarea,button,select) { max-width:100%; white-space:normal; overflow-wrap:anywhere; }
 .project-hub textarea { box-sizing:border-box; width:100%; }
 .project-hub article { padding:var(--s-3); border:1px solid var(--line); border-radius:var(--radius); }
+.storage-rows, .story-sessions { list-style: none; padding: 0; }
+.storage-rows li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-1) var(--s-3); padding-block: var(--s-2); border-top: 1px solid var(--line); }
+.storage-rows li > div:first-child { flex: 1 1 12rem; min-width: 0; }
+.storage-rows [role=region] { flex: 0 0 100%; }
 .project-hub summary { cursor:pointer; color:var(--accent); }
 .story-text { white-space:pre-wrap; overflow-wrap:anywhere; }
 
@@ -2189,8 +2200,8 @@ button.open-external:hover {background:var(--accent-soft)}
   --running: light-dark(#166534, #4ade80);
   --radius: 12px;
 }
-/* The session you are in: a bar at its edge, where the row's tint alone is too faint. */
-:root:is([data-design], [data-accent]) .session-item.current { box-shadow: inset 2px 0 0 var(--accent); border-start-start-radius: 2px; border-end-start-radius: 2px; }
+/* The session you are in: the soft accent alone is too faint on some sidebars. */
+:root:is([data-design], [data-accent]) .session-item.current { background: color-mix(in srgb, var(--accent) 20%, var(--bg-side)); }
 
 /* A dark rail: the sidebar's own text, lines and rows, and dark values for everything else. */
 :root:is([data-design=watch], [data-design=transit]) #sidebar {

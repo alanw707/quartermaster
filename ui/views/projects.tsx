@@ -1,8 +1,9 @@
 import { SessionSizes, WorktreeSizes, size } from "../components/storage-review.tsx";
 import { useState } from "preact/hooks";
 import { api, ApiProblem, post } from "../api.ts";
-import { useLoad, SessionLink } from "../components/common.tsx";
+import { Loading, useLoad, SessionLink } from "../components/common.tsx";
 import { messageOf } from "../format.ts";
+import { folderLabels } from "../state/session-words.ts";
 import { go } from "../state/route.ts";
 import { entryOf, listed, saveSidebar, sidebar, sessionName } from "../state/session-list.ts";
 import type { Projects } from "../../src/serve/projects-api.ts";
@@ -20,6 +21,7 @@ function Organizer({ initial }: { initial: Projects }) {
   const [stale, setStale] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, { text: string; source: string }>>({});
   const p = data.projects.find(item => item.id === selected);
+  const labels = folderLabels(p?.folders ?? []);
   const draft = selected && drafts[selected] || { text: "", source: "" };
   function edit(fields: Partial<typeof draft>) {
     if (selected) setDrafts(current => ({ ...current, [selected]: { ...draft, ...fields } }));
@@ -74,9 +76,9 @@ function Organizer({ initial }: { initial: Projects }) {
             <p class="story-text">{story.text}</p>
             {story.source && <p class="muted">Source: {story.source}</p>}
             <button onClick={() => void save("toggle", {story:story.id})}>{story.done ? "Reopen" : "Mark done"}</button>
-            {story.sessions.map(id => <div key={id}><SessionLink id={id} status={entryOf(id)?.status}/></div>)}
+            {story.sessions.length > 0 && <ul class="story-sessions">{story.sessions.map(id => <li key={id}><SessionLink id={id} status={entryOf(id)?.status}/></li>)}</ul>}
             {!story.done && <>
-              {p.folders.map(folder => <button key={folder} onClick={() => go({view:"new", folder, story: { id:story.id, projectId:p.id, revision:data.revision, text:story.text }})}>Work in {folder}</button>)}
+              <div class="start-modes">{p.folders.map(folder => <button key={folder} title={folder} onClick={() => go({view:"new", folder, story: { id:story.id, projectId:p.id, revision:data.revision, text:story.text }})}>Work in {labels.get(folder) ?? folder}</button>)}</div>
               <form onSubmit={submit("attach")}><input type="hidden" name="story" value={story.id}/>
                 <select name="session" aria-label="Existing conversation" required><option value="">Choose a session</option>
                   {listed.value.filter(e => !e.brief && !story.sessions.includes(e.id)).map(e => <option key={e.id} value={e.id}>{sessionName(e.id)}</option>)}
@@ -108,15 +110,18 @@ export function MaintenanceView() {
   return <Inventory key={status.key} message={status.message} refresh={message => setStatus({ key: status.key + 1, message })} />;
 }
 
+/** Outputs and drafts, named only when there are some. */
+const extras = (outputs: number, drafts: number) => (outputs ? ` · Tool outputs ${size(outputs)}` : "") + (drafts ? ` · Saved drafts ${size(drafts)}` : "");
+
 function Inventory({ message, refresh }: { message: string; refresh: (message: string) => void }) {
   const [error, setError] = useState<string>();
   const inventory = useLoad(() => api("/api/maintenance"));
-  if (!inventory) return <p role="status">Checking storage…</p>;
+  if (!inventory) return <Loading />;
   return <section class="project-hub">
     <h2>Storage & maintenance</h2>
     {message && <p role="status">{message}</p>}
-    <p>{inventory.records} session {inventory.records === 1 ? "record" : "records"} · {size(inventory.bytes)} · Tool outputs {size(inventory.outputs)} · Saved drafts {size(inventory.drafts)}</p>
-    <p>Trash · {inventory.trashRecords} {inventory.trashRecords === 1 ? "record" : "records"} · {size(inventory.trashBytes)} · Tool outputs {size(inventory.trashOutputs)} · Saved drafts {size(inventory.trashDrafts)}</p>
+    <p>{inventory.records} session {inventory.records === 1 ? "record" : "records"} · {size(inventory.bytes)}{extras(inventory.outputs, inventory.drafts)}</p>
+    <p>Trash · {inventory.trashRecords} {inventory.trashRecords === 1 ? "record" : "records"} · {size(inventory.trashBytes)}{extras(inventory.trashOutputs, inventory.trashDrafts)}</p>
     <p>Shared checkpoints · {size(inventory.checkpoints)}</p>
     <p class="muted">Deleting a session can free less than its size here: sessions, also those in Trash, can share checkpoints.</p>
     {inventory.unknown > 0 && <p role="alert">Incomplete scan: skipped {inventory.unknown} inaccessible entries or links.</p>}
@@ -130,7 +135,7 @@ function Inventory({ message, refresh }: { message: string; refresh: (message: s
         {[30,90,180].map(n => <option key={n} value={n}>{n} days</option>)}
       </select>
     </label>
-    <p class="muted">Based on last session end. Hides older entries from the sidebar without deleting anything. Search or open Sessions to see older work. Pinned, open and worker conversations stay visible.</p>
+    <p class="muted">Older ones leave the sidebar but stay in Sessions. Nothing is deleted.</p>
     {error && <p role="alert" class="error">{error}</p>}
     <h3>Linked folders</h3>
     {inventory.folders.map((folder: {path:string;status:string}) => <p key={folder.path}>{folder.path} · {folder.status}</p>)}
@@ -138,7 +143,7 @@ function Inventory({ message, refresh }: { message: string; refresh: (message: s
     <h3>Worktrees</h3>
     <WorktreeSizes />
     <pre class="story-text">{inventory.worktrees}</pre>
-    <p class="muted">Read-only inventory. Review removal in the original session. Nothing is automatically deleted.</p>
+    <p class="muted">To remove a worktree, open its session. Nothing is deleted automatically.</p>
     <button onClick={() => refresh("")}>Refresh inventory</button>
     <SessionSizes rows={inventory.sessions} refresh={refresh} interrupted={inventory.interruptedRestore} />
   </section>;

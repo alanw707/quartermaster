@@ -27,7 +27,7 @@ import { useLastContext } from "../components/context-meter.tsx";
 import { notVerifiedMark, VerificationFoot } from "../components/checks.tsx";
 import { PullFoot } from "../components/pull.tsx";
 import { GoalReview, RunBar, SessionStart } from "../components/studio.tsx";
-import { sessionName } from "../state/session-list.ts";
+import { plainName } from "../state/session-list.ts";
 import { WorkflowGate } from "../components/workflow-gate.tsx";
 
 /**
@@ -61,7 +61,7 @@ export function Live({ session }: { session: LiveSession }) {
     <div class="live-layout" data-executing={session.busy.value && !session.awaitingSnapshot.value && !session.asking.value && !session.gate.value && !dialog ? "" : undefined}
       data-tools-open={drawerOpen.value ? "" : undefined}>
       {/* The tab shows the name; this one is for screen readers, as the page's heading. */}
-      <h2 class="session-heading" data-conversation={session.id}>{sessionName(session.id, session.session)}</h2>
+      <h2 class="session-heading" data-conversation={session.id}>{plainName(session.id, session.session)}</h2>
       <RunBar session={session} />
       <div class="live-body">
         <Log session={session} jump={jump} />

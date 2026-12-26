@@ -57,3 +57,39 @@ test("a list of only empty sessions says so instead of showing a bare table", as
     expect(await page.locator("#sessions").count()).toBe(0);
   } finally { await done(); }
 });
+
+test("conversations of one name are told apart by their latest message, and a row opens from anywhere on it", async () => {
+  const { page, done } = await sessionsScreen({
+    one: { asks: ["continue", "the menu still overlaps"] },
+    two: { asks: ["continue", "why is startup slow?"] },
+    three: { asks: ["fix the footer", "now the header"] },
+  });
+  try {
+    await page.locator("#sessions").waitFor();
+    // The Sessions table shows the latest message on its own line, so its names stay plain.
+    expect(await names(page)).toEqual(["fix the footer", "continue", "continue"]);
+    const side = (id: string) => page.locator(`#sidebar [data-session="${id}"] .title`);
+    expect(await side("one").locator(".latest").textContent()).toBe("the menu still overlaps");
+    expect(await side("two").locator(".latest").textContent()).toBe("why is startup slow?");
+    expect(await side("three").textContent()).toBe("fix the footer");
+    await page.locator("#sessions tbody tr").nth(1).locator("td").first().click();
+    await page.locator('#exchange, [data-conversation="two"]').first().waitFor();
+  } finally { await done(); }
+});
+
+test("a name with nothing said since is told apart by when it started, and a chain part by being one", async () => {
+  const { page, done } = await sessionsScreen({
+    one: { asks: ["continue"] },
+    two: { asks: ["continue"] },
+    first: { asks: ["build the importer"] },
+    second: { from: { sessionId: "first", autoContinueCount: 1 }, asks: ["carry on"] },
+  });
+  try {
+    await page.locator("#sessions").waitFor();
+    const remove = (id: string) => page.locator(`#sidebar [data-session="${id}"] .delete-session`).getAttribute("aria-label");
+    expect(await remove("one")).toMatch(/^Delete session: continue · \d{4}-/);
+    expect(await remove("one")).not.toBe(await remove("two"));
+    await page.locator("#sessions").getByRole("link", { name: "build the importer" }).click();
+    await page.locator("#chain-links").getByRole("link", { name: /earlier part/ }).waitFor({ state: "attached" });
+  } finally { await done(); }
+});

@@ -8,7 +8,7 @@ import type { SidebarPreferences } from "../../src/serve/sidebar.ts";
  * permission, busy), each end, and each session deleted. Nothing is polled. A lost stream is
  * reconnected after a moment, and its snapshot replaces the list.
  */
-import { localTime } from "../format.ts";
+import { dayTime, localTime } from "../format.ts";
 import { batch, computed, signal } from "@preact/signals";
 import { api, post, serverEvents } from "../api.ts";
 import { currentSessionId, go, openSessionView } from "./route.ts";
@@ -95,6 +95,9 @@ export function conversationTitle(entry: ListEntry, all = byId.value) {
   }
   return title;
 }
+
+/** When it was last worked on: the latest of its end, its latest turn, its latest message and its start. */
+export const lastActive = (e: ListEntry) => [e.endedAt, e.workedAt, e.askedAt, e.started].reduce<string>((latest, time) => time && time > latest ? time : latest, "");
 
 /** Whether the list's stream is connected: until its snapshot arrives, the list is not known. */
 export const listKnown = signal(false);
@@ -258,7 +261,48 @@ export function needsAttention(e: ListEntry) {
   return e.live?.status === "waiting" || !!e.recoverable || !!e.handoffNotStarted;
 }
 
+/** What tells each conversation from others of its name ("continue"): its latest message, and when it started if that is not enough. */
+const marks = computed(() => {
+  const named = new Map<string, ListEntry[]>();
+  for (const entry of conversationList.value) {
+    const name = shortName(entry);
+    const same = named.get(name);
+    if (same) same.push(entry); else named.set(name, [entry]);
+  }
+  const marks = new Map<string, { latest?: string; mark: string }>();
+  for (const same of named.values()) {
+    if (same.length < 2) continue;
+    const times = new Map<string, number>();
+    for (const { latest } of same) if (latest) times.set(latest, (times.get(latest) ?? 0) + 1);
+    for (const { id, latest, started, brief } of same) {
+      const said = brief ? `worker ${brief.job}` : latest;
+      marks.set(id, { latest: brief ? undefined : latest, mark: !brief && latest && times.get(latest) === 1 ? latest : [said, dayTime(started)].filter(Boolean).join(" · ") });
+    }
+  }
+  return marks;
+});
+
+/** The latest message that tells a conversation from others of its name, for a list that shows its time beside it. */
+export const toldApartBy = (entry: ListEntry): string | undefined => marks.value.get(entry.id)?.latest;
+
+/** What to add to a conversation's name where it stands alone; undefined when its name is its own. */
+export function markOf(entry: ListEntry): string | undefined {
+  // A part an automatic continuation replaced has the whole conversation's name.
+  const replaced = byId.value.has(entry.id) && !conversationIds.value.has(entry.id);
+  return replaced ? `earlier part, ${dayTime(entry.started)}` : marks.value.get(entry.id)?.mark;
+}
+
+const conversationIds = computed(() => new Set(conversationList.value.map(e => e.id)));
+
+/** A conversation's name wherever it stands alone, told apart from others of the same name. */
 export function sessionName(id: string, fallback?: ListEntry) {
+  const entry = entryOf(id) ?? fallback;
+  const mark = entry && markOf(entry);
+  return mark ? `${plainName(id, fallback)} · ${mark}` : plainName(id, fallback);
+}
+
+/** Its name alone, for its own heading and where its latest message is shown beside it. */
+export function plainName(id: string, fallback?: ListEntry) {
   const entry = entryOf(id) ?? fallback;
   if (!entry) return "Conversation";
   const name = sidebar.value.sessions[conversationKey(entry)] ?? conversationTitle(entry)?.trim();

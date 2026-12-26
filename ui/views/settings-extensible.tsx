@@ -16,7 +16,7 @@ import { post } from "../api.ts";
 import { messageOf } from "../format.ts";
 import { ErrorLine, FilePath, Source, useFresh } from "../components/settings-parts.tsx";
 import { RefreshSkills } from "./refresh-skills.tsx";
-import { SessionLink } from "../components/common.tsx";
+import { Loading, SessionLink } from "../components/common.tsx";
 
 const query = (cwd: string) => (cwd ? `?cwd=${encodeURIComponent(cwd)}` : "");
 
@@ -82,7 +82,7 @@ export function Extensions({ cwd }: { cwd: string }) {
   const view = useFresh<any>(`/api/settings/extensions${query(cwd)}`, { keepOnReload: true });
   const { write, chooser } = useWriter(cwd, view.reload);
   if (view.error) return <ErrorLine message={view.error} />;
-  if (!view.data) return <p class="muted">Loading…</p>;
+  if (!view.data) return <Loading />;
   const v = view.data;
   return (
     <section id="settings-extensions" aria-label="Extensions">
@@ -170,7 +170,7 @@ export function Skills({ cwd }: { cwd: string }) {
   const view = useFresh<any>(`/api/settings/skills${query(cwd)}`, { keepOnReload: true });
   const { write, chooser } = useWriter(cwd, view.reload);
   if (view.error) return <ErrorLine message={view.error} />;
-  if (!view.data) return <p class="muted">Loading…</p>;
+  if (!view.data) return <Loading />;
   const v = view.data;
   return (
     <section id="settings-skills" aria-label="Skills">
@@ -247,7 +247,7 @@ export function Mcp({ cwd }: { cwd: string }) {
   const [refreshing, setRefreshing] = useState<string>();
   const [results, setResults] = useState<{ name: string; ok: boolean; error?: string }[]>([]);
   if (view.error) return <ErrorLine message={view.error} />;
-  if (!view.data) return <p class="muted">Loading…</p>;
+  if (!view.data) return <Loading />;
   const v = view.data;
   const refresh = (name?: string) => {
     setRefreshing(name ?? "*");
@@ -357,7 +357,7 @@ export function Memory({ cwd }: { cwd: string }) {
   const [open, setOpen] = useState<string>();
   const [problem, setProblem] = useState<string>();
   if (view.error) return <ErrorLine message={view.error} />;
-  if (!view.data) return <p class="muted">Loading…</p>;
+  if (!view.data) return <Loading />;
   const v = view.data;
   const keyOf = (m: any) => `${m.layer}:${m.id}`;
   const matched: any[] | undefined = v.matches?.map((match: any) => v.memories.find((m: any) => m.id === match.id && m.layer === match.layer)).filter(Boolean);
@@ -502,7 +502,7 @@ function MemoryRow({ memory: m, open, onOpen, call }: { memory: any; open: boole
         <button type="button" class="memory-open" aria-expanded={open ? "true" : "false"} onClick={onOpen}>
           {m.description}
         </button>{" "}
-        <span class="source">{m.type}</span> <Source layer={m.layer} />
+        <span class="source">{m.type}</span>
         {m.pinned && <span class="source pinned">pinned</span>}
         {gone && <span class="muted"> ({gone})</span>}
         {m.expires && <span class="muted"> (until {m.expires})</span>}

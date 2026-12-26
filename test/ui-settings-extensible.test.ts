@@ -221,7 +221,7 @@ test("Memory: listed by layer, searched, opened, edited, pinned, superseded and 
   await item.waitFor();
   await expectSettingsFit(page);
   expect(await page.locator("#settings-memory h3").allTextContents()).toEqual(["The project's", "Yours"]);
-  expect(await item.locator(".source").allTextContents()).toEqual(["user", "user"]);
+  expect(await item.locator(".source").allTextContents()).toEqual(["user"]);
   await page.locator("#settings-memory .notice", { hasText: "opinion-with-a-bad-type-999999.md" }).waitFor();
 
   // Search, as memory_search finds.

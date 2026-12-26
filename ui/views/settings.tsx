@@ -6,6 +6,7 @@
  * section reads afresh whenever it is shown. Everything that comes from the
  * project is marked as such.
  */
+import { Loading } from "../components/common.tsx";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { autoCollapseOutput } from "../state/details.ts";
 import { api, post } from "../api.ts";
@@ -279,7 +280,7 @@ function General({ cwd, search, setSearch, jump }: { cwd: string; search: string
   const config = useFresh<any>(`/api/config${query(cwd)}`);
   const nested = useNestedItems(cwd, !!search.trim());
   if (config.error) return <ErrorLine message={config.error} />;
-  if (!config.data) return <p class="muted">Loading…</p>;
+  if (!config.data) return <Loading />;
   const view = config.data;
   const overrides = (view.settings as SettingRow[]).filter(row => row.source === "project" && fileOnly.test(row.key));
   // Appearance has its own section.
@@ -517,7 +518,7 @@ function Prompts({ cwd }: { cwd: string }) {
   const [problem, setProblem] = useState<string>();
   if (!cwd) return <p>Choose a project folder above to see what a new session there would be sent.</p>;
   if (preview.error) return <ErrorLine message={preview.error} />;
-  if (!preview.data) return <p class="muted">Loading…</p>;
+  if (!preview.data) return <Loading />;
   const p = preview.data;
   const copy = (name: string, layer: "user" | "project") =>
     post("/api/prompts/copy", { name, layer, cwd }).then(
@@ -617,7 +618,7 @@ function PromptParts({ preview: p }: { preview: any }) {
         <ul class="prompt-parts" id="preview-skills">
           {p.skills.filter((skill: any) => skill.sent).map((skill: any) => (
             <li data-skill={skill.name} class={skill.layer === "project" ? "from-project" : undefined}>
-              <code>{skill.name}</code> <Source layer={skill.layer} />
+              <code>{skill.name}</code> <Source layer={skill.layer} />{" "}
               <FilePath path={skill.path} />
             </li>
           ))}
@@ -678,7 +679,7 @@ function Permissions({ cwd }: { cwd: string }) {
   const rules = useFresh<any>(`/api/permission-rules${query(cwd)}`);
   const [problem, setProblem] = useState<string>();
   if (rules.error) return <ErrorLine message={rules.error} />;
-  if (!rules.data) return <p class="muted">Loading…</p>;
+  if (!rules.data) return <Loading />;
   const view = rules.data;
   const remove = (rule: any) =>
     api("/api/permission-rules", {
@@ -745,7 +746,7 @@ function Network() {
   const [older, setOlder] = useState<{ entries: any[]; next: number | null }>();
   const [problem, setProblem] = useState<string>();
   if (first.error) return <ErrorLine message={first.error} />;
-  if (!first.data) return <p class="muted">Loading…</p>;
+  if (!first.data) return <Loading />;
   const entries = [...first.data.entries, ...(older?.entries ?? [])];
   const next = older ? older.next : first.data.next;
   const more = () =>
