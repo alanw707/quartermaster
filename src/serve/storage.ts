@@ -22,7 +22,7 @@ const NAME_BYTES = 4 * 1024 * 1024;
  * A trashed session's name is no longer in the session list: read its record up to the line that
  * names it. Read a piece at a time and without blocking, since a Trash can hold many large records.
  */
-async function trashFacts(path: string): Promise<{ title?: string; cwd?: string }> {
+async function trashFacts(path: string): Promise<{ title?: string; cwd?: string; worker?: boolean }> {
   const parts: Buffer[] = [];
   let cwd: string | undefined;
   try {
@@ -32,7 +32,7 @@ async function trashFacts(path: string): Promise<{ title?: string; cwd?: string 
         const line = Buffer.concat([...parts, chunk.subarray(start, end)]).toString("utf8");
         cwd ??= cwdIn(line);
         const title = nameIn(line);
-        if (title) return { title, cwd };
+        if (title) return { title, cwd, worker: line.includes('"started_from"') };
         parts.length = 0;
         start = end + 1;
       }
@@ -73,7 +73,7 @@ async function trashLatest(path: string, bytes: number) {
 export async function storageInventory(home: string) {
   const totals = { drafts: 0, trashDrafts: 0, records: 0, bytes: 0, outputs: 0, trashRecords: 0, trashBytes: 0, trashOutputs: 0, checkpoints: 0, unknown: 0 };
   const sizes = new Map<string, { id: string; trash: boolean; bytes: number; draft: number; outputs: number; record: boolean; active?: string; title?: string; latest?: string; cwd?: string }>();
-  const trashed: { path: string; bytes: number; row: { title?: string; latest?: string } }[] = [];
+  const trashed: { path: string; bytes: number; worker?: boolean; row: { title?: string; latest?: string } }[] = [];
   type Category = "live" | "trash" | "outputs" | "trashOutputs" | "checkpoints";
   async function scan(path: string, category: Category, optional = false, owner?: string): Promise<void> {
     try {
@@ -104,7 +104,11 @@ export async function storageInventory(home: string) {
               row.record = true;
               // A move to Trash keeps the time of the record's last line.
               row.active = stat.mtime.toISOString();
-              if (trash) { Object.assign(row, await trashFacts(file)); trashed.push({ path: file, bytes: stat.size, row }); }
+              if (trash) {
+                const { worker, ...facts } = await trashFacts(file);
+                Object.assign(row, facts);
+                trashed.push({ path: file, bytes: stat.size, worker, row });
+              }
             }
             else row.outputs += stat.size;
             sizes.set(key, row);
@@ -133,8 +137,9 @@ export async function storageInventory(home: string) {
   // Trashed sessions of one name are told apart by their latest message; only those are read for it.
   const names = new Map<string, number>();
   for (const { row } of trashed) if (row.title) names.set(row.title, (names.get(row.title) ?? 0) + 1);
-  for (const { path, bytes, row } of trashed) {
-    if (!row.title || names.get(row.title)! < 2) continue;
+  for (const { path, bytes, worker, row } of trashed) {
+    // A worker's only message is the framing every worker starts with.
+    if (worker || !row.title || names.get(row.title)! < 2) continue;
     const latest = await trashLatest(path, bytes);
     if (latest && latest !== row.title) row.latest = latest;
   }

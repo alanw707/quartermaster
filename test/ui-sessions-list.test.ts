@@ -76,3 +76,20 @@ test("conversations of one name are told apart by their latest message, and a ro
     await page.locator('#exchange, [data-conversation="two"]').first().waitFor();
   } finally { await done(); }
 });
+
+test("a name with nothing said since is told apart by when it started, and a chain part by being one", async () => {
+  const { page, done } = await sessionsScreen({
+    one: { asks: ["continue"] },
+    two: { asks: ["continue"] },
+    first: { asks: ["build the importer"] },
+    second: { from: { sessionId: "first", autoContinueCount: 1 }, asks: ["carry on"] },
+  });
+  try {
+    await page.locator("#sessions").waitFor();
+    const remove = (id: string) => page.locator(`#sidebar [data-session="${id}"] .delete-session`).getAttribute("aria-label");
+    expect(await remove("one")).toMatch(/^Delete session: continue · \d{4}-/);
+    expect(await remove("one")).not.toBe(await remove("two"));
+    await page.locator("#sessions").getByRole("link", { name: "build the importer" }).click();
+    await page.locator("#chain-links").getByRole("link", { name: /earlier part/ }).waitFor({ state: "attached" });
+  } finally { await done(); }
+});

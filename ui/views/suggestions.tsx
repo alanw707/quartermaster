@@ -19,19 +19,21 @@ function figureText(name: string, value: unknown): string {
 
 /** One rule's advice said once, then what it found in each session. The core writes both as "what was found: what to do". */
 function SuggestionGroup({ found }: { found: any[] }) {
-  const parts = found.map((s) => { const at = s.advice.indexOf(": "); return { s, fact: s.advice.slice(0, at), advice: s.advice.slice(at + 2) }; });
+  const parts = found.map((s) => { const at = s.advice.indexOf(": "); return at < 0 ? { s, fact: "", advice: s.advice } : { s, fact: s.advice.slice(0, at), advice: s.advice.slice(at + 2) }; });
   const advice = parts[0]!.advice;
-  if (found.length === 1 || parts.some((p) => p.advice !== advice)) return <>{found.map((s) => <SuggestionItem s={s} />)}</>;
+  const sessions = new Set(found.flatMap((s) => s.sessionIds)).size;
+  if (found.length === 1 || parts.some((p) => !p.fact || p.advice !== advice)) return <>{found.map((s) => <SuggestionItem s={s} />)}</>;
   return (
     <li class="suggestion">
       <p>
-        <strong>{found[0].rule.replaceAll("_", " ")}</strong>{` in ${found.length} sessions: ${advice}`}
+        <strong>{found[0].rule.replaceAll("_", " ")}</strong>{` in ${sessions} sessions: ${advice}`}
       </p>
       <ul class="suggestion-sessions">
         {parts.map(({ s, fact }) => (
           <li>
             {s.sessionIds.map((id: string, i: number) => <>{i > 0 && ", "}<SessionLink id={id} /></>)}
             <details><summary>{fact}</summary><Figures s={s} /></details>
+            <Caveat s={s} />
           </li>
         ))}
       </ul>
@@ -44,9 +46,10 @@ function Figures({ s }: { s: any }) {
     <dl class="figures">
       {s.figures.map((f: any) => <><dt>{f.label}</dt><dd>{figureText(f.name, f.value)}</dd></>)}
     </dl>
-    {s.notice && <p class="notice" role="note">{s.notice}</p>}
   </>;
 }
+
+const Caveat = ({ s }: { s: any }) => s.notice ? <p class="notice" role="note">{s.notice}</p> : null;
 
 function SuggestionItem({ s }: { s: any }) {
   return (
@@ -57,6 +60,7 @@ function SuggestionItem({ s }: { s: any }) {
         {s.advice}
       </p>
       <Figures s={s} />
+      <Caveat s={s} />
       <p>
         {"From "}
         {s.sessionIds.map((id: string, i: number) => (

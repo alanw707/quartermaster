@@ -98,7 +98,7 @@ export function SessionsView() {
         }}>an earlier part</a></span>}
         {/* A session named in started_from may have no record; then it is shown, not linked. */}
         {entry.from && !entry.autoFrom && <span class="record-detail record-from">From {statusOf.has(entry.from) ? <SessionLink id={entry.from} status={statusOf.get(entry.from)} /> : "an earlier conversation"}</span>}
-        {workers.has(entry.id) && <button type="button" class="record-workers" aria-pressed={chief === entry.id} onClick={() => setChief(chief === entry.id ? undefined : entry.id)}>{plural(workers.get(entry.id)!, "worker")}</button>}
+        {workers.has(entry.id) && <button type="button" class="record-workers" aria-pressed={chief === entry.id} onClick={() => { setSearch(""); setChief(chief === entry.id ? undefined : entry.id); }}>{plural(workers.get(entry.id)!, "worker")}</button>}
       </>,
       <>
         <span class="record-project" title={entry.cwd}>{folder ?? "?"}</span>
@@ -119,7 +119,7 @@ export function SessionsView() {
         <h3>Needs you · {waiting.length}</h3>
         <div class="start-modes">{waiting.slice(0,3).map(entry => <button key={entry.id} onClick={() => openListed(entry)}>
           {/* Under "Needs you", what can be done about it goes without saying. */}
-          {sessionName(entry.id)} · {statusWords(entry).split(",")[0]} · {dayTime(lastActive(entry))}
+          {sessionName(entry.id)} · {statusWords(entry).split(",")[0]}
         </button>)}</div>
       </section>}
       <div class="record-search">

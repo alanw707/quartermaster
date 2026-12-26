@@ -2200,7 +2200,8 @@ button.open-external:hover {background:var(--accent-soft)}
   --running: light-dark(#166534, #4ade80);
   --radius: 12px;
 }
-/* The session you are in: a bar at its edge, where the row's tint alone is too faint. */
+/* The session you are in: the soft accent alone is too faint on some sidebars. */
+:root:is([data-design], [data-accent]) .session-item.current { background: color-mix(in srgb, var(--accent) 20%, var(--bg-side)); }
 
 /* A dark rail: the sidebar's own text, lines and rows, and dark values for everything else. */
 :root:is([data-design=watch], [data-design=transit]) #sidebar {

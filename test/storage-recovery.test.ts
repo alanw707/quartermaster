@@ -340,9 +340,12 @@ test("trashed sessions of one name carry their latest message, project and time"
     write("a", "continue", "the menu still overlaps");
     write("b", "continue", "why is startup slow?");
     write("c", "fix the footer", "now the header");
+    for (const id of ["w1", "w2"]) writeFileSync(join(trash, id + ".jsonl"), [{ type: "started_from", kind: "brief", chief: "a", text: "## Brief\nrun the tests" }, { type: "user_message", typed: "You are a worker." }].map(e => JSON.stringify(e)).join("\n") + "\n");
     const row = new Map((await storageInventory(box.home)).sessions.map(r => [r.id, r]));
     expect(row.get("a")).toMatchObject({ title: "continue", latest: "the menu still overlaps", cwd: "C:\\work\\site", active: expect.any(String) });
     expect(row.get("b")?.latest).toBe("why is startup slow?");
     expect(row.get("c")?.latest).toBeUndefined();
+    expect(row.get("w1")).toMatchObject({ title: "run the tests" });
+    expect(row.get("w1")?.latest).toBeUndefined();
   } finally { box.cleanup(); }
 });

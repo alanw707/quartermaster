@@ -10,7 +10,7 @@ import { SessionMenu } from "./session-menu.tsx";
 import { activeShells } from "./terminal.tsx";
 import { drawerOpen } from "../state/drawer.ts";
 import { currentSessionId, go, route } from "../state/route.ts";
-import { sessionName, shortName, entryOf, statusWords, toldApartBy } from "../state/session-list.ts";
+import { sessionName, shortName, entryOf, statusWords, markOf } from "../state/session-list.ts";
 import { closeTab, openSessions, type LiveSession } from "../state/sessions.ts";
 
 export function TabBar() {
@@ -116,7 +116,7 @@ function Tab({ session, selected, focusable, close }: { session: LiveSession; se
   const entry = entryOf(session.id);
   const ended = session.endReason;
   const name = entry ? shortName(entry) : sessionName(session.id, s);
-  const latest = entry && toldApartBy(entry);
+  const latest = entry && markOf(entry);
   const title = latest ? `${name} · ${latest}` : name;
   const state = ended !== undefined ? endStatus(ended) : entry ? statusWords(entry) : session.busy.value ? "running" : "idle";
   // The status dot's colour, as the sidebar shows it.

@@ -2,10 +2,10 @@ import { SessionSizes, WorktreeSizes, size } from "../components/storage-review.
 import { useState } from "preact/hooks";
 import { api, ApiProblem, post } from "../api.ts";
 import { Loading, useLoad, SessionLink } from "../components/common.tsx";
-import { dayTime, messageOf } from "../format.ts";
+import { messageOf } from "../format.ts";
 import { folderLabels } from "../state/session-words.ts";
 import { go } from "../state/route.ts";
-import { entryOf, lastActive, listed, saveSidebar, sidebar, sessionName } from "../state/session-list.ts";
+import { entryOf, listed, saveSidebar, sidebar, sessionName } from "../state/session-list.ts";
 import type { Projects } from "../../src/serve/projects-api.ts";
 
 export function ProjectsView() {
@@ -76,12 +76,12 @@ function Organizer({ initial }: { initial: Projects }) {
             <p class="story-text">{story.text}</p>
             {story.source && <p class="muted">Source: {story.source}</p>}
             <button onClick={() => void save("toggle", {story:story.id})}>{story.done ? "Reopen" : "Mark done"}</button>
-            {story.sessions.length > 0 && <ul class="story-sessions">{story.sessions.map(id => { const entry = entryOf(id); return <li key={id}><SessionLink id={id} status={entry?.status}/>{entry && <span class="muted"> {dayTime(lastActive(entry))}</span>}</li>; })}</ul>}
+            {story.sessions.length > 0 && <ul class="story-sessions">{story.sessions.map(id => <li key={id}><SessionLink id={id} status={entryOf(id)?.status}/></li>)}</ul>}
             {!story.done && <>
               <div class="start-modes">{p.folders.map(folder => <button key={folder} title={folder} onClick={() => go({view:"new", folder, story: { id:story.id, projectId:p.id, revision:data.revision, text:story.text }})}>Work in {labels.get(folder) ?? folder}</button>)}</div>
               <form onSubmit={submit("attach")}><input type="hidden" name="story" value={story.id}/>
                 <select name="session" aria-label="Existing conversation" required><option value="">Choose a session</option>
-                  {listed.value.filter(e => !e.brief && !story.sessions.includes(e.id)).map(e => <option key={e.id} value={e.id}>{sessionName(e.id)} · {dayTime(lastActive(e))}</option>)}
+                  {listed.value.filter(e => !e.brief && !story.sessions.includes(e.id)).map(e => <option key={e.id} value={e.id}>{sessionName(e.id)}</option>)}
                 </select><button>Link session</button>
               </form>
             </>}
