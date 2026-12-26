@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
-import { checkMessages, checkRecord } from "../src/rebuild-check.ts";
+import { checkMessages, checkMessagesInBody, checkRecord } from "../src/rebuild-check.ts";
 import type { SessionEvent } from "../src/record.ts";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { sandbox, type Sandbox } from "./harness.ts";
@@ -108,3 +108,81 @@ test("qm request reports the rebuild check beside the hash check", async () => {
   expect(reprinted.stderr).toContain("Verified: request 2 of 3");
   expect(reprinted.stderr).toContain("Rebuilt: each of request 2's 3 messages follows from the record's message events, one by one.");
 }, 30_000);
+
+test("a text-only Copilot tool result explains only notices attributable to its recorded images", () => {
+  const image = { type: "image", data: "AA==", mimeType: "image/png" };
+  const notice = "(tool image omitted: model does not support images)";
+  const history = [
+    { type: "session_start", provider: "copilot", wire: "openai-completions", model: "test" },
+    { type: "assistant_message", message: { content: [{ type: "toolCall", id: "call_1", name: "render", arguments: {} }] } },
+    { type: "tool_result", message: { toolCallId: "call_1", content: [image, image, { type: "text", text: "Rendered." }, image] } },
+  ].map((event, seq) => ({ ...event, seq, time: "" }));
+  const request = { type: "request", seq: 3, time: "", acceptsImages: false };
+  const body = (content: string) => ({ messages: [
+    { role: "assistant", tool_calls: [{ function: { name: "render", arguments: "{}" } }] },
+    { role: "tool", content },
+  ] });
+  const sent = `${notice}\nRendered.\n${notice}`;
+  expect(checkMessagesInBody([...history, request], 3, body(sent), true)).toMatchObject({
+    ok: true, messages: [{ events: [1] }, { events: [2], tools: [{ seq: 2, toolCallId: "call_1" }] }],
+  });
+  expect(checkMessagesInBody([...history, request], 3, body(`${sent}\n${notice}`))).toMatchObject({ ok: false });
+  for (const acceptsImages of [undefined, true, "false"]) {
+    expect(checkMessagesInBody([...history, { ...request, acceptsImages }], 3, body(sent))).toMatchObject({ ok: false });
+  }
+});
+
+test("Copilot Chat Completions matches one ordered image message per tool-result run, not literal notices", () => {
+  const notice = { type: "text", text: "Attached image(s) from tool result:" };
+  const image = (data: string) => ({ type: "image", data, mimeType: "image/png" });
+  const url = (data: string) => ({ type: "image_url", image_url: { url: `data:image/png;base64,${data}` } });
+  const imageMessage = { role: "user", content: [notice, url("AA=="), url("AQ=="), url("Ag==")] };
+  const literal = { role: "user", content: [notice, url("Aw==")] };
+  const toolCall = (id: string) => ({ type: "toolCall", id, name: "render", arguments: {} });
+  const result = (toolCallId: string, content: unknown[]) => ({ type: "tool_result", message: { role: "toolResult", toolCallId, content } });
+  const record = [
+    { type: "session_start", provider: "copilot", model: "test", wire: "openai-completions" },
+    { type: "assistant_message", message: { role: "assistant", content: ["one", "two", "missing"].map(toolCall) } },
+    result("one", [image("AA=="), image("AQ==")]),
+    result("two", [{ type: "text", text: "Rendered." }, image("Ag==")]),
+    { type: "user_message", message: { role: "user", content: [notice, image("Aw==")] } },
+    { type: "request", acceptsImages: true },
+  ].map((event, seq) => ({ ...event, seq, time: "" }));
+  const tools = [
+    { role: "assistant", tool_calls: Array.from({ length: 3 }, () => ({ function: { name: "render", arguments: "{}" } })) },
+    { role: "tool", content: "(see attached image)" },
+    { role: "tool", content: "Rendered." },
+    { role: "tool", content: "No result provided" },
+  ];
+  const body = { messages: [...tools, imageMessage, literal] };
+  expect(checkMessagesInBody(record, 5, body, true)).toMatchObject({ ok: true, messages: [
+    { events: [1] },
+    { events: [2], tools: [{ seq: 2, toolCallId: "one" }] },
+    { events: [3], tools: [{ seq: 3, toolCallId: "two" }] },
+    { events: [1] },
+    { events: [2, 3] },
+    { events: [4] },
+  ] });
+  for (const messages of [
+    [...tools, literal],
+    [...tools, { role: "user", content: notice.text }, literal],
+    [...tools, imageMessage, imageMessage, literal],
+    [...tools, { ...imageMessage, content: [notice, url("AQ=="), url("AA=="), url("Ag==")] }, literal],
+    [...tools.slice(0, 3), imageMessage, tools[3], literal],
+  ]) expect(checkMessagesInBody(record, 5, { messages })).toMatchObject({ ok: false });
+  for (const [type, changes] of [
+    ["request", { acceptsImages: undefined }],
+    ["request", { acceptsImages: false }],
+    ["session_start", { wire: "openai-responses" }],
+  ] as const) {
+    expect(checkMessagesInBody(record.map(event => event.type === type ? { ...event, ...changes } : event), 5, body)).toMatchObject({ ok: false });
+  }
+  const summarised = [
+    ...record.slice(0, -1),
+    { type: "history_summarised", seq: 5, time: "", range: { messages: 3 }, text: "Earlier: rendered images." },
+    { ...record[5]!, seq: 6 },
+  ];
+  const summary = { role: "user", content: "Earlier: rendered images." };
+  expect(checkMessagesInBody(summarised, 6, { messages: [summary, literal] })).toMatchObject({ ok: true });
+  expect(checkMessagesInBody(summarised, 6, { messages: [summary, imageMessage, literal] })).toMatchObject({ ok: false });
+});

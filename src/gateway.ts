@@ -5,6 +5,7 @@ import { CODEX, CodexError, codexAccess, codexBaseUrl, codexSecrets, listCodexMo
 import { getCredential } from "./credentials.ts";
 import { routeRequests, withSessionFetch } from "./request-routing.ts";
 import { captureRequests, type SentRequest } from "./requests.ts";
+import { downgradeImages } from "./image-downgrade.ts";
 import { scanResponses, type ResponseScan } from "./response-scan.ts";
 import { retryRequests, type AttemptReporter, type ProviderRetries, type Renew } from "./retry.ts";
 
@@ -215,7 +216,9 @@ export function copilotModel(modelId: string, baseUrl: string, listed: CopilotMo
           ...(WIRE_COMPAT[api] ? { compat: WIRE_COMPAT[api] } : {}),
         };
   // `provider: "github-copilot"` makes Pi add Copilot's per-request headers (X-Initiator, Openai-Intent).
-  return { ...model, baseUrl, headers: { ...COPILOT_HEADERS } };
+  // The account listing is authoritative even when it explicitly disables vision.
+  const input: Model<Api>["input"] = listed.acceptsImages === undefined ? model.input : listed.acceptsImages ? ["text", "image"] : ["text"];
+  return { ...model, input, baseUrl, headers: { ...COPILOT_HEADERS } };
 }
 
 /**
@@ -345,6 +348,15 @@ function connection(provider: ProviderName, model: Model<Api>, access: Access, c
         const reason = error instanceof Error ? error.message : String(error);
         if (!options?.signal?.aborted) attemptLog?.refused?.(reason);
         return notSent(m, reason, Boolean(options?.signal?.aborted));
+      }
+      // Pi derives Copilot's vision header before its wire adapter downgrades images.
+      // Downgrade only the outgoing context, not the history saved for later turns.
+      if (provider === "copilot" && !m.input.includes("image")) {
+        context = { ...context, messages: context.messages.map(message => {
+          if (message.role === "user" && Array.isArray(message.content)) return { ...message, content: downgradeImages(message.content, message.role) };
+          if (message.role === "toolResult") return { ...message, content: downgradeImages(message.content, message.role) };
+          return message;
+        }) };
       }
       // The session id changes the bytes sent, so only a provider that asks for it gets it.
       return streamSimple(m, context, { ...options, sessionId: undefined, ...access.streamOptions?.(options), apiKey: key });
