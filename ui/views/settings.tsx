@@ -635,7 +635,7 @@ function PromptParts({ preview: p }: { preview: any }) {
         <ul class="prompt-parts" id="preview-memory">
           {p.memory.index.map((memory: any) => (
             <li data-memory={memory.id} class={memory.layer === "project" ? "from-project" : undefined}>
-              <code>{memory.id}</code> <Source layer={memory.layer} />
+              <code>{memory.id}</code> <Source layer={memory.layer} />{" "}
               {p.memory.pinned.some((pinned: any) => pinned.id === memory.id && pinned.layer === memory.layer) && <span class="source pinned">pinned: text in full</span>}
             </li>
           ))}
