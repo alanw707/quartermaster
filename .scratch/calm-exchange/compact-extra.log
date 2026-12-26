@@ -1,0 +1,28 @@
+bun test v1.4.5 (a7733435c)
+
+test\ui-combined.test.ts:
+(pass) the Combined view shows both workers' diffs, verdicts and costs with their conflict marked; Accept patches and runs the chief's checks; a conflicting file is left; Discard removes the worktree on a yes [15948.28ms]
+(pass) reload while a worker runs retains its sibling report and the selected group through completion [3064.30ms]
+
+test\ui-dialogs.test.ts:
+(pass) the modal answers each kind of dialog, the toast shows, and the Exchange shows what was answered [3053.22ms]
+(pass) holding Enter or Escape cannot answer the next extension dialog [2327.59ms]
+(pass) Cancel answers none, and a dialog waiting when the page opens shows at once [2986.08ms]
+(pass) Escape pressed the moment a dialog shows cancels it: the key is listened for before the dialog is painted [2252.83ms]
+(pass) the dialog is modal over the whole page: the page behind is inert, Tab stays in it, and the focus comes back once it closes [3212.29ms]
+(pass) a toast has a ×, and an info toast goes by itself after a few seconds [8574.61ms]
+
+test\ui-tree.test.ts:
+(pass) workers nest under their chief, collapsed, running while they run; the delegate card opens each worker and its Inspector; Usage shows the tree's total [3917.27ms]
+(pass) the running delegate beacon stays centered on Job 1 when the inline row wraps [2466.05ms]
+
+test\ui-update.test.ts:
+(pass) a newer version shows a quiet banner; Restart to update starts the helper and says it is restarting [1505.42ms]
+(pass) while a turn runs, Restart asks; 'when they finish' waits and can be cancelled; Later puts the banner away [2057.83ms]
+(pass) a failed update is reported at the next launch until dismissed; an install that cannot update shows nothing [3460.59ms]
+(pass) the sidebar's foot names the version running, with its commit and how it was installed on hover, for every install [2479.03ms]
+
+ 14 pass
+ 0 fail
+ 117 expect() calls
+Ran 14 tests across 4 files. [60.82s]

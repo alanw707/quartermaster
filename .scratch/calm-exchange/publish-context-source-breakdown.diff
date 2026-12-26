@@ -1,0 +1,1110 @@
+diff --git a/GLOSSARY.md b/GLOSSARY.md
+index e8db762..d1d3529 100644
+--- a/GLOSSARY.md
++++ b/GLOSSARY.md
+@@ -120,7 +120,7 @@ Replacing older turns of a live session with a summary so the session can contin
+ _Avoid_: Auto-compact, summarisation
+ 
+ **Inspector**:
+-The view of one request of a session: the request split into its parts (system prompt, tool definitions, each message and tool result) with each part's size, what changed since the previous request and where the cached prefix ended, and the raw bytes as sent, verified against their hash.
++The view of one request of a session: the request split into its wire parts (system prompt, tool definitions, each message and tool result) with each part's size, what changed since the previous request and where the cached prefix ended, and the raw bytes as sent, verified against their hash. Where the record explains the sources, the view subdivides the same estimates into Base instructions, instruction files, the skills catalogue, sent slash-skill expansions, and sent MCP definitions, calls and results. These subdivisions are not additional tokens.
+ _Avoid_: Debugger, request viewer
+ 
+ **Rebuild Check**:
+diff --git a/README.md b/README.md
+index 167012a..e62de80 100644
+--- a/README.md
++++ b/README.md
+@@ -85,7 +85,7 @@ Open **Tools** beside the session tabs. With the panel open, press F1 or use the
+ - **Browser** opens the project folder. Filter the current folder or enter a relative path. Preview Markdown and plain text up to 4 MiB, or images, audio and video up to 512 MiB. Playback depends on installed codecs. Choose **Files** to return to the project root.
+ - For websites, enter a full HTTP or HTTPS address, or localhost with a port. Bare filenames stay local. The desktop preview blocks popups and downloads. Sites can refuse embedding in the web-only version.
+ - **Terminal** starts a real shell in the project directory on your computer. Commands run with your permissions, independently of agent approvals. Switching tools keeps the shell running. The dot marks an open shell. Choose **End terminal** to stop it. This requires the desktop host.
+-- **Analysis** groups usage, changes, checks, request inspection, handoff, worker activity and proposals.
++- **Analysis** groups usage, changes, checks, request inspection, handoff, worker activity and proposals. See [Inspector and Context Usage API categories](docs/context-usage.md) for how request tokens are grouped.
+ 
+ ## Workflows, goals and workers in the desktop app
+ 
+diff --git a/docs/context-usage.md b/docs/context-usage.md
+new file mode 100644
+index 0000000..03a35fe
+--- /dev/null
++++ b/docs/context-usage.md
+@@ -0,0 +1,17 @@
++# Inspector and Context Usage API categories
++
++`GET /api/sessions/:id/requests/:n` returns the same wire-level `parts` for a verified request: `system_prompt`, `tool_definitions`, `user_message`, `model_reply`, and `tool_result`. A part may have an optional `breakdown` when its source can be established from the record and the verified wire. Use the part or its breakdown, not both: the sections sum to the parent's `estimatedTokens` and `cachedTokens`. The breakdown does not change raw bytes, hashes, or the request's cached-prefix estimate.
++
++`GET /api/sessions/:id/context` groups the last successful request of each turn. `turns[].categories` always contains the five wire category keys. They are residual counts: attributed tokens move out of their wire category into the more specific category. Specific keys are optional; present keys may have a zero estimate after rounding. Sum all category values once to get `turns[].total`, the reported input total (including cache reads and writes), or a local estimate if usage was not reported. These are estimated splits, not bills or additional usage. `largestParts` remains at wire-part granularity.
++
++| Specific category | What it counts |
++| --- | --- |
++| `base_instructions` | Rendered system and append-system text not separately attributed to an instruction file or skills catalogue. |
++| `instruction_file` | Rendered instruction file sections, including headings. |
++| `skills_catalogue` | Rendered skill listings in the system prompt, not the skills' bodies. |
++| `invoked_skill` | A sent slash-skill expansion, including its invocation arguments. |
++| `mcp_definitions` | Verified resident MCP definitions or actual schema-bearing matches in a recorded `tool_search` result. Registered names alone do not count. |
++| `mcp_call` | Aligned model calls targeting a registered MCP tool, direct or via `use_tool`. A call can count even when execution is denied. |
++| `mcp_result` | Aligned, unmodified result content with recorded MCP bridge origin. Recorded mask references, local denials, dispatch failures, rewritten results and cases without origin evidence stay `tool_result`. |
++
++Unattributed content, including older records without the corresponding provenance, stays in its original wire category. The report does not consult current instruction files, skills, or MCP servers to fill in missing evidence.
+diff --git a/src/context-report.ts b/src/context-report.ts
+index e87fa45..a0b5a76 100644
+--- a/src/context-report.ts
++++ b/src/context-report.ts
+@@ -1,5 +1,5 @@
+ import { loadPriceTable, type PriceTable } from "./cost.ts";
+-import { contextRequests, type PartCategory, type Split, type SplitPart } from "./inspect.ts";
++import { contextRequests, type ContextCategory, type PartCategory, type Split, type SplitPart } from "./inspect.ts";
+ import type { SessionEvent } from "./record.ts";
+ import { modelInEffect } from "./model-switch.ts";
+ 
+@@ -18,14 +18,16 @@ export const CATEGORIES: readonly PartCategory[] = ["system_prompt", "tool_defin
+ /** Where the limit came from: the provider at session start, a model switch's choice (ADR-0018), or the price table. */
+ export type ContextLimitSource = "session_start" | "model_changed" | "price_table";
+ 
++type CategoryTotals = Record<PartCategory, number> & Partial<Record<Exclude<ContextCategory, PartCategory>, number>>;
++
+ /** One turn of the report. */
+ export type TurnContext =
+   | {
+       turn: number;
+       /** The turn's last successful request, whose context this is. */
+       request: number;
+-      /** Estimated tokens per category, every category present; they add up to `total`. */
+-      categories: Record<PartCategory, number>;
++      /** Estimated tokens per category, adding up to `total`. */
++      categories: CategoryTotals;
+       /** The request's reported input total (input + cached-read + cache-write), or its local count. */
+       total: number;
+       /** `total` as a share of the context limit, or null when no limit is known. */
+@@ -130,8 +132,10 @@ export function contextReport(events: SessionEvent[], table?: PriceTable | null)
+       if (!first.has(key)) first.set(key, turn);
+     }
+     const turnLimit = contextLimit(events, table, last.seq, tables);
+-    const categories = Object.fromEntries(CATEGORIES.map((c) => [c, 0])) as Record<PartCategory, number>;
+-    for (const part of inspection.parts) categories[part.category] += part.estimatedTokens;
++    const categories = Object.fromEntries(CATEGORIES.map(c => [c, 0])) as CategoryTotals;
++    for (const part of inspection.parts) for (const section of part.breakdown ?? [part]) {
++      categories[section.category] = (categories[section.category] ?? 0) + section.estimatedTokens;
++    }
+     const total = inspection.split.total;
+     turns.push({
+       turn,
+diff --git a/src/inspect.ts b/src/inspect.ts
+index 0209076..43d03a7 100644
+--- a/src/inspect.ts
++++ b/src/inspect.ts
+@@ -5,7 +5,7 @@ import { isMessageEvent } from "./context/summary.ts";
+ import type { SessionEvent } from "./record.ts";
+ import { opOf } from "./tools/file-op.ts";
+ import { failedStatement, rebuildRequest, requestEvents, sha256, verifiedStatement } from "./requests.ts";
+-import { checkMessages, rebuildFailedStatement, rebuiltStatement } from "./rebuild-check.ts";
++import { checkMessages, checkMessagesInBody, rebuildFailedStatement, rebuiltStatement, type ExplainedMessage, type MessageCheck } from "./rebuild-check.ts";
+ import { handoffMessage, messageSource, type HandoffMessage } from "./exchange.ts";
+ import { prefixChangeAt } from "./warnings.ts";
+ 
+@@ -167,9 +167,14 @@ export function allRequests(events: SessionEvent[]): RequestSummary[] {
+   return summarise(placements(events));
+ }
+ 
+-/** The report only needs each answered request's split. Avoid rebuilding its predecessor,
+- * labelling sources or retaining full bodies for every turn. */
++/** The report needs each answered request's split, not its predecessor or the full body after inspection. */
+ export function contextRequests(events: SessionEvent[]) {
++  const provenance = provenanceOf(events.find(e => e.type === "session_start"));
++  const mcp = mcpRegistrations(provenance);
++  const firstSkill = events.find(e => e.type === "user_message" && e.skill !== undefined)?.seq ?? Infinity;
++  const firstMcpEvidence = mcp.size ? events.find(e => e.type === "tool_call" && (e.name === "tool_search" ||
++    (e.name === "use_tool" && typeof e.inner === "string" && mcp.has(e.inner)) ||
++    (typeof e.name === "string" && mcp.has(e.name))))?.seq ?? Infinity : Infinity;
+   return placements(events).map(place => ({
+     index: place.index,
+     seq: place.event.seq,
+@@ -178,7 +183,10 @@ export function contextRequests(events: SessionEvent[]) {
+     inspect() {
+       const result = analyse(events, place);
+       if (!result.ok) return result;
+-      const parts = result.parts.map((part, i) => ({ ...part, ...result.cache[i]! }));
++      const seq = place.event.seq;
++      const align = firstMcpEvidence < seq;
++      const checked = align || firstSkill < seq ? checkMessagesInBody(events, seq, result.body, align) : undefined;
++      const parts = withBreakdown(events, seq, result, checked);
+       return { ok: true as const, parts, split: result.split };
+     },
+   }));
+@@ -372,6 +380,7 @@ export function toolResultCosts(events: SessionEvent[]): ToolResultCosts {
+ // ------------------------------------------------------------------ parts
+ 
+ /** What a part of a request is, as the Context Usage Report groups them. */
++export type ContextCategory = PartCategory | "base_instructions" | "instruction_file" | "skills_catalogue" | "invoked_skill" | "mcp_definitions" | "mcp_call" | "mcp_result";
+ export type PartCategory = "system_prompt" | "tool_definitions" | "user_message" | "model_reply" | "tool_result";
+ 
+ /** The wire format a body was read as, recognised from its shape. */
+@@ -546,8 +555,13 @@ export type SplitPart = Part & {
+   cachedTokens: number;
+   /** The tool calls a model reply made, or the one a tool result answers, from the record; absent when none or unknown. */
+   calls?: RequestCall[];
++  /** Display-only sections partition the wire part's estimated totals. */
++  breakdown?: BreakdownPart[];
+ };
+ 
++type BreakdownText = { category: ContextCategory; text: string; source?: string };
++export type BreakdownPart = BreakdownText & PartCache & { estimatedTokens: number };
++
+ /**
+  * Where the cached prefix ended. With `reported: false` the provider did not
+  * say how many tokens came from cache, which is not the same as none.
+@@ -767,6 +781,197 @@ function analyse(events: SessionEvent[], place: Placement): Analysis {
+   return { ok: true, hash: rebuilt.hash, wire: wireOf(rebuilt.body), parts, split, response, cacheReported, cache, cachedReadTokens, body: rebuilt.body };
+ }
+ 
++function provenanceOf(start: SessionEvent | undefined) {
++  const provenance = start?.promptProvenance;
++  return isObject(provenance) && provenance.version === 1 ? provenance : undefined;
++}
++
++function hasMcp(provenance: ReturnType<typeof provenanceOf>): boolean {
++  return Array.isArray(provenance?.mcp) && provenance.mcp.length > 0;
++}
++
++function mcpRegistrations(provenance: ReturnType<typeof provenanceOf>): Map<string, string> {
++  const mcp = new Map<string, string>();
++  if (Array.isArray(provenance?.mcp)) for (const entry of provenance.mcp) {
++    if (isObject(entry) && typeof entry.name === "string" && typeof entry.server === "string" && entry.server) mcp.set(entry.name, entry.server);
++  }
++  return mcp;
++}
++
++/** Optional attribution for verified bytes. Missing or inconsistent evidence leaves the wire part intact. */
++function withBreakdown(events: SessionEvent[], before: number, analysis: Extract<Analysis, { ok: true }>, checked: MessageCheck | undefined): (Omit<SplitPart, "change"> & { item?: number })[] {
++  const start = events.find(e => e.type === "session_start" && e.seq < before);
++  const provenance = provenanceOf(start);
++  const aligned = checked?.ok && checked.messages.some(item => item.tools);
++  const skills = checked?.ok && events.some(e => e.seq < before && e.type === "user_message" && e.skill !== undefined);
++  if (!Array.isArray(provenance?.system) && !hasMcp(provenance) && !skills) {
++    return analysis.parts.map((part, i) => ({ ...part, ...analysis.cache[i]! }));
++  }
++  const wire = bodyParts(analysis.body);
++  const bySeq = new Map(aligned || skills ? events.filter(e => e.seq < before).map(e => [e.seq, e] as const) : []);
++  const explained = new Map((aligned || skills) && checked?.ok ? checked.messages.map(m => [m.position, m] as const) : []);
++  const mcp = mcpRegistrations(provenance);
++  const tools = toolBreakdown(analysis, start, mcp);
++  const resident = new Set(tools?.filter(tool => tool.category === "mcp_definitions").map(tool => tool.name));
++  // A continuation keeps the wire definitions, but reloads extension implementations and deferred schemas.
++  const resumedAt = events.find(e => e.type === "session_resumed")?.seq ?? Infinity;
++  const lookup = new Set(Array.isArray(start?.lookup) ? start.lookup : []);
++  const calls = new Map<string, SessionEvent | undefined>();
++  if (aligned && mcp.size > 0) for (const event of bySeq.values()) {
++    if (event.type !== "tool_call" || typeof event.toolCallId !== "string") continue;
++    // Never select one of several dispatches that reused a full record ID.
++    calls.set(event.toolCallId, calls.has(event.toolCallId) ? undefined : event);
++  }
++  const origin = (tool: NonNullable<ExplainedMessage["tools"]>[number], reply: boolean): string | undefined => {
++    if (!tool || tool.seq >= resumedAt) return undefined;
++    const call = calls.get(tool.toolCallId);
++    if (!call || call.seq >= resumedAt || (reply ? call.seq <= tool.seq : call.seq >= tool.seq)) return undefined;
++    const name = call.name === "use_tool" && typeof call.inner === "string" && lookup.has(call.inner)
++      ? call.inner : typeof call.name === "string" && resident.has(call.name) ? call.name : undefined;
++    const server = name ? mcp.get(name) : undefined;
++    if (!server || reply) return server;
++    const result = bySeq.get(tool.seq);
++    // The built-in bridge supplies details.server only after returning server content. A local
++    // denial, dispatch error, or extension rewrite is not server content, regardless of the call's name.
++    return result?.type === "tool_result" && result.changedBy === undefined && isObject(result.message) &&
++      result.message.toolName === call.name && result.message.details?.server === server ? server : undefined;
++  };
++  return analysis.parts.map((part, i) => {
++    const cache = analysis.cache[i]!;
++    let texts: BreakdownText[] | undefined;
++    if (part.category === "system_prompt") {
++      texts = systemBreakdown(wire[i]!.value, start?.systemPrompt, provenance?.system);
++    } else if (part.category === "tool_definitions") {
++      texts = tools?.map(({ name: _name, ...tool }) => tool);
++    } else if (part.category === "user_message" && part.item !== undefined) {
++      const seqs = explained.get(part.item)?.events;
++      const event = seqs?.length === 1 ? bySeq.get(seqs[0]!) : undefined;
++      const skill = event?.skill;
++      if (event?.type === "user_message" && event.by === undefined && typeof event.typed === "string" &&
++          isObject(skill) && typeof skill.name === "string" && typeof skill.source === "string" && typeof skill.hash === "string") {
++        // The unit is the sent expansion, including any arguments, not SKILL.md in isolation.
++        texts = [{ category: "invoked_skill", text: part.text, source: skill.source }];
++      }
++    }
++    if (mcp.size && aligned && part.item !== undefined && (part.category === "model_reply" || part.category === "tool_result")) {
++      const slots = explained.get(part.item)?.tools;
++      if (slots) texts = mcpConversation(wire[i]!.value, part, slots, origin, bySeq, mcp, lookup);
++    }
++    if (!texts?.length) return { ...part, ...cache };
++    const shares = shareOut(part.estimatedTokens, texts.map(section => Math.max(1, section.text.length)));
++    const breakdown: (BreakdownText & { estimatedTokens: number })[] = [];
++    texts.forEach((section, j) => {
++      const previous = breakdown.at(-1);
++      if (previous && previous.category === section.category && previous.source === section.source) {
++        previous.text += part.category === "system_prompt" ? section.text : "\n" + section.text;
++        previous.estimatedTokens += shares[j]!;
++      } else breakdown.push({ ...section, estimatedTokens: shares[j]! });
++    });
++    const sectionCache = cachedTokensByPart(breakdown, cache.cachedTokens);
++    return { ...part, ...cache, breakdown: breakdown.map((section, j) => ({ ...section, ...sectionCache[j]! })) };
++  });
++}
++
++/** The wire may include provider-supplied system blocks. Require one exact, unambiguous match. */
++function systemBreakdown(raw: Json, recorded: unknown, spans: unknown): BreakdownText[] | undefined {
++  if (typeof recorded !== "string" || !recorded || !Array.isArray(spans)) return undefined;
++  const value = isObject(raw) ? raw.content : raw;
++  const blocks = typeof value === "string" ? [value] : Array.isArray(value) && value.every(block => isObject(block) && TEXT_TYPES.has(block.type) && typeof block.text === "string")
++    ? value.map(block => block.text as string) : [];
++  if (blocks.filter(text => text === recorded).length !== 1) return undefined;
++  const sections: BreakdownText[] = [];
++  let end = 0;
++  for (const span of spans) {
++    if (!isObject(span) || span.start !== end || !Number.isInteger(span.end) || span.end <= end || span.end > recorded.length ||
++        !["base_instructions", "instruction_file", "skills_catalogue"].includes(span.kind) || typeof span.source !== "string" || !span.source) return undefined;
++    sections.push({ category: span.kind, text: recorded.slice(end, span.end), source: span.source });
++    end = span.end;
++  }
++  if (end !== recorded.length) return undefined;
++  return blocks.flatMap(text => text === recorded ? sections : [{ category: "system_prompt", text }]);
++}
++
++/** Only tools whose exact definition is present on the wire count. A lookup name is not a schema. */
++function toolBreakdown(analysis: Extract<Analysis, { ok: true }>, start: SessionEvent | undefined, mcp: Map<string, string>) {
++  const sent = analysis.body?.tools;
++  if (mcp.size === 0 || !Array.isArray(sent) || !Array.isArray(start?.tools)) return undefined;
++  const definitions = new Map(start.tools.filter(isObject).map(tool => [tool.name, tool]));
++  const tools: (BreakdownText & { name?: string })[] = sent.map(tool => {
++    const value = withoutCacheMarks(tool);
++    const fn = value?.function ?? value;
++    const definition = definitions.get(fn?.name);
++    const server = mcp.get(fn?.name);
++    const schema = definition?.parameters;
++    // Anthropic sends only properties and required; OpenAI sends the schema as recorded.
++    const expected = analysis.wire === "anthropic-messages" && isObject(schema)
++      ? { type: "object", properties: schema.properties ?? {}, required: schema.required ?? [] } : schema;
++    const match = !!server && !!definition && definition.description === fn.description && isObject(expected) &&
++      JSON.stringify(fn.input_schema ?? fn.parameters) === JSON.stringify(expected);
++    return { category: match ? "mcp_definitions" : "tool_definitions", text: JSON.stringify(value), ...(match ? { source: server, name: fn.name as string } : {}) };
++  });
++  return tools.some(tool => tool.category === "mcp_definitions") ? tools : undefined;
++}
++
++/** Keep conversation text and non-MCP calls/results in their original categories. */
++function mcpConversation(
++  raw: Json, part: Pick<Part, "category">, slots: NonNullable<ExplainedMessage["tools"]>,
++  origin: (tool: (typeof slots)[number], reply: boolean) => string | undefined,
++  bySeq: Map<number, SessionEvent>, mcp: Map<string, string>, lookup: Set<unknown>,
++): BreakdownText[] | undefined {
++  const reply = part.category === "model_reply";
++  let slot = 0;
++  const attributed = (value: Json, isTool = false): BreakdownText[] => {
++    // Match by block position from the checked messages, not by provider IDs (Responses drops |item_id).
++    const matched = isTool ? slots[slot++] : undefined;
++    // A recorded mask sends a harness reference, not MCP content or lookup definitions.
++    const tool = matched?.masked ? undefined : matched;
++    const content = value?.content ?? value?.output;
++    const exact = typeof content === "string" ? content : Array.isArray(content) && content.length === 1 && TEXT_TYPES.has(content[0]?.type) ? content[0].text : undefined;
++    if (!reply && tool && typeof exact === "string") {
++      const definitions = lookupBreakdown(exact, bySeq.get(tool.seq), mcp, lookup);
++      if (definitions) return definitions;
++    }
++    const source = origin(tool, reply);
++    return [{ category: source ? (reply ? "mcp_call" : "mcp_result") : part.category, text: readable(withoutCacheMarks(value)), ...(source ? { source } : {}) }];
++  };
++  let pieces: BreakdownText[];
++  if (raw?.type === "function_call" || raw?.type === "function_call_output" || raw?.role === "tool") {
++    pieces = attributed(raw, true);
++  } else if (Array.isArray(raw?.tool_calls)) {
++    const { tool_calls, ...rest } = raw;
++    pieces = [ ...(rest.content || rest.reasoning_content ? attributed(rest) : []),
++      ...tool_calls.flatMap((call: Json) => attributed(call, true)) ];
++  } else if (Array.isArray(raw?.content)) {
++    pieces = raw.content.flatMap((block: Json) => attributed(block, block?.type === "tool_use" || block?.type === "tool_result"));
++  } else return undefined;
++  return pieces.some(section => section.source) ? pieces : undefined;
++}
++
++/** Attribute only schema-bearing matches in a verbatim, unmodified tool_search result. */
++function lookupBreakdown(text: string, event: SessionEvent | undefined, mcp: Map<string, string>, lookup: Set<unknown>): BreakdownText[] | undefined {
++  const message = event?.message;
++  if (!isObject(message) || message.toolName !== "tool_search" || event?.changedBy !== undefined ||
++      !Array.isArray(message.content) || message.content.length !== 1 || message.content[0]?.type !== "text" || message.content[0].text !== text) return undefined;
++  const info = message.details?.lookupDefinitions;
++  if (!isObject(info) || info.version !== 1 || !Array.isArray(info.definitions)) return undefined;
++  const sections: BreakdownText[] = [];
++  let end = 0;
++  let previousEnd = 0;
++  for (const def of info.definitions) {
++    if (!isObject(def) || !Number.isInteger(def.start) || !Number.isInteger(def.end) || def.start < previousEnd || def.end <= def.start || def.end > text.length) return undefined;
++    previousEnd = def.end;
++    const source = lookup.has(def.name) ? mcp.get(def.name) : undefined;
++    if (source && source === def.source) {
++      if (def.start > end) sections.push({ category: "tool_result", text: text.slice(end, def.start) });
++      sections.push({ category: "mcp_definitions", text: text.slice(def.start, def.end), source });
++      end = def.end;
++    }
++  }
++  if (!sections.length) return undefined;
++  if (end < text.length) sections.push({ category: "tool_result", text: text.slice(end) });
++  return sections;
++}
++
+ /**
+  * Request `index` (from 1) of a session, taken apart; undefined when the
+  * session sent no such request. The request is rebuilt from the record and
+@@ -788,7 +993,7 @@ export function inspectRequest(events: SessionEvent[], index: number): Inspectio
+   const before = beforePlace ? analyse(events, beforePlace) : undefined;
+   const previous = before?.ok ? before.parts : [];
+   // Which record events each message was rebuilt from (ADR-0013), for the parts' sources.
+-  const checked = checkMessages(events, index);
++  const checked = checkMessagesInBody(events, place.event.seq, analysis.body, hasMcp(provenanceOf(events.find(e => e.type === "session_start"))));
+   const handoff = handoffMessage(events);
+   const sourceOf = (item: number | undefined) => {
+     if (!checked.ok || item === undefined) return undefined;
+@@ -836,7 +1041,7 @@ export function inspectRequest(events: SessionEvent[], index: number): Inspectio
+     });
+     return calls.length > 0 ? calls : undefined;
+   };
+-  const parts: SplitPart[] = analysis.parts.map(({ item, ...part }) => {
++  const parts: SplitPart[] = withBreakdown(events, place.event.seq, analysis, checked).map(({ item, ...part }) => {
+     const old = previous[part.position];
+     const source = sourceOf(item);
+     const typed = typedOf(item);
+diff --git a/src/lookup.ts b/src/lookup.ts
+index a229540..caddd45 100644
+--- a/src/lookup.ts
++++ b/src/lookup.ts
+@@ -184,12 +184,19 @@ export function createLookup(
+       const { query } = args as { query: string };
+       const notes = await listLate();
+       const found = searchTools(query, hidden);
+-      const answer =
+-        found.length === 0
+-          ? `No tool matches "${query}". Behind tool_search:\n${catalogueText(hidden)}`
+-          : `${found.length === 1 ? "1 tool matches" : `${found.length} tools match`} "${query}". Call one with use_tool.\n\n${found.map(describeMatch).join("\n\n")}`;
+-      const text = notes.length > 0 ? `${answer}\n\n${notes.join("\n")}` : answer;
+-      return { content: [{ type: "text", text }], details: {} };
++      if (found.length === 0) {
++        const answer = `No tool matches "${query}". Behind tool_search:\n${catalogueText(hidden)}`;
++        return { content: [{ type: "text", text: notes.length > 0 ? answer + "\n\n" + notes.join("\n") : answer }], details: {} };
++      }
++      let text = `${found.length === 1 ? "1 tool matches" : `${found.length} tools match`} "${query}". Call one with use_tool.`;
++      const definitions = found.map(entry => {
++        text += "\n\n";
++        const start = text.length;
++        text += describeMatch(entry);
++        return { name: entry.tool.name, source: entry.source, start, end: text.length };
++      });
++      if (notes.length > 0) text += "\n\n" + notes.join("\n");
++      return { content: [{ type: "text", text }], details: { lookupDefinitions: { version: 1, definitions } } };
+     },
+   };
+ 
+diff --git a/src/prompt-provenance.ts b/src/prompt-provenance.ts
+new file mode 100644
+index 0000000..868f0a0
+--- /dev/null
++++ b/src/prompt-provenance.ts
+@@ -0,0 +1,14 @@
++/** UTF-16 offsets in session_start.systemPrompt, not offsets in the provider's JSON. */
++export type SystemSpan = {
++  start: number;
++  end: number;
++  kind: "base_instructions" | "instruction_file" | "skills_catalogue";
++  source: string;
++};
++
++export type PromptProvenance = {
++  version: 1;
++  system: SystemSpan[];
++  /** MCP bridge registrations, not a list of definitions sent. The Inspector checks the wire separately. */
++  mcp: { name: string; server: string }[];
++};
+diff --git a/src/prompts.ts b/src/prompts.ts
+index 30f9b05..a7ec4c7 100644
+--- a/src/prompts.ts
++++ b/src/prompts.ts
+@@ -1,3 +1,4 @@
++import type { SystemSpan } from "./prompt-provenance.ts";
+ import { existsSync, readFileSync, statSync } from "node:fs";
+ import { release, version } from "node:os";
+ import { dirname, join, parse, relative, resolve, sep } from "node:path";
+@@ -262,9 +263,11 @@ export function pinsOnly(cwd: string, memory: { recall: boolean; recallCount: nu
+ 
+ /** The text `{{instructions}}` stands for: each file headed by its path. */
+ export function instructionsText(files: InstructionFile[]): string {
+-  return files.map((file) => `# Instructions from ${file.path}\n\n${file.text}`).join("\n\n");
++  return files.map(instructionSection).join("\n\n");
+ }
+ 
++const instructionSection = (file: InstructionFile) => `# Instructions from ${file.path}\n\n${file.text}`;
++
+ // ------------------------------------------------------------- environment
+ 
+ /** The facts about a session that `SYSTEM.md`'s placeholders stand for. */
+@@ -336,7 +339,15 @@ const PLACEHOLDER = /\{\{([A-Za-z][A-Za-z0-9]*)\}\}/g;
+  * left out, so `- Git branch: {{gitBranch}}` disappears outside a repository.
+  */
+ export function fillPlaceholders(template: string, values: Readonly<Record<string, string>>, unknown?: (placeholder: string) => void): string {
++  return renderPlaceholders(template, values, unknown);
++}
++
++function renderPlaceholders(
++  template: string, values: Readonly<Record<string, string>>, unknown?: (placeholder: string) => void,
++  substitution?: (name: string, offset: number) => void,
++): string {
+   const lines: string[] = [];
++  let length = 0;
+   // A line left out between two blank lines takes one of them with it, so no double gap is left.
+   let gapOpen = false;
+   for (const line of template.split("\n")) {
+@@ -348,7 +359,9 @@ export function fillPlaceholders(template: string, values: Readonly<Record<strin
+     let known = 0;
+     let empty = 0;
+     let strangers = 0;
+-    const filled = line.replace(PLACEHOLDER, (whole, name: string) => {
++    let shift = 0;
++    const substitutions: { name: string; offset: number }[] = [];
++    const filled = line.replace(PLACEHOLDER, (whole, name: string, offset: number) => {
+       if (!Object.hasOwn(values, name)) {
+         strangers++;
+         unknown?.(whole);
+@@ -356,13 +369,18 @@ export function fillPlaceholders(template: string, values: Readonly<Record<strin
+       }
+       known++;
+       if (values[name] === "") empty++;
+-      return values[name]!;
++      const value = values[name]!;
++      if (value && substitution) substitutions.push({ name, offset: length + offset + shift });
++      shift += value.length - whole.length;
++      return value;
+     });
+     if (known > 0 && empty === known && strangers === 0) {
+       gapOpen = lines.length > 0 && lines.at(-1) === "";
+       continue;
+     }
++    for (const { name, offset } of substitutions) substitution?.(name, offset);
+     lines.push(filled);
++    length += filled.length + 1;
+   }
+   return lines.join("\n");
+ }
+@@ -391,6 +409,7 @@ function placeholderNotice(prompt: PromptText, names: readonly string[]): string
+ export type SessionPrompts = {
+   /** The system prompt as sent: `SYSTEM.md` filled, then each `APPEND_SYSTEM.md`. */
+   systemPrompt: string;
++  systemSpans: SystemSpan[];
+   /** `SYSTEM.md` as resolved, before its placeholders were filled. */
+   system: PromptText;
+   /** The `APPEND_SYSTEM.md` files added, user then project. */
+@@ -453,13 +472,39 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
+   // Only abbreviate a single local heading. Keep the full provenance in the record and custom templates.
+   const local = instructions.length === 1 && instructions[0]?.layer === "folder" && dirname(instructions[0].path) === resolve(cwd)
+     ? instructions[0] : undefined;
+-  const filled = [system, ...appendSystem].map((prompt) => {
+-    const fields = local && prompt === system && system.layer === "builtin"
+-      ? { ...values, instructions: relative(cwd, local.path) + "\n" + local.text }
+-      : values;
+-    return fillPlaceholders(prompt.text, fields).trimEnd();
+-  }).filter(Boolean);
+-  const systemPrompt = filled.join("\n\n");
++  // Track substitutions as they happen, rather than looking for their text afterwards.
++  const systemSpans: SystemSpan[] = [];
++  let systemPrompt = "";
++  for (const prompt of [system, ...appendSystem]) {
++    const abbreviated = local && prompt === system && system.layer === "builtin";
++    const sections = abbreviated ? [relative(cwd, local.path) + "\n" + local.text] : instructions.map(instructionSection);
++    const fields = abbreviated ? { ...values, instructions: sections[0]! } : values;
++    const spans: SystemSpan[] = [];
++    const baseSource = prompt.source === "builtin" ? prompt.name + ": builtin" : prompt.source;
++    const text = renderPlaceholders(prompt.text, fields, undefined, (name, offset) => {
++      if (name === "skills") spans.push({ start: offset, end: offset + fields.skills!.length, kind: "skills_catalogue", source: baseSource });
++      if (name === "instructions") sections.forEach((section, i) => {
++        spans.push({ start: offset, end: offset + section.length, kind: "instruction_file", source: instructions[i]!.path });
++        offset += section.length + 2;
++      });
++    }).trimEnd();
++    if (!text) continue;
++    const offset = systemPrompt.length;
++    const separator = systemPrompt ? "\n\n" : "";
++    systemPrompt += separator + text;
++    let end = offset;
++    const addBase = (until: number) => {
++      if (end < until) systemSpans.push({ start: end, end: until, kind: "base_instructions", source: baseSource });
++    };
++    for (const span of spans) {
++      if (span.start >= text.length) break;
++      const start = offset + separator.length + span.start;
++      addBase(start);
++      end = offset + separator.length + Math.min(span.end, text.length);
++      systemSpans.push({ ...span, start, end });
++    }
++    addBase(systemPrompt.length);
++  }
+   const toolDescriptions = Object.fromEntries(
+     Object.entries(tools).map(([tool, prompt]) => [tool, fillPlaceholders(prompt.text, { ...environment, catalogue: options.catalogue ?? "" }).trimEnd()]),
+   );
+@@ -479,5 +524,5 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
+     ...found.notices,
+   ].filter((notice): notice is string => notice !== undefined);
+ 
+-  return { systemPrompt, system, appendSystem, instructions, skills: found.skills, environment, tools, toolDescriptions, handoff, handoffRules, sources, projectFiles, notices };
++  return { systemPrompt, systemSpans, system, appendSystem, instructions, skills: found.skills, environment, tools, toolDescriptions, handoff, handoffRules, sources, projectFiles, notices };
+ }
+diff --git a/src/rebuild-check.ts b/src/rebuild-check.ts
+index 7c08780..41635a7 100644
+--- a/src/rebuild-check.ts
++++ b/src/rebuild-check.ts
+@@ -45,15 +45,17 @@ type Piece =
+   | { kind: "result"; text: string };
+ 
+ /** A piece of the record, with the event it came from. */
+-type RecordPiece = Piece & { seq: number; type: string };
++type RecordPiece = Piece & { seq: number; type: string; toolCallId?: string; masked?: true };
+ /** A piece of the request, with the position of its message among the request's messages (from 0, system messages not counted). */
+-type SentPiece = Piece & { message: number };
++type SentPiece = Piece & { message: number; toolSlot?: number };
+ 
+ /** One of the request's messages, with the record events it was rebuilt from (their `seq`), in order. */
+ export type ExplainedMessage = {
+   /** Position in the body's `messages` (or `input`) array, from 0, system messages included. */
+   position: number;
+   events: number[];
++  /** When requested, the matched record identity at each tool block/item, in wire order. `masked` means it sent a recorded reference instead. */
++  tools?: ({ seq: number; toolCallId: string; masked?: true } | undefined)[];
+ };
+ 
+ export type MessageCheck = { ok: true; messages: ExplainedMessage[] } | { ok: false; reason: string };
+@@ -103,7 +105,7 @@ const PI_PROVIDER: Record<string, string> = { anthropic: "anthropic", copilot: "
+ type Target = { provider: string; api: string; model: string } | undefined;
+ 
+ /** The record's message events before `seq`, as the pieces Pi sends for them to `target`. */
+-function recordPieces(events: readonly SessionEvent[], before: number, target: Target): RecordPiece[] {
++function recordPieces(events: readonly SessionEvent[], before: number, target: Target, alignTools: boolean): RecordPiece[] {
+   const pieces: RecordPiece[] = [];
+   // A masked result was sent as its one-line reference (ADR-0020): the masks recorded before this request.
+   const masks = masksInForce(events, before);
+@@ -151,7 +153,8 @@ function recordPieces(events: readonly SessionEvent[], before: number, target: T
+         else if (part?.type === "thinking" && typeof part.thinking === "string" && !blank(part.thinking)) {
+           own.push({ kind: sameModel ? "thinking" : "reply", text: part.thinking, ...at });
+         } else if (part?.type === "toolCall") {
+-          own.push({ kind: "call", name: String(part.name), arguments: argumentsOf(part.arguments ?? {}), ...at });
++          own.push({ kind: "call", name: String(part.name), arguments: argumentsOf(part.arguments ?? {}), ...at,
++            ...(alignTools && typeof part.id === "string" ? { toolCallId: part.id } : {}) });
+           pending.push({ id: String(part.id), seq: event.seq });
+         }
+       }
+@@ -165,7 +168,10 @@ function recordPieces(events: readonly SessionEvent[], before: number, target: T
+       }
+     } else if (event.type === "tool_result") {
+       answered.add(String(message.toolCallId));
+-      pieces.push({ kind: "result", text: masks.get(String(message.toolCallId)) ?? textOf(message.content), ...at });
++      const mask = masks.get(String(message.toolCallId));
++      pieces.push({ kind: "result", text: mask ?? textOf(message.content), ...at,
++        ...(alignTools && typeof message.toolCallId === "string"
++          ? { toolCallId: message.toolCallId, ...(mask !== undefined ? { masked: true } : {}) } : {}) });
+     }
+   }
+   settle();
+@@ -247,16 +253,29 @@ export function checkMessages(events: readonly SessionEvent[], index: number): M
+     return { ok: false, reason: "the request body is not JSON, so its messages cannot be checked" };
+   }
+ 
++  return checkMessagesInBody(events, request.seq, body);
++}
++
++/** Compare the messages of an already hash-verified body. */
++export function checkMessagesInBody(events: readonly SessionEvent[], before: number, body: unknown, alignTools = false): MessageCheck {
+   // The model in effect when the request was sent (ADR-0018).
+-  const inEffect = modelInEffect(events, request.seq);
++  const inEffect = modelInEffect(events, before);
+   const target = inEffect.provider && inEffect.wire && inEffect.model ? { provider: PI_PROVIDER[inEffect.provider] ?? inEffect.provider, api: inEffect.wire, model: inEffect.model } : undefined;
+-  const recorded = recordPieces(events, request.seq, target);
++  const recorded = recordPieces(events, before, target, alignTools);
+   const messages = sentMessages(body);
+-  const sent: SentPiece[] = messages.flatMap(({ item }, message) => piecesOfItem(item).map((piece) => ({ ...piece, message })));
+-  const explained = messages.map(({ position }) => ({ position, events: [] as number[] }));
++  const sent: SentPiece[] = messages.flatMap(({ item }, message) => {
++    let slot = 0;
++    return piecesOfItem(item).map(piece => ({ ...piece, message,
++      ...(alignTools && (piece.kind === "call" || piece.kind === "result") ? { toolSlot: slot++ } : {}),
++    }));
++  });
++  const explained: ExplainedMessage[] = messages.map(({ position }) => ({ position, events: [] }));
+   const explain = (piece: SentPiece, by: RecordPiece) => {
+-    const seqs = explained[piece.message]!.events;
+-    if (!seqs.includes(by.seq)) seqs.push(by.seq);
++    const item = explained[piece.message]!;
++    if (!item.events.includes(by.seq)) item.events.push(by.seq);
++    if (piece.toolSlot !== undefined && by.toolCallId !== undefined) {
++      (item.tools ??= [])[piece.toolSlot] = { seq: by.seq, toolCallId: by.toolCallId, ...(by.masked ? { masked: true } : {}) };
++    }
+   };
+   const name = (piece: RecordPiece) => `the record's ${piece.type} (seq ${piece.seq})`;
+   const where = (piece: SentPiece) => `request message ${piece.message + 1}`;
+diff --git a/src/runner.ts b/src/runner.ts
+index 9a5e47f..b729610 100644
+--- a/src/runner.ts
++++ b/src/runner.ts
+@@ -1,3 +1,4 @@
++import type { PromptProvenance } from "./prompt-provenance.ts";
+ import { fixedCharacters } from "./context/size.ts";
+ import { planMasks, planSummary } from "./context/strategy.ts";
+ import { recoverRun } from "./studio.ts";
+@@ -995,6 +996,13 @@ export class Session {
+         ...(options.role !== undefined ? { role: options.role } : {}),
+         systemPrompt: this.systemPrompt,
+         tools: toolDefinitions(this.tools),
++        promptProvenance: {
++          version: 1,
++          system: this.prompts!.systemSpans,
++          mcp: options.extensions.sources.some(source => source.name === "mcp" && source.layer === "builtin")
++            ? options.extensions.tools.filter(tool => tool.by === "mcp").map(tool => ({ name: tool.name, server: tool.source }))
++            : [],
++        } satisfies PromptProvenance,
+         // The tools behind the lookup (ADR-0014), so a continued session rebuilds the same lookup.
+         ...(this.hiddenNames.length > 0 ? { lookup: this.hiddenNames } : {}),
+         toolOutputCap: this.toolOutputCap,
+diff --git a/test/mcp-session.test.ts b/test/mcp-session.test.ts
+index b0cbcab..f7a9d05 100644
+--- a/test/mcp-session.test.ts
++++ b/test/mcp-session.test.ts
+@@ -1,3 +1,9 @@
++import { startFakeCodex, loginToFakeCodex } from "./fake-codex.ts";
++import { startFakeCopilot } from "./fake-copilot.ts";
++import { rebuildRequest, sha256 } from "../src/requests.ts";
++import { checkRecord } from "../src/rebuild-check.ts";
++import { contextReport } from "../src/context-report.ts";
++import { inspectRequest } from "../src/inspect.ts";
+ import { afterEach, beforeEach, expect, test } from "bun:test";
+ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+ import { join } from "node:path";
+@@ -91,10 +97,19 @@ test("search uses a matching catalogue without starting the server", async () =>
+   fake.script({ chunks: [], toolUse: { id: "toolu_s1", name: "tool_search", input: { query: "echo" } } }, { chunks: ["Found."] });
+   expect((await box.run(RUN, "find echo\n", env)).code).toBe(0);
+   expect(starts()).toEqual([]);
+-  const first = box.records()[0]! as any[];
++  const first = box.records()[0]!;
+   expect(start(first).lookup).toEqual(["mcp__fx__echo", "mcp__fx__note"]);
+   expect(searchDescription()).toContain("fx (2 tools): mcp__fx__echo, mcp__fx__note");
+   expect(results(first)[0].content[0].text).toContain("mcp__fx__echo (from fx)");
++  const before = inspectRequest(first, 1);
++  const after = inspectRequest(first, 2);
++  if (!before?.verified || !after?.verified) throw new Error("fixture payload must verify");
++  expect(before.parts.flatMap(p => p.breakdown ?? []).some(p => p.category === "mcp_definitions")).toBe(false);
++  const sent = after.parts.flatMap(p => p.breakdown ?? []).filter(p => p.category === "mcp_definitions");
++  expect(sent).toHaveLength(1);
++  expect(sent[0]?.source).toBe("fx");
++  expect(sent[0]?.text).toBe("mcp__fx__echo (from fx)\nSay the text back (the fixture MCP server).\nArguments (JSON schema): " + JSON.stringify(FIXTURE_TOOLS[0]!.inputSchema));
++  expect(contextReport(first).turns[0]).toMatchObject({ categories: { mcp_definitions: sent[0]!.estimatedTokens } });
+ }, 30_000);
+ 
+ test("search does not activate a server with a missing or stale catalogue", async () => {
+@@ -122,7 +137,7 @@ test("use_tool starts the server once: both tools ask even when a server claims
+   fake.script(
+     { chunks: [], toolUse: { id: "toolu_e", name: "use_tool", input: { name: "mcp__fx__echo", arguments: { text: "hi" } } } },
+     { chunks: [], toolUse: { id: "toolu_n", name: "use_tool", input: { name: "mcp__fx__note", arguments: { text: "remember" } } } },
+-    { chunks: ["Done."] },
++    { chunks: ["Done."], usage: { input: 3600, output: 5 } },
+   );
+   const result = await box.run(RUN, "echo and note\ny\ny\n", env);
+   expect(result.code).toBe(0);
+@@ -139,6 +154,11 @@ test("use_tool starts the server once: both tools ask even when a server claims
+     [false, "noted"],
+   ]);
+   expect(readFileSync(notes, "utf8")).toBe("remember\n");
++  const context = contextReport(events).turns[0];
++  if (context?.request == null) throw new Error("fixture request must verify");
++  expect(context.categories.mcp_call).toBeGreaterThan(0);
++  expect(context.categories.mcp_result).toBeGreaterThan(0);
++  expect(context.categories.mcp_definitions).toBeUndefined();
+   const started = starts();
+   expect(started).toHaveLength(1);
+   // Stopped when the session ended.
+@@ -155,6 +175,55 @@ test("use_tool starts the server once: both tools ask even when a server claims
+   expect(alive).toBe(false);
+ }, 30_000);
+ 
++test("a recorded mask moves only the replaced MCP result into generic tool results", async () => {
++  const entry = stdioEntry();
++  seedCatalogue("fx", entry);
++  userMcp({ fx: entry });
++  writeJson(join(box.home, "config.json"), { contextCap: 1, masking: { on: true, contextShare: 0.05, keep: 1 } });
++  writeJson(join(box.work, ".quartermaster", "permissions.json"), { rules: [{ tool: "mcp__fx__echo" }] });
++  // Large enough to clear the 5% minimum saving on Sonnet; the newest result stays whole.
++  const long = "large fixture output\n".repeat(3000).trimEnd();
++  const echo = (id: string, text: string) => ({ toolUse: { id, name: "use_tool", input: { name: "mcp__fx__echo", arguments: { text } } } });
++  fake.script(
++    { chunks: [], ...echo("toolu_old", long) },
++    { chunks: ["First."], usage: { input: 30_000, output: 5 } },
++    { chunks: [], ...echo("toolu_new", "keep me") },
++    { chunks: ["Done."], usage: { input: 20_000, cacheRead: 600, output: 5 } },
++  );
++  expect((await box.run([...RUN, "--tool-output-cap", "100000"], "echo long\necho short\n", env)).code).toBe(0);
++  const events = box.records()[0]!;
++  expect(events.filter(e => e.type === "context_masked").map(e => e.toolCallIds)).toEqual([["toolu_old"]]);
++  expect(results(events)[0]).toMatchObject({ content: [{ type: "text", text: `echo: ${long}` }], details: { server: "fx" } });
++  expect(checkRecord(events)).toEqual([]);
++
++  const before = inspectRequest(events, 2);
++  const after = inspectRequest(events, 4);
++  const rebuilt = rebuildRequest(events, 4);
++  if (!before?.verified || !after?.verified || !rebuilt.ok) throw new Error("fixture requests must verify");
++  const wire = fake.requests[3]!;
++  expect(rebuilt.bytes).toEqual(wire.bytes);
++  expect(after.hash).toBe(sha256(wire.bytes));
++  const content = wire.json.messages.flatMap((m: any) => m.content)
++    .find((p: any) => p?.type === "tool_result" && p.tool_use_id === "toolu_old").content;
++  const placeholder = typeof content === "string" ? content : content[0].text;
++  expect(placeholder).toMatch(/^\[Output of .* not resent: .*\]$/);
++
++  const original = before.parts.find(p => p.category === "tool_result")!;
++  expect(original.breakdown?.[0]).toMatchObject({ category: "mcp_result", source: "fx", text: `echo: ${long}` });
++  const [masked, whole] = after.parts.filter(p => p.category === "tool_result");
++  expect(masked!.text).toBe(placeholder);
++  expect(masked!.breakdown).toBeUndefined();
++  expect(whole!.breakdown).toEqual([expect.objectContaining({ category: "mcp_result", source: "fx", text: "echo: keep me",
++    estimatedTokens: whole!.estimatedTokens, cachedTokens: whole!.cachedTokens })]);
++
++  const [first, last] = contextReport(events).turns;
++  if (first?.request == null || last?.request == null) throw new Error("fixture context must be available");
++  expect(first).toMatchObject({ request: 2, total: 30_000, categories: { tool_result: 0, mcp_result: original.estimatedTokens } });
++  expect(last).toMatchObject({ request: 4, total: 20_600, categories: { tool_result: masked!.estimatedTokens, mcp_result: whole!.estimatedTokens } });
++  expect(Object.values(last.categories).reduce((sum, n) => sum + n, 0)).toBe(after.split.total);
++  expect(after.split.total).toBe(20_600);
++}, 30_000);
++
+ test("an always-allow rule for an MCP tool lets its use_tool call through", async () => {
+   const entry = stdioEntry();
+   seedCatalogue("fx", entry);
+@@ -210,6 +279,9 @@ test("a broken server gives a tool error naming it and its stderr, and the turn
+   expect(error.isError).toBe(true);
+   expect(error.content[0].text).toContain('The MCP server "broken" could not start');
+   expect(error.content[0].text).toContain("fixture: the database is locked");
++  const inspected = inspectRequest(events, 2);
++  if (!inspected?.verified) throw new Error("fixture request must verify");
++  expect(inspected.parts.find(p => p.category === "tool_result")?.breakdown).toBeUndefined();
+   expect(events.filter((e) => e.type === "assistant_message")).toHaveLength(2);
+   expect(events.find((e) => e.type === "turn_end" || e.type === "turn_usage")).toBeDefined();
+ }, 30_000);
+@@ -263,3 +335,78 @@ test("a project mcp.json is a project file, and its entry replaces the user's",
+   expect(starts()).toEqual([]);
+   expect(start(box.records()[0]! as any[]).projectFiles).toContain(".quartermaster/mcp.json");
+ }, 30_000);
++
++
++test("a resident MCP definition is separated only when it matches the recorded wire schema", async () => {
++  const entry = stdioEntry();
++  seedCatalogue("fx", entry);
++  userMcp({ fx: entry });
++  writeJson(join(box.home, "config.json"), { tools: { core: ["mcp__fx__echo"] } });
++  fake.script({ chunks: ["Done."] });
++  expect((await box.run(RUN, "hello\n", env)).code).toBe(0);
++  expect(starts()).toEqual([]);
++  const events = box.records()[0]!;
++  const inspected = inspectRequest(events, 1);
++  if (!inspected?.verified) throw new Error("fixture request must verify");
++  const parts = inspected.parts.find(part => part.category === "tool_definitions")?.breakdown;
++  const exact = fake.requests[0]!.json.tools.find((tool: any) => tool.name === "mcp__fx__echo");
++  expect(exact).toBeDefined();
++  const mcp = parts?.filter(p => p.category === "mcp_definitions");
++  expect(mcp).toHaveLength(1);
++  expect(mcp?.[0]?.source).toBe("fx");
++  delete exact.cache_control;
++  expect(JSON.parse(mcp![0]!.text)).toEqual(exact);
++  expect(contextReport(events).turns[0]).toMatchObject({ categories: { mcp_definitions: mcp![0]!.estimatedTokens } });
++}, 30_000);
++
++for (const provider of ["codex", "copilot"] as const) {
++  test(`${provider}: MCP calls and bridge results survive the provider wire, but local denial stays generic`, async () => {
++    const remote = provider === "codex" ? startFakeCodex() : startFakeCopilot();
++    try {
++      const entry = stdioEntry();
++      seedCatalogue("fx", entry);
++      userMcp({ fx: entry });
++      remote.chat.script(
++        { chunks: [], toolUse: { id: "call_allowed", name: "use_tool", input: { name: "mcp__fx__echo", arguments: { text: "hi" } } } },
++        { chunks: [], toolUse: { id: "call_denied", name: "use_tool", input: { name: "mcp__fx__note", arguments: { text: "do not write" } } } },
++        { chunks: ["Done."], usage: { input: 4000, cacheRead: 600, output: 5 } },
++      );
++      const login = provider === "codex" ? await loginToFakeCodex(box, remote as ReturnType<typeof startFakeCodex>) : await box.run(["login", "copilot"], "", remote.env);
++      expect(login.code).toBe(0);
++      expect((await box.run(["run", "--provider", provider, "--model", provider === "codex" ? "gpt-5.4" : "gpt-4.1"], "echo and note\ny\nn\n", remote.env)).code).toBe(0);
++      expect(existsSync(notes)).toBe(false);
++      const events = box.records()[0]!;
++      expect(results(events).map(result => result.content[0].text)).toEqual(["echo: hi", expect.stringContaining("denied by user")]);
++      if (provider === "codex") {
++        expect(results(events)[0].toolCallId).toStartWith("call_allowed|");
++        expect(remote.chat.requests[2]!.json.input.filter((item: any) => item.type === "function_call_output").map((item: any) => item.call_id)).toEqual(["call_allowed", "call_denied"]);
++      }
++      const inspection = inspectRequest(events, 3);
++      const rebuilt = rebuildRequest(events, 3);
++      if (!inspection?.verified || !rebuilt.ok) throw new Error("fixture request must verify");
++      expect(rebuilt.bytes).toEqual(remote.chat.requests[2]!.bytes);
++      const calls = inspection.parts.flatMap(p => p.breakdown ?? []).filter(p => p.category === "mcp_call");
++      expect(calls.map(p => p.source)).toEqual(["fx", "fx"]);
++      const toolResults = inspection.parts.filter(p => p.category === "tool_result");
++      expect(toolResults[0]?.breakdown?.[0]).toMatchObject({ category: "mcp_result", source: "fx", text: "echo: hi" });
++      expect(toolResults[1]?.breakdown).toBeUndefined();
++      const turn = contextReport(events).turns[0];
++      if (turn?.request == null) throw new Error("fixture context must be available");
++      expect(turn.categories.mcp_result).toBe(toolResults[0]!.estimatedTokens);
++      expect(turn.categories.tool_result).toBe(toolResults[1]!.estimatedTokens);
++      expect(Object.values(turn.categories).reduce((sum, n) => sum + n, 0)).toBe(inspection.split.total);
++      expect(toolResults[0]!.breakdown![0]!.cachedTokens).toBe(toolResults[0]!.cachedTokens);
++      const legacy = inspectRequest(events.map(e => e.type === "session_start" ? { ...e, promptProvenance: undefined } : e), 3);
++      if (!legacy?.verified) throw new Error("metadata must not affect verification");
++      expect(legacy.hash).toBe(inspection.hash);
++      expect(legacy.cache).toEqual(inspection.cache);
++      expect(legacy.parts.every(p => p.breakdown === undefined)).toBe(true);
++      const noOrigin = inspectRequest(events.map(e => e.type === "tool_result"
++        ? { ...e, message: { ...e.message as object, details: undefined } } : e), 3);
++      if (!noOrigin?.verified) throw new Error("result details must not affect verification");
++      expect(noOrigin.parts.filter(p => p.category === "tool_result").every(p => p.breakdown === undefined)).toBe(true);
++    } finally {
++      await remote.stop();
++    }
++  }, 30_000);
++}
+diff --git a/test/serve-context.test.ts b/test/serve-context.test.ts
+index 271ce9e..28db279 100644
+--- a/test/serve-context.test.ts
++++ b/test/serve-context.test.ts
+@@ -1,3 +1,5 @@
++import { inspectRequest } from "../src/inspect.ts";
++import { rebuildRequest, sha256 } from "../src/requests.ts";
+ import { contextReport } from "../src/context-report.ts";
+ import { afterEach, beforeEach, expect, test } from "bun:test";
+ import { mkdirSync, writeFileSync } from "node:fs";
+@@ -64,9 +66,10 @@ test("a turn's context is split by category, adding up to the reported total of
+   const [turn] = report.turns;
+   // The turn's last successful request is the second; its reported input total is 300 + 2000 + 100.
+   expect(turn).toMatchObject({ turn: 1, request: 2, total: 2400, basis: "reported", countedLocally: false });
+-  expect(Object.keys(turn.categories)).toEqual(["system_prompt", "tool_definitions", "user_message", "model_reply", "tool_result"]);
++  expect(turn.categories.system_prompt).toBe(0);
++  expect(turn.categories.base_instructions).toBeGreaterThan(0);
+   expect(sum(turn.categories)).toBe(2400);
+-  for (const tokens of Object.values(turn.categories)) expect(tokens).toBeGreaterThan(0);
++  for (const category of ["tool_definitions", "user_message", "model_reply", "tool_result"]) expect(turn.categories[category]).toBeGreaterThan(0);
+   expect(turn.share).toBeCloseTo(2400 / 200000, 9);
+   const events = box.records()[0]!;
+   const switched = contextReport([...events, { ...events.at(-1)!, seq: events.at(-1)!.seq + 1,
+@@ -201,3 +204,57 @@ test("the context limit the provider stated at session start wins over the price
+     await copilot.stop();
+   }
+ }, 30_000);
++
++test("Inspector and Context Usage separate the instructions and skills actually rendered by a custom prompt", async () => {
++  const prompts = join(box.work, ".quartermaster", "prompts");
++  mkdirSync(prompts, { recursive: true });
++  writeFileSync(join(prompts, "SYSTEM.md"), "Base: {{instructions}} / {{instructions}}\n\n{{skills}}\nBranch: {{gitBranch}}\nUnknown: {{custom}}\n");
++  writeFileSync(join(box.work, "CLAUDE.md"), "Project rules with {{skills}} left literal.");
++  writeFileSync(join(box.home, "AGENTS.md"), "Personal rules.");
++  writeFileSync(join(box.home, "APPEND_SYSTEM.md"), "Added: {{skills}}!");
++  const skill = join(box.home, "skills", "diagnosing-bugs");
++  mkdirSync(skill, { recursive: true });
++  writeFileSync(join(skill, "SKILL.md"), "---\nname: diagnosing-bugs\ndescription: Diagnose a fixture bug.\n---\nFixture skill body.\n");
++  fake.script({ chunks: ["Done."], usage: { input: 3000, output: 5, cacheRead: 600 } });
++  const id = await session(SONNET, "/diagnosing-bugs fixture\n");
++  core = await serve(box);
++  const inspected = await core.json(`/api/sessions/${id}/requests/1`);
++  const report = await core.json(`/api/sessions/${id}/context`);
++  expect(inspected.verified).toBe(true);
++  for (const category of ["instruction_file", "skills_catalogue", "invoked_skill"]) expect(report.turns[0].categories[category]).toBeGreaterThan(0);
++  const events = box.records()[0]!;
++  const payload = fake.requests[0]!;
++  const payloadSystem = payload.json.system[0].text;
++  const rebuilt = rebuildRequest(events, 1);
++  if (!rebuilt.ok) throw new Error(rebuilt.reason);
++  expect(rebuilt.bytes).toEqual(payload.bytes);
++  expect(inspected.hash).toBe(sha256(payload.bytes));
++  const system = inspected.parts.find((p: any) => p.category === "system_prompt");
++  expect(system.breakdown.map((part: any) => part.text).join("")).toBe(payloadSystem);
++  expect(payloadSystem).not.toContain("Branch:");
++  expect(payloadSystem).toContain("Unknown: {{custom}}");
++  expect(payloadSystem).toContain("Added:");
++  expect(system.breakdown.filter((part: any) => part.category === "instruction_file").map((part: any) => part.source)).toEqual([
++    join(box.home, "AGENTS.md"), join(box.work, "CLAUDE.md"), join(box.home, "AGENTS.md"), join(box.work, "CLAUDE.md"),
++  ]);
++  expect(system.breakdown.filter((part: any) => part.category === "skills_catalogue")).toHaveLength(2);
++  const tally: Record<string, number> = {};
++  for (const part of inspected.parts) {
++    const sections = part.breakdown ?? [part];
++    expect(sections.reduce((sum: number, section: any) => sum + section.estimatedTokens, 0)).toBe(part.estimatedTokens);
++    expect(sections.reduce((sum: number, section: any) => sum + section.cachedTokens, 0)).toBe(part.cachedTokens);
++    for (const section of sections) tally[section.category] = (tally[section.category] ?? 0) + section.estimatedTokens;
++  }
++  for (const [key, value] of Object.entries(tally)) expect(report.turns[0].categories[key]).toBe(value);
++
++  // A historical record or a future metadata version is not re-attributed from files on disk.
++  for (const promptProvenance of [undefined, { version: 999 }, { version: 1, system: [{ start: 0, end: 2 }] }]) {
++    const historical = events.map(e => e.type === "session_start" ? { ...e, promptProvenance } : e);
++    const other = inspectRequest(historical, 1);
++    if (!other?.verified) throw new Error("attribution must not affect verification");
++    expect(other.parts.find(p => p.category === "system_prompt")?.breakdown).toBeUndefined();
++    expect(other.parts[system.position]?.estimatedTokens).toBe(system.estimatedTokens);
++    expect(other.cache).toEqual(inspected.cache);
++  }
++  expect(sum(report.turns[0].categories)).toBe(3600);
++}, 30_000);
+diff --git a/test/ui.test.ts b/test/ui.test.ts
+index 48f7d48..5bb1f31 100644
+--- a/test/ui.test.ts
++++ b/test/ui.test.ts
+@@ -146,7 +146,7 @@ test("the inspector opens on a request from the session's request list, with its
+   const request = page.locator("#requests tbody tr", { hasText: "2" }).last();
+   await request.getByRole("link").click();
+ 
+-  const parts = page.locator("#parts tbody tr");
++  const parts = page.locator("#parts tbody tr:not(.part-breakdown)");
+   await parts.first().waitFor();
+   expect(await parts.count()).toBe(5);
+   expect(await page.locator("#parts").textContent()).toContain("tool result · Read notes.txt");
+@@ -178,6 +178,9 @@ test("the inspector's system-prompt part names its prompt file and each instruct
+   await page.locator("#requests tbody tr").first().getByRole("link").click();
+   const parts = page.locator("#parts tbody tr");
+ 
++  const sections = page.locator("#parts .part-breakdown");
++  await sections.getByText("Base instructions", { exact: false }).first().waitFor({ state: "visible" });
++  expect(await sections.filter({ hasText: "AGENTS.md" }).textContent()).toContain(join(box.work, "AGENTS.md"));
+   await parts.filter({ hasText: "system prompt" }).getByRole("link").click();
+   await page.locator("#part").getByText("Use tabs.").waitFor();
+   expect(await page.locator("#part").textContent()).toContain("JSON characters");
+@@ -206,7 +209,7 @@ test("the inspector shows a part the cache ended inside as partly cached, with i
+   await page.locator(".archive-requests > summary").click();
+   await page.locator("#requests tbody tr", { hasText: "2" }).last().getByRole("link").click();
+ 
+-  const row = page.locator("#parts tbody tr").nth(2);
++  const row = page.locator("#parts tbody tr:not(.part-breakdown)").nth(2);
+   await row.waitFor();
+   const cached = message.cachedTokens.toLocaleString("en-US");
+   expect(await row.textContent()).toContain(`partly, ≈ ${cached}`);
+@@ -399,6 +402,8 @@ test("a past session's context usage report: per-turn table and bars by category
+   expect(await turn.locator(".context").getAttribute("title")).toContain("2,000 tokens sent by request 2");
+   expect(await turn.textContent()).toContain("read the notes");
+   expect(await page.locator(".legend").textContent()).toContain("tool results");
++  expect(await page.locator(".legend").textContent()).toContain("Base instructions");
++  expect(await page.locator(".legend").textContent()).not.toContain("system prompt (unattributed)");
+   // The latest context large, and one bar per turn.
+   expect(await page.locator("#context-now .context-bar.big").count()).toBe(1);
+   expect(await page.locator("#context-now").textContent()).toContain("Context now: 2k of 200k (1.0%)");
+diff --git a/ui/style.css b/ui/style.css
+index 5c87b45..9c83b66 100644
+--- a/ui/style.css
++++ b/ui/style.css
+@@ -1756,3 +1756,11 @@ button.open-external:hover {background:var(--accent-soft)}
+ #sidebar .pinned-sessions a { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+ #sidebar .sidebar-rename { max-width:min(24rem,90vw); }
+ #sidebar .sidebar-rename input { width:100%; box-sizing:border-box; }
++.part-breakdown .part-name { padding-left: var(--s-4); font-size: var(--text-sm); }
++.base_instructions { background: var(--cat-1); }
++.instruction_file { background: color-mix(in srgb, var(--cat-1) 70%, var(--cat-4)); }
++.skills_catalogue { background: color-mix(in srgb, var(--cat-1) 50%, var(--cat-3)); }
++.invoked_skill { background: color-mix(in srgb, var(--cat-3) 60%, var(--cat-1)); }
++.mcp_definitions { background: color-mix(in srgb, var(--cat-2) 60%, var(--cat-4)); }
++.mcp_call { background: color-mix(in srgb, var(--cat-4) 60%, var(--cat-2)); }
++.mcp_result { background: color-mix(in srgb, var(--cat-5) 60%, var(--cat-2)); }
+diff --git a/ui/views/inspector.tsx b/ui/views/inspector.tsx
+index a4db0d8..7fc9e23 100644
+--- a/ui/views/inspector.tsx
++++ b/ui/views/inspector.tsx
+@@ -19,6 +19,13 @@ export type RequestList = { requests: any[]; turns: { turn: number; message: str
+ 
+ const PART_LABELS: Record<string, string> = {
+   system_prompt: "system prompt",
++  base_instructions: "Base instructions",
++  instruction_file: "Instruction files",
++  skills_catalogue: "Skills catalogue",
++  invoked_skill: "Invoked skill (sent expansion)",
++  mcp_definitions: "MCP tool definitions",
++  mcp_call: "MCP calls",
++  mcp_result: "MCP results",
+   tool_definitions: "tool definitions",
+   user_message: "user message",
+   model_reply: "model reply",
+@@ -464,7 +471,7 @@ export function InspectorView({ id, r, embedded = false }: { id: string; r: any;
+         {cacheLine(r.cache, r.parts)}
+       </p>
+       <table id="parts">
+-        <caption>{r.split.label}. {r.split.basis === "reported" && `Shares divide ${count(total)} reported tokens. Local estimates stay stable for unchanged content.`}</caption>
++        <caption>{r.split.label}. {r.split.basis === "reported" && `Shares divide ${count(total)} reported tokens. Local estimates stay stable for unchanged content.`} {r.parts.some((p: any) => p.breakdown) && "Indented rows divide the parent estimate; they are not additional tokens."}</caption>
+         <thead>
+           <tr>
+             <th class="num">#</th>
+@@ -483,6 +490,7 @@ export function InspectorView({ id, r, embedded = false }: { id: string; r: any;
+                 <td class="part-name">
+                   <Link action={() => setPart(part === p.position ? undefined : p.position)}>
+                     <PartName p={p} />
++                    {p.category === "system_prompt" && !p.breakdown && " (unattributed)"}
+                   </Link>
+                   {p.change !== "same" && <span class="tag" title={p.change === "new" ? "No previous part at this position" : "Content differs from the previous request"}>{p.change}</span>}
+                   {/* A message part an extension, a skill or memory put there is labelled with its source (ADR-0013). */}
+@@ -494,7 +502,19 @@ export function InspectorView({ id, r, embedded = false }: { id: string; r: any;
+                 <td>{p.cached ? "cached" : p.partlyCached ? `partly, ≈ ${count(p.cachedTokens)}` : ""}</td>
+               </tr>
+             );
+-            if (part !== p.position || !shown) return [row];
++            const sections = p.breakdown?.map((section: any) => (
++              <tr class="part-breakdown">
++                <td />
++                <td colSpan={2} class="part-name">
++                  {section.category === "instruction_file" ? section.source.split(/[\\/]/).at(-1) : partLabel(section.category)}
++                  {section.source && <span class="source" title={section.source}>{" \u00B7 " + section.source}</span>}
++                </td>
++                <td class="num">{count(section.estimatedTokens)}</td>
++                <td class="num">{total > 0 ? percent(section.estimatedTokens / total) : "-"}</td>
++                <td>{section.cached ? "cached" : section.partlyCached ? "partly, \u2248 " + count(section.cachedTokens) : ""}</td>
++              </tr>
++            )) ?? [];
++            if (part !== p.position || !shown) return [row, ...sections];
+             // The part in full, under its own row.
+             return [
+               row,
+@@ -510,11 +530,14 @@ export function InspectorView({ id, r, embedded = false }: { id: string; r: any;
+                         {` · ${count(shown.characters)} JSON characters · `}<code title={shown.hash}>{shown.hash.replace(/^sha256:/, "").slice(0, 12)}</code>
+                       </p>
+                     )}
++                    {r.promptSources && (shown.category === "system_prompt" || shown.category === "tool_definitions") &&
++                      <p class="muted">Files recorded at session start (not necessarily sent in this part).</p>}
+                     <Sources category={shown.category} sources={r.promptSources} />
+                     <pre>{shown.text}</pre>
+                   </div>
+                 </td>
+               </tr>,
++              ...sections,
+             ];
+           })}
+         </tbody>
+diff --git a/ui/views/usage.tsx b/ui/views/usage.tsx
+index 7fff073..29cc1d8 100644
+--- a/ui/views/usage.tsx
++++ b/ui/views/usage.tsx
+@@ -16,11 +16,18 @@ import { hasTree, TreeTotal } from "../components/tree-total.tsx";
+ import { totalWords } from "../state/working-line.ts";
+ 
+ const CATEGORIES: [key: string, label: string][] = [
+-  ["system_prompt", "system prompt"],
++  ["base_instructions", partLabel("base_instructions")],
++  ["instruction_file", partLabel("instruction_file")],
++  ["skills_catalogue", partLabel("skills_catalogue")],
++  ["system_prompt", "system prompt (unattributed)"],
+   ["tool_definitions", "tool definitions"],
++  ["mcp_definitions", partLabel("mcp_definitions")],
+   ["user_message", "user messages"],
++  ["invoked_skill", partLabel("invoked_skill")],
+   ["model_reply", "model replies"],
++  ["mcp_call", partLabel("mcp_call")],
+   ["tool_result", "tool results"],
++  ["mcp_result", partLabel("mcp_result")],
+ ];
+ 
+ const LIMIT_SOURCES: Record<string, string> = { session_start: "the provider", model_changed: "the model switch", price_table: "the price table" };
+@@ -73,7 +80,7 @@ function ContextNow({ turn, limit }: { turn: any; limit: number | null }) {
+       <p class="made-of muted">Context breakdown · estimated</p>
+       <Bar turn={turn} scale={total} big />
+       <ul class="legend">
+-        {CATEGORIES.map(([key, label]) => (
++        {CATEGORIES.filter(([key]) => key === "system_prompt" ? turn.categories[key] > 0 : turn.categories[key] !== undefined).map(([key, label]) => (
+           <li>
+             <span class={`swatch ${key}`} />
+             {` ${label} `}

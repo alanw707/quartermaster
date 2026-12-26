@@ -1,0 +1,10 @@
+bun test v1.4.5 (a7733435c)
+
+test\ui-composer.test.ts:
+(pass) a screenshot alone protects a draft and a new session offers all three work modes [2947.45ms]
+
+ 1 pass
+ 18 filtered out
+ 0 fail
+ 3 expect() calls
+Ran 1 test across 1 file. [4.32s]

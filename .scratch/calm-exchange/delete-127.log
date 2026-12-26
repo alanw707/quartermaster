@@ -1,0 +1,22 @@
+bun test v1.4.5 (a7733435c)
+
+test\127-local.test.ts:
+row session-item ended current button {
+  x: 245,
+  y: 237.9375,
+  width: 28,
+  height: 24,
+}
+modal {
+  x: 423,
+  y: 206.984375,
+  width: 434,
+  height: 312.03125,
+} worker 1
+(pass) probe127 [4802.92ms]
+
+ 1 pass
+ 7 filtered out
+ 0 fail
+ 3 expect() calls
+Ran 1 test across 1 file. [6.21s]

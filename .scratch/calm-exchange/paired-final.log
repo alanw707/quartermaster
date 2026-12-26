@@ -1,0 +1,49 @@
+bun test v1.4.5 (a7733435c)
+
+test\paired-local.test.ts:
+default [
+  [ "completed", 1486 ], [ "completed", 1486 ], [ "completed", 1486 ]
+]
+compact [
+  [ "completed", 104 ], [ "completed", 104 ], [ "completed", 104 ]
+]
+{
+  currency: "anthropic/USD",
+  paid: false,
+  baseline: {
+    verified: 3,
+    attempts: 3,
+    workers: 0,
+    retries: 0,
+    durationMs: 8649,
+    input: 1200,
+    cached: 0,
+    output: 210,
+    spend: 0.006749999999999999,
+    outputPerVerified: 70,
+    costPerVerified: 0.00225,
+  },
+  candidate: {
+    verified: 3,
+    attempts: 3,
+    workers: 0,
+    retries: 0,
+    durationMs: 7105,
+    input: 1200,
+    cached: 0,
+    output: 210,
+    spend: 0.006749999999999999,
+    outputPerVerified: 70,
+    costPerVerified: 0.00225,
+  },
+  outputReduction: 0,
+  regressions: [ "Cost per verified task did not fall", "Output reduction below target" ],
+  pass: false,
+}
+(pass) paired local arm pilot [16781.79ms]
+
+ 1 pass
+ 8 filtered out
+ 0 fail
+ 4 expect() calls
+Ran 1 test across 1 file. [17.30s]

@@ -1,0 +1,22 @@
+
+test('probe127', async () => {
+  const root=await pastSession();
+  for(let i=0;i<127;i++) seed('worker-'+i,box.work,childOf(root));
+  page.on('pageerror',e=>console.log('error',e.message));
+  page.on('response',r=>{if(r.status()>=400)console.log('HTTP',r.status(),new URL(r.url()).pathname)});
+  await open();
+  const item=page.locator(`#sidebar [data-session="${root}"]`);
+  await item.locator('a').click();
+  await page.locator(`h2[data-conversation="${root}"]`).waitFor({timeout:6000});
+  await item.hover();
+  const button=item.locator('.delete-session');
+  console.log('row',await item.getAttribute('class'),'button',await button.boundingBox());
+  await button.click({timeout:2500});
+  const modal=page.getByRole('dialog',{name:'Delete session?'});
+  await modal.waitFor({timeout:3000});
+  console.log('modal',await modal.boundingBox(),'worker',await modal.getByRole('checkbox').count());
+  await modal.getByRole('button',{name:'Delete',exact:true}).click({timeout:3000});
+  await item.waitFor({state:'detached',timeout:5000});
+  expect(inTrash(root)).toBe(true);
+  expect(inTrash('worker-0')).toBe(false);
+},30000);

@@ -1,0 +1,41 @@
+bun test v1.4.5 (a7733435c)
+
+test\127-local.test.ts:
+error Cannot read properties of undefined (reading 'value')
+328 |   const button=item.locator('.delete-session');
+329 |   const b=(await button.boundingBox())!;
+330 |   await page.mouse.move(b.x+b.width/2,b.y+b.height/2);
+331 |   await page.mouse.down();await page.waitForTimeout(90);await page.mouse.up();
+332 |   const modal=page.getByRole('dialog',{name:'Delete session?'});
+333 |   await modal.waitFor({timeout:3000});
+                    ^
+TimeoutError: waitFor: Timeout 3000ms exceeded.
+Call log:
+  - waiting for getByRole('dialog', { name: 'Delete session?' }) to be visible
+
+  log: [ "  - waiting for getByRole('dialog', { name: 'Delete session?' }) to be visible" ],
+
+      at C:\Users\alanw\.quartermaster\worktrees\quartermaster-473450\.scratch\calm-exchange\delete-click\test\127-local.test.ts:333:15
+(fail) probe127 live false [7121.47ms]
+error Cannot read properties of undefined (reading 'value')
+328 |   const button=item.locator('.delete-session');
+329 |   const b=(await button.boundingBox())!;
+330 |   await page.mouse.move(b.x+b.width/2,b.y+b.height/2);
+331 |   await page.mouse.down();await page.waitForTimeout(90);await page.mouse.up();
+332 |   const modal=page.getByRole('dialog',{name:'Delete session?'});
+333 |   await modal.waitFor({timeout:3000});
+                    ^
+TimeoutError: waitFor: Timeout 3000ms exceeded.
+Call log:
+  - waiting for getByRole('dialog', { name: 'Delete session?' }) to be visible
+
+  log: [ "  - waiting for getByRole('dialog', { name: 'Delete session?' }) to be visible" ],
+
+      at C:\Users\alanw\.quartermaster\worktrees\quartermaster-473450\.scratch\calm-exchange\delete-click\test\127-local.test.ts:333:15
+(fail) probe127 live true [6999.46ms]
+
+ 0 pass
+ 7 filtered out
+ 2 fail
+ 4 expect() calls
+Ran 2 tests across 1 file. [15.35s]

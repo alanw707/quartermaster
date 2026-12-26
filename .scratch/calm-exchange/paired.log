@@ -1,0 +1,29 @@
+bun test v1.4.5 (a7733435c)
+
+test\paired-local.test.ts:
+default [
+  [ "completed", 1486 ], [ "completed", 1486 ], [ "completed", 1486 ]
+]
+compact [
+  [ "failed", 104 ], [ "failed", 104 ], [ "failed", 104 ]
+]
+308 |     {chunks:[],toolUse:{name:'edit',id:'two',input:{path,...(arm==='default'?{oldText:text.split('\n')[1]}:{range:sha256(text).slice(0,16)+':2:2'}),newText:'fixed'}},usage:{input:200,output:50}},
+309 |     {chunks:['Done.'],usage:{input:100,output:10}});
+310 |    const result=await runEvaluation({suite:join(suite,'paired'), provider:'anthropic',model:MODEL,trials:3,overrides:{'tools.interface':arm},runsDir,...io()});
+311 |    if(!result.ran)throw Error('not run');runs.push(result.run);
+312 |    console.log(arm,result.run.trials.map(t=>[t.outcome,outputProfile(readRecord(t.record!,()=>{})).chars.arguments]));
+313 |    expect(result.run.trials.every(t=>t.outcome==='completed')).toBe(true);
+                                                                     ^
+error: expect(received).toBe(expected)
+
+Expected: true
+Received: false
+
+      at <anonymous> (C:\Users\alanw\.quartermaster\worktrees\quartermaster-473450\.scratch\calm-exchange\efficiency\test\paired-local.test.ts:313:64)
+(fail) paired local arm pilot [13662.61ms]
+
+ 0 pass
+ 8 filtered out
+ 1 fail
+ 2 expect() calls
+Ran 1 test across 1 file. [14.10s]

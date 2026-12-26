@@ -1,0 +1,16 @@
+bun test v1.4.5 (a7733435c)
+
+test\127-local.test.ts:
+(pass) delete opens for the current idle session with an empty or image-only draft [2474.32ms]
+modal ready false
+done ms 546
+(pass) probe127 live false [4272.93ms]
+modal ready true
+done ms 305
+(pass) probe127 live true [4255.70ms]
+
+ 3 pass
+ 7 filtered out
+ 0 fail
+ 16 expect() calls
+Ran 3 tests across 1 file. [12.22s]

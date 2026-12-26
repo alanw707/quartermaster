@@ -1,0 +1,36 @@
+bun test v1.4.5 (a7733435c)
+
+test\output-profile.test.ts:
+(pass) output profile separates reported and mixed turns, including failures without inventing usage [0.55ms]
+(pass) failed and incomplete turns cannot contribute reported output [0.04ms]
+(pass) aborts and errors count once per request, including overlapping failure events [0.05ms]
+(pass) Copilot access renewal is distinct from a scheduled retry, even with retries disabled [0.05ms]
+(pass) serialized edit subsets reconcile without duplicating calls or exposing content [0.22ms]
+(pass) counts shared edit edges once without counting blank lines or matching interior lines [0.10ms]
+(pass) tree output includes nested workers once, even for unpriced turns with local estimates [0.10ms]
+
+test\serve-inspector.test.ts:
+180 |         const send = (text: string) => controller.enqueue(encoder.encode(text));
+181 |         const tool = script.toolUse;
+182 |         const dropNow = async () => {
+183 |           // The pause lets the chunks reach the client before the connection goes.
+184 |           await Bun.sleep(50);
+185 |           controller.error(new Error("fake provider: dropped mid-stream"));
+                                     ^
+error: fake provider: dropped mid-stream
+      at <anonymous> (C:\Users\alanw\.quartermaster\worktrees\quartermaster-473450\.scratch\calm-exchange\output\test\fake-provider.ts:185:32)
+(pass) a dropped response stream counts as one failure in both the Inspector and output profile [2390.54ms]
+(pass) a session's requests are listed with number, turn, byte length, whether each failed or was a retry, its reported tokens and what its reply did [1813.61ms]
+(pass) a request that read less from cache than the answered one before it is marked a cache miss [1906.73ms]
+(pass) a request is split into its parts, each with its category and marked new, changed or same against the request before [2516.67ms]
+(pass) the estimated split shares the reported input total out over the parts by characters, and the response's usage is shown [2399.52ms]
+(pass) the cached prefix ends at the last leading part that fits in the cached-read tokens, and a shorter prefix than the request before's is flagged [2312.05ms]
+(pass) when the cached-read tokens end inside a part, that part is marked partly cached with its estimated cached tokens [2376.10ms]
+(pass) a request that read as many cached tokens as the request before is not flagged, however the two estimated splits fall [2709.54ms]
+(pass) a request's raw bytes are the bytes sent, verified against their hash, with the statement qm request prints [3171.88ms]
+(pass) a tampered record is refused: the inspector shows no parts and no bytes, and says why [2272.60ms]
+
+ 17 pass
+ 0 fail
+ 126 expect() calls
+Ran 17 tests across 2 files. [24.23s]

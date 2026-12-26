@@ -1,0 +1,30 @@
+
+for(const include of [false,true])test(`probe127 live ${include}`, async () => {
+  const root=await pastSession();
+  for(let i=0;i<127;i++) seed('worker-'+i,box.work,childOf(root));
+  page.on('pageerror',e=>console.log('error',e.message));
+  page.on('response',r=>{if(r.status()>=400)console.log('HTTP',r.status(),new URL(r.url()).pathname)});
+  await open();
+  const result=await post(`/api/sessions/${root}/continue`);
+  expect(result.status).toBeLessThan(300);
+  const item=page.locator(`#sidebar [data-session="${root}"].idle`);
+  await item.locator('a').click({timeout:5000});
+  await page.locator('#live').waitFor({timeout:4000});
+  await item.hover();
+  const button=item.locator('.delete-session');
+  const b=(await button.boundingBox())!;
+  await page.mouse.move(b.x+b.width/2,b.y+b.height/2);
+  await page.mouse.down();await page.waitForTimeout(90);await page.mouse.up();
+  const modal=page.getByRole('dialog',{name:'Delete session?'});
+  await modal.waitFor({timeout:3000});
+  const option=modal.getByRole('checkbox',{name:'Also delete 127 worker sessions'});
+  if(include)await option.check();
+  console.log('modal ready',await option.isChecked());
+  const started=Date.now();
+  await modal.getByRole('button',{name:'Stop and delete',exact:true}).click({timeout:3000});
+  await item.waitFor({state:'detached',timeout:6000});
+  await modal.waitFor({state:'detached',timeout:10000});
+  console.log('done ms',Date.now()-started);
+  expect(inTrash(root)).toBe(true);
+  expect(inTrash('worker-0')).toBe(include);
+},30000);

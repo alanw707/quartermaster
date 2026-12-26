@@ -1,0 +1,362 @@
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	﻿2026-12-15T19:42:45.7519809Z ##[group]Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:42:45.7520442Z ^[[36;1mbun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json^[[0m
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:42:45.7573771Z shell: C:\Program Files\PowerShell\7\pwsh.EXE -command ". '{0}'"
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:42:45.7574180Z env:
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:42:45.7574420Z   QM_CLI: dist/qm.exe
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:42:45.7574669Z   TEMP: D:\a\_temp
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:42:45.7574930Z   TMP: D:\a\_temp
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:42:45.7575191Z   TMPDIR: D:\a\_temp
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:42:45.7575439Z ##[endgroup]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:42:45.9819781Z bun test v1.4.5 (a7733435c)
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:42:45.9905541Z --shard=4/6: running 22/190 test files
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:42:45.9906260Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:42:45.9907049Z ##[group]test\serve-suggestions.test.ts:
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:42:48.7691325Z (pass) a clean set of sessions gets no suggestions at all, and says there is nothing to suggest [2613.17ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:42:51.2413840Z (pass) repeated cache misses: a session with two turns after its first that read nothing from cache gets a suggestion; one miss does not [2472.16ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:42:53.5222488Z (pass) tool results over half of the last turn's context get a suggestion; a small tool result does not [2280.75ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:42:56.2730229Z (pass) context above the configured warning share gets a suggestion to lower handoff.contextShare, naming its value; context below it does not [2750.77ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:42:59.9553837Z (pass) ordinary small sessions on a model that is not the cheapest get no cheaper-model suggestion: the saving is not material [3682.26ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:43:03.8602047Z (pass) expensive sessions on one model that a priced model of the same provider would take for under half get one suggestion between them, with totals and the repricing notice; a session no cheaper model could have taken gets none [3904.85ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:43:04.6678586Z (pass) repeated cache misses on requests too small to be cached get no suggestion [806.49ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:43:08.3983863Z (pass) the number of recent sessions is settable per request, and suggestions leave the records as they were [3731.66ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:43:08.3984381Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:43:08.3984918Z ##[endgroup]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:43:08.3985136Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:43:08.3986644Z ##[group]test\serve-worktree.test.ts:
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:43:10.2283742Z (pass) a session started with workIn worktree works in a new worktree on its own branch, the default once another session here writes [1829.07ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:43:11.5711573Z (pass) a worktree session that ends with nothing left has its worktree removed on the developer's yes [1342.70ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:43:12.6280350Z (pass) a folder inside the repository works in the same folder of the worktree; a worktree outside git is refused [1056.79ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:43:14.4205751Z (pass) qm worktrees lists each worktree with its branch, repository, session and what is left in it [1792.52ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:43:16.1638243Z (pass) the list's stream tells each folder's branch and worktree: after its snapshot, and as a session there starts or ends (ticket 08) [1743.19ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:43:16.1638748Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:43:16.1639422Z ##[endgroup]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:43:16.1639582Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:43:16.4153841Z ##[group]test\serve.test.ts:
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:43:16.4154421Z (pass) qm serve listens on 127.0.0.1 and prints its address, with the token only in the page address's fragment [244.42ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:43:16.6586831Z (pass) API requests without the token, or with a wrong one, are refused with 401 [243.27ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:43:16.9132396Z (pass) requests with a foreign Origin or a foreign Host are refused with 403, the page's files included [254.50ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:43:17.1588927Z (pass) qm serve ends when its stdin closes, having logged nothing with the token in it [245.60ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:43:17.3942222Z (pass) qm help lists qm serve [235.34ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:43:17.3942590Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:43:17.3943256Z ##[endgroup]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:43:17.3943406Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:43:17.3943798Z ##[group]test\session-browser.test.ts:
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:43:22.4428527Z (pass) Edge cleanup is independent of inherited stdout and stderr after exit [5045.74ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:43:44.8475656Z Edge started in 16557 ms
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:43:45.4088389Z (pass) nothing starts until the first use; then it opens a local page in its profile under QM_HOME [22965.79ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:43:47.1130224Z (pass) each session has a fresh profile: a cookie and localStorage set in one are absent in the other [1704.10ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:43:47.6559230Z (pass) closing it shuts Edge and deletes the profile folder; it cannot be used after [542.86ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:43:48.1296481Z (pass) an interrupted check and its final cleanup both wait for the same browser shutdown [473.72ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:43:49.0330075Z (pass) another process sweeping abandoned profiles leaves a running visual check intact [903.33ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:43:49.0483588Z (pass) the sweep reclaims a dead owner's profile and respects older session marks [15.36ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:43:51.1905155Z (pass) a navigation past its timeout fails [2142.08ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:21.1923949Z killed 2 dangling processes
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:21.6801693Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:21.6802126Z # Unhandled error between tests
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:21.6802498Z -------------------------------
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:21.6806280Z 249 |   const script =
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:21.6806836Z 250 |     `Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" | ` +
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:21.6807525Z 251 |     `Where-Object { $_.CommandLine -like '*${dir}*' -and $_.CommandLine -notlike '*--type=*' } | ` +
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:21.6808164Z 252 |     `ForEach-Object { Stop-Process -Id $_.ProcessId -Force; $_.ProcessId }`;
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:21.6808667Z 253 |   const result = Bun.spawnSync(["powershell", "-NoProfile", "-NonInteractive", "-Command", script]);
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:21.6809097Z 254 |   expect(result.stdout.toString().trim()).toMatch(/^\d+$/);
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:21.6809438Z                                                 ^
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:21.6809722Z error: expect(received).toMatch(expected)
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:21.6809977Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:21.6810160Z Expected substring or pattern: /^\d+$/
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:21.6810427Z Received: ""
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:21.6810565Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:21.6810746Z       at killEdge (D:\a\quartermaster\quartermaster\test\session-browser.test.ts:254:43)
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:21.6811259Z       at <anonymous> (D:\a\quartermaster\quartermaster\test\session-browser.test.ts:228:3)
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:21.6811684Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:21.6837786Z ##[error]Expected substring or pattern: /^\d+$/
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	Received: ""
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	      at killEdge (D:\a\quartermaster\quartermaster\test\session-browser.test.ts:254:43)
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	      at <anonymous> (D:\a\quartermaster\quartermaster\test\session-browser.test.ts:228:3)
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:21.6846966Z -------------------------------
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:21.6847211Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:21.6996382Z (fail) a crashed browser is reported, then starts again in a new profile [30508.83ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:21.6996877Z   ^ this test timed out after 30000ms.
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:32.7796800Z (pass) a locked Edge file is retried after the helper releases it [11079.99ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:32.7804276Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:32.7805045Z ##[endgroup]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:32.7805451Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:32.7806549Z ##[group]test\session-index.test.ts:
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:32.8042910Z (pass) extend a verified prefix only, including multibyte offsets and rewritten or torn tails [2.71ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:32.8104158Z (pass) local appends read only the new bytes, external changes invalidate the witness [6.10ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:32.8121949Z (pass) worker brief titles and costs agree with an unindexed record [1.75ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:32.8124925Z (pass) legacy Responses inline inputs with shared tools still require exact hash verification [0.30ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:34.2517250Z (pass) 1,000 requests survive restart, lazy inspection, cache damage, and an append [1439.18ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:34.2517704Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:34.2518232Z ##[endgroup]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:34.2518407Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:34.2518759Z ##[group]test\session-tree.test.ts:
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:34.2563636Z (pass) workers nest under their chief, in the order they started; other sessions are roots in the order given [0.96ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:34.2564698Z (pass) a later job whose worktree opens first precedes the slower job in the tree [0.07ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:34.2566224Z (pass) a worker's own workers nest again; flatten is depth first and counts every worker [0.18ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:34.2567156Z (pass) a worker whose chief's record is missing is a root; a Handoff's successor is never a worker [0.05ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:34.2567919Z (pass) a loop of chiefs, which only a hand-edited record can make, is cut: every session is placed once [0.07ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:34.2568885Z (pass) treeOf finds the whole tree from any of its sessions [0.17ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:34.2572449Z (pass) a worker's summary carries its link and its brief's first line as its title [0.32ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:34.2589783Z (pass) the tree's cost: each session's, and totals per provider and unit, notional never added to billed [1.63ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:34.2592685Z (pass) the sidebar's tree: a worker stays under its chief whatever folder it works in; the count says how many run [0.32ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:34.2593144Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:34.2593964Z ##[endgroup]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:34.2594173Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:34.2595325Z ##[group]test\session-words.test.ts:
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:34.2603507Z (pass) an end reason is said in plain words, never as its code [0.05ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:34.2607279Z (pass) a folder is named by its last segment, and by as many more as it takes to tell two with the same last one apart [0.37ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:34.2608658Z (pass) a time is shown in this machine's zone [0.15ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:34.2610865Z (pass) costs that share a provider and unit say it once, in the heading; mixed ones are kept whole [0.18ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:34.2611264Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:34.2612162Z ##[endgroup]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:34.2612383Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:34.2612968Z ##[group]test\session.test.ts:
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:34.5034644Z (pass) login stores the API key in the credential store [241.82ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:34.7760371Z (pass) run refuses to start without credentials and says how to fix it [272.53ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:35.3919961Z (pass) a session of two turns prints each reply and sends the key and history [615.91ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:36.0038132Z (pass) the session writes one append-only record with every event in order [611.76ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:36.6156635Z (pass) the reply is printed while it streams, before the provider has finished [611.81ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:37.2800971Z (pass) a provider error is reported and recorded, and the session carries on [664.34ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:37.2801335Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:37.2801864Z ##[endgroup]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:37.2801986Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:37.2802418Z ##[group]test\sessions.test.ts:
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:40.5564638Z (pass) qm sessions lists past sessions newest first with date, folder, provider, model, turns and cost [3272.35ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:47.7286636Z (pass) costs in the list keep their provider and unit, and different providers are never added together [7172.11ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:49.6020804Z (pass) qm cost prints one row per turn with its tokens and cost, and a total row [1873.39ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:51.7111595Z (pass) figures counted locally stay marked in both the list and the cost table [2108.99ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:55.2328067Z (pass) a record with a torn last line, from a session that was killed, still lists and prints [3521.62ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:55.9253679Z (pass) with no sessions the list says so, and an unknown session is a clear error [692.52ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:55.9254181Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:55.9254736Z ##[endgroup]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:55.9254918Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:55.9255307Z ##[group]test\settings.test.ts:
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:56.3860039Z (pass) with no config files every setting is its default, and says so [459.72ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:56.8532578Z (pass) a user value overrides the default, and a project value the user's, key by key, nested objects merging [467.24ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:57.3933383Z (pass) qm run takes the default provider and model from the settings when the flags are left out [540.02ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:58.2275540Z (pass) a project's default model overrides the user's, and a flag overrides both [834.19ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:58.6945249Z (pass) a provider named by flag does not take another provider's default model [466.94ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:59.1568970Z (pass) with no flags and no settings, qm run asks for a provider [462.36ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:44:59.9937366Z (pass) the permission level comes from the settings when --permissions is left out, and the flag wins [836.79ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:00.5325642Z (pass) a project's warnings and Handoff settings apply over the user's [538.81ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:01.3128564Z (pass) an unknown key is kept and warned about once, naming the file [780.25ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:01.7795345Z (pass) a malformed project file is an error naming the file and the position, and no session starts [466.65ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:02.2485245Z (pass) a setting of the wrong kind in the project file is refused, naming that file [468.96ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:02.7118924Z (pass) a config file that is JSON but not an object is refused [463.36ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:03.2503570Z (pass) session_start lists no project files, and qm run says nothing, when the folder has no .quartermaster [538.41ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:04.2562994Z (pass) a project's config file always applies, is listed in session_start, and qm run says so in one line [1005.92ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:04.7208858Z (pass) a session in the Quartermaster home itself reads the user's file once, as the user's [464.55ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:05.2480921Z (pass) qm serve: a session started in a folder with project files lists them in its record and uses their settings [527.18ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:05.7230720Z (pass) qm serve: a malformed project file refuses the session with 400, naming the file [474.96ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:07.1093890Z (pass) a project may tighten a user hard budget but cannot replace it with a weaker budget [1386.24ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:07.1094378Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:07.1095067Z ##[endgroup]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:07.1095188Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:07.1095866Z ##[group]test\shell-invocation.test.ts:
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:07.1102278Z (pass) long PowerShell source is streamed on stdin, not exposed on the process command line [0.16ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:07.1102990Z (pass) every PowerShell command is streamed on stdin, including short commands [0.02ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:07.5673938Z (pass) the shell tool executes long PowerShell stdin with the same output and exit code [457.05ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:08.1606363Z (pass) long PowerShell stdin preserves command-not-found exit failure [593.20ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:08.1607033Z (pass) bash keeps its normal -c command line and has no extra stdin [0.09ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:08.1607387Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:08.1607821Z ##[endgroup]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:08.1607962Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:08.1608271Z ##[group]test\shell-scan.test.ts:
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:08.2651059Z (pass) diffSnapshots: nothing changed gives nothing [2.92ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:08.2656485Z (pass) diffSnapshots: a listed file whose hash changed, or that vanished [0.53ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:08.2661094Z (pass) diffSnapshots: a file listed on one side only is a candidate, its other side unlisted (clean) [0.47ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:08.2665530Z (pass) diffSnapshots: a deleted file still deleted is no change [0.40ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:08.6140763Z (pass) a command that edits a tracked file, creates an untracked one, deletes one and edits a dirty one: each is a change, both contents stored [347.42ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:08.9493834Z (pass) a dirty file made clean again (restored to HEAD) is a change; a command that changes nothing reports none [335.26ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:09.3383578Z (pass) a commit of a dirty file changes no content: no change [388.98ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:09.6516248Z (pass) only files inside the session's folder are scanned [313.24ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:09.9917064Z (pass) a failed command's changes are kept for the runner, once [340.05ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:10.0190525Z (pass) outside git nothing is wrapped [27.33ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:10.0196130Z (pass) hasWritten: a record with a workspace event counts file_changed only; an older record keeps the shell-call rule [0.53ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:10.0201082Z (pass) the session facts say shell changes are not tracked outside git [0.48ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:10.9221613Z (pass) a shell call's changes are recorded as file_changed right before its tool_result, contents stored; the rebuild check passes [901.96ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:11.6932324Z (pass) a shell change is not seen: an edit after it is refused until the file is read [771.06ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:12.3837086Z (pass) shell behind the lookup, through use_tool, is scanned too [690.45ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:12.6780545Z (pass) outside git a shell call records nothing, and the facts say so [294.30ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:13.0324235Z (pass) a clean LF file under autocrlf keeps its exact pre-shell bytes for Restore [354.37ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:13.5697896Z (pass) an interrupted shell has a separate review, tied to the command, checkout and intact checkpoint [537.32ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:14.0781551Z (pass) a clean file with mixed line endings is never restored with guessed bytes [508.31ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:14.4959747Z (pass) a clean CRLF file under eol=lf is restored byte for byte, even without a final newline [417.80ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:14.7740953Z (pass) revealing previously ignored files never makes them eligible for deletion by Restore [278.12ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:15.0720359Z (pass) missing checkout evidence cannot become a deletion, including in a turn with a later edit [297.91ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:15.3510439Z (pass) an ignore rule for a directory does not hide a different new file with the same prefix [279.00ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:15.3510847Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:15.3511313Z ##[endgroup]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:15.3511511Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:15.3511813Z ##[group]test\shell-wait.test.ts:
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:15.9270122Z (pass) a command that leaves a process running returns once the shell exits, and says the process is still there [575.20ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:17.7132212Z (pass) a process left running that never stops printing does not hold the tool: it returns after a bounded wait [1786.18ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:27.7571506Z (pass) an interrupt while waiting on a process left running ends the wait at once [10043.79ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:40.0738203Z (pass) a command that exits in time is not reported as timed out, however long a process it left keeps printing [12316.54ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:43.3522214Z (pass) while a command runs, what it has printed so far is given to whoever watches, before its result [3278.34ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:45.4605410Z (pass) a command still running at its timeout is stopped, and the error carries the output so far [2108.28ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:47.0101772Z (pass) with no timeout in the call, the default applies [1549.61ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:47.2242610Z (pass) a command that ends by itself is reported as before, with no note [214.04ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:47.2242994Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:47.2243520Z ##[endgroup]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:47.2243661Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:47.2244014Z ##[group]test\skills-session.test.ts:
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:47.7847932Z (pass) the first request's system prompt lists the skills the model may use, in order; session_start records every skill [556.82ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:48.3510756Z (pass) the composed preview matches the first request without duplicating role, skills, rules or memory [566.25ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:48.9036203Z (pass) the first request and session_start attribute the heading separately from the generated listings [552.51ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:49.4370685Z (pass) with no skills the system prompt has no skills line even with an override [533.40ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:50.0046415Z (pass) read reaches a user skill's files outside the session's folder, and nothing beside the skills folder [567.55ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:50.5585077Z (pass) /name args in qm run sends the skill's body with the arguments, recorded with what was typed and the skill's source and hash [553.80ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:51.1088294Z (pass) the composer offers every skill as a command with its argument hint, built-ins first and winning a clash; running one starts a turn [550.31ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:51.9665931Z (pass) a continued session's read still reaches the skills its record lists [857.69ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5019495Z (pass) an extension's command wins a name clash with a skill, with a warning (ticket 01 with ticket 06) [535.36ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5019989Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5021530Z ##[endgroup]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5021756Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5022149Z ##[group]test\skills.test.ts:
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5063383Z (pass) parseArguments("") is [] [0.60ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5067566Z (pass) parseArguments("one") is [ "one" ] [0.43ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5071029Z (pass) parseArguments("  one   two  ") is [ "one", "two" ] [0.34ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5074719Z (pass) parseArguments("\"a b\" c") is [ "a b", "c" ] [0.32ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5078602Z (pass) parseArguments("'a b' c") is [ "a b", "c" ] [0.37ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5082454Z (pass) parseArguments("say \"it's\" now") is [ "say", "it's", "now" ] [0.36ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5086319Z (pass) parseArguments("x\"y z\"w") is [ "xy zw" ] [0.33ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5088890Z (pass) parseArguments("\"\"") is [ "" ] [0.25ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5091521Z (pass) parseArguments("a\\ b") is [ "a b" ] [0.24ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5093921Z (pass) parseArguments("\"a \\\" b\"") is [ "a \" b" ] [0.23ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5097203Z (pass) parseArguments("'a \\ b'") is [ "a \\ b" ] [0.31ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5100945Z (pass) parseArguments("\"unclosed thing") is [ "unclosed thing" ] [0.35ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5107932Z (pass) expandArguments("$1 and $2", "a b") is "a and b" [0.61ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5111072Z (pass) expandArguments("$2", "a") is "" [0.30ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5113895Z (pass) expandArguments("$10", "1 2 3 4 5 6 7 8 9 ten") is "ten" [0.26ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5116761Z (pass) expandArguments("${1}", "a") is "a" [0.24ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5119586Z (pass) expandArguments("all: $@", "a b c") is "all: a b c" [0.26ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5122304Z (pass) expandArguments("all: $ARGUMENTS", "a b c") is "all: a b c" [0.28ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5124882Z (pass) expandArguments("$@", "\"a b\" c") is "a b c" [0.25ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5127362Z (pass) expandArguments("${@:2}", "a b c d") is "b c d" [0.23ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5129656Z (pass) expandArguments("${@:2:2}", "a b c d") is "b c" [0.22ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5132302Z (pass) expandArguments("${@:4:5}", "a b c d") is "d" [0.24ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5134606Z (pass) expandArguments("${@:9}", "a b") is "" [0.22ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5137618Z (pass) expandArguments("${@:0}", "a b") is "a b" [0.28ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5140458Z (pass) expandArguments("${1:-world}", "") is "world" [0.27ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5144714Z (pass) expandArguments("${1:-world}", "there") is "there" [0.37ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5148307Z (pass) expandArguments("${2:-two words}", "a") is "two words" [0.30ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5151013Z (pass) expandArguments("${1:-x}", "\"\"") is "x" [0.30ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5153511Z (pass) expandArguments("$1 $2", "$2 b") is "$2 b" [0.23ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5155799Z (pass) expandArguments("$ARGUMENTS", "$1") is "$1" [0.22ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5158420Z (pass) expandArguments("$1 costs $ 5, ${name}, $x", "it") is "it costs $ 5, ${name}, $x" [0.23ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5161961Z (pass) a body with no placeholder is unchanged, and says so [0.36ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5168165Z (pass) the message a skill sends: its body expanded, or the request added when it has no placeholder [0.49ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5176107Z (pass) frontmatter: plain, quoted, folded and literal values; the body after it [0.76ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5180200Z (pass) no frontmatter: no fields, the whole text is the body [0.41ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5184660Z (pass) the standard skill folders, in the order a clash is decided [0.40ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5261880Z (pass) discovery: every folder, recursively; the first found wins a clash; invalid skills warned about and skipped [7.66ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5268136Z (pass) no skills folders: nothing found, nothing said [0.64ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5272597Z (pass) {{skills}}: each skill the model may use, as `- name: description (path)`; command-only ones left out [0.39ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5276390Z (pass) skill commands: built-in and extension commands win a clash, with a warning [0.34ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5306785Z (pass) discovery accepts skill aliases and project overrides without hiding same-layer conflicts [3.02ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5307186Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5307595Z ##[endgroup]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5307781Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:52.5308058Z ##[group]test\steering-cli.test.ts:
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:53.1152296Z (pass) a line typed while a reply streams is queued as a steer and sent in the next request [583.94ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:53.6536883Z (pass) without a terminal, piped lines stay one per turn [538.40ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:53.6537227Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:53.6537768Z ##[endgroup]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:53.6537952Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:53.6538256Z ##[group]test\steering.test.ts:
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:53.9700088Z (pass) a steer sent while a tool call is held open is in the next request, after the tool result [315.65ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:54.0161910Z (pass) a follow-up is delivered only after the final reply, and a second turn of the loop runs [46.15ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:54.0615582Z (pass) a steer queued during the final reply is delivered before any follow-up, each marked [45.35ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:54.1008356Z (pass) an interrupt empties the queue and hands its items back in the interrupted event; none is recorded [39.23ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:54.4028903Z (pass) queued items can be edited and removed until they are delivered [302.01ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:54.4378130Z (pass) nothing can be queued while no turn runs [34.90ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:54.4794709Z (pass) redirecting a partial reply keeps a replayable record and leaves the turn running [41.61ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:54.4795164Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:54.4795606Z ##[endgroup]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:54.4795784Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:54.4796112Z ##[group]test\streaming-markdown.test.ts:
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:54.5013754Z (pass) every prefix of the table reply draws no raw Markdown [11.45ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:54.5044909Z (pass) every prefix of the list reply draws no raw Markdown [3.09ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:54.5070402Z (pass) every prefix of the fences reply draws no raw Markdown [2.52ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:54.5087800Z (pass) every prefix of the quote reply draws no raw Markdown [1.74ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:54.5089148Z (pass) the whole reply, once finished, is drawn whole [0.12ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:54.5089926Z (pass) a table shows once its delimiter row has arrived, not before [0.05ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:54.5090593Z (pass) an open code fence is drawn as code while it streams [0.02ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:54.5091415Z (pass) smooth reveal paces bursts without splitting graphemes or delaying large pastes [0.12ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:54.5091992Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:54.5092553Z ##[endgroup]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:54.5092848Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:54.5094006Z ##[group]test\summarisers.test.ts:
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:54.5145067Z (pass) bun-test: a failing run shows the counts and every failing test with its error, and leaves the tests' logs out [3.69ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:54.5153684Z (pass) bun-test: a passing run becomes its counts [0.88ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:54.5173833Z (pass) bun-test: a short run is sent whole, as it already is a summary [1.94ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:54.5195508Z (pass) bun-test: only for a bun test run it recognises; anything else passes to the next rule [2.16ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:54.5213680Z (pass) bun-test: a failure whose error cannot be found is never summarised away [1.78ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:54.5226738Z (pass) tsc: the error count, the errors by file with line, column and code, capped, every file named [1.27ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:54.5236530Z (pass) tsc: --pretty output loses its colours and code frames, and keeps every error [0.93ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:54.5262082Z (pass) tsc: short outputs, a clean check included, are sent whole; output that is not a type check's passes [2.53ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:54.5280959Z (pass) git-status: the branch, the counts by state and the paths, capped, without the hints [1.88ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:54.5292784Z (pass) git-status: the long form, the short form and porcelain are read alike [1.18ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:54.5306692Z (pass) git-status: output that is not git status's, or a failed command, passes [1.36ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:54.5320304Z (pass) install: what it did and its warnings; the package-by-package lines and progress go [1.32ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:54.5367269Z (pass) install: short outputs and failures under the threshold are sent whole; other output passes [4.65ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:54.5377623Z (pass) collapse: a run of identical lines becomes one with its count; the rest is kept [0.97ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:54.5397530Z (pass) collapse: not for a read, not for blank lines, and only when it saves enough [2.01ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:54.5400008Z (pass) summarisers go after slice and before the rules that shorten what is left, in the order named [0.24ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:54.5402643Z (pass) a command counts only when it runs the one command and nothing else that prints [0.25ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:54.5413067Z (pass) the summarisers setting: none by default, and only summarisers' names [1.00ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:55.3517555Z (pass) Maximum sends a bounded shell preview with exact recovery lines and can reproduce it [810.27ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:55.3580828Z (pass) shell previews skip diagnostics, explicit ranges, files and nonzero exits [6.33ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:56.3852589Z (pass) a real session with the setting on: the model is sent the summary of a failing bun test, and the whole is stored [1027.11ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:57.8741751Z (pass) a session recorded without summarisers, replayed with bun-test on, sends fewer tokens and still verifies [1488.83ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:45:57.8770518Z (pass) bun-test: a final recap may repeat the exact failures, but cannot introduce or replace evidence [2.86ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:46:00.2582410Z (pass) context profiles record effective previews and preserve explicit settings and provider choice [2381.13ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:46:00.2620782Z (pass) adaptive bounds broad reads and searches but preserves chosen ranges [3.86ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:46:00.2621916Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:46:00.2622415Z ##[endgroup]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:46:00.2623028Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:46:00.2623643Z ##[group]test\tasks.test.ts:
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:46:00.8264702Z (pass) the fake provider calls tasks: the tool is in the first request's definitions, from its prompt file, and calls never prompt [563.47ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:46:01.3844952Z (pass) a turn ending with open tasks and no tool calls gets one reminder, recorded by the extension, never twice in a row [557.94ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:46:01.9424018Z (pass) a turn that worked after its last tasks call and ended with tasks open gets a reminder [557.89ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:46:02.4940781Z (pass) no reminder when every task is done, or when a turn made tool calls [551.63ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:46:03.0885102Z (pass) a session from a Handoff starts with the open tasks message; the first session's last list is the one carried [594.37ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:46:03.6799211Z (pass) a session from a Handoff whose earlier session left no open tasks starts with no tasks message [591.39ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:46:04.2346919Z (pass) the project's prompt files replace the tool's description and the reminder, and are listed as project files [554.73ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:46:04.7715448Z (pass) extensions.off can switch the task list off: no tool, no extension [536.78ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:46:04.7715913Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:46:04.7716526Z ##[endgroup]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:46:04.7716738Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:46:04.7717132Z ##[group]test\thinking.test.ts:
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:46:05.3255996Z (pass) a new session asks a model that can reason to think, and records and shows the thinking before the reply [553.12ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:46:05.8671804Z (pass) thinking sent without a summary shows as an item with no text [541.52ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:46:06.4075559Z (pass) thinking off asks for none: Pi says so outright to a model that can reason [540.33ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:46:06.4075979Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:46:06.4076513Z ##[endgroup]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:46:06.4076684Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:46:06.4076997Z ##[group]test\token-efficiency-eval.test.ts:
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:46:09.8372390Z (pass) the suite loads: four tasks of the ticket's four kinds, each at a pinned revision, each proved by tsc, the tests and its own check [76.29ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:47:07.6256377Z (pass) a baseline, the summarisers' and masking's runs: every trial verified, each run.json saying what was set [57787.98ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:47:09.1718961Z (pass) the replay estimates over the baseline's records: verified, the summarisers' evidence kept, masking's batches, and the figures qm replay prints [1546.22ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:47:09.1719840Z (pass) evidence: failing tests and compiler errors, found in a result's text [0.15ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:47:09.2826620Z (pass) the report: its figures are the run files', a decision per change, the pending rows and the next step's commands [110.58ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:47:09.6944814Z (pass) qm eval report and qm eval estimate-changes from the command line [411.79ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:47:10.0193602Z (pass) missing prices, unread records and incomplete runs cannot approve a change [324.79ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:47:10.0242715Z (pass) a missing stored output cannot count as verified replay evidence [4.98ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:47:10.0534848Z (pass) small notional differences remain visible across the one-cent boundary [29.17ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:47:10.3342097Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:47:10.3343434Z ##[endgroup]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:47:10.3343733Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:47:10.3343866Z 1 tests failed:
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:47:10.3344327Z (fail) a crashed browser is reported, then starts again in a new profile [30508.83ms]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:47:10.3344718Z   ^ this test timed out after 30000ms.
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:47:10.3344940Z 
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:47:10.3345054Z  223 pass
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:47:10.3345309Z  1 fail
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:47:10.3345644Z  1 error
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:47:10.3345931Z  1115 expect() calls
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:47:10.3346195Z Ran 224 tests across 22 files. [264.35s]
+test (4)	Run bun test --timeout 30000 --shard=4/6 --timings=.github/test-timings.json	2026-12-15T19:47:10.4364424Z ##[error]Process completed with exit code 1.

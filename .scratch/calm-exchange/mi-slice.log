@@ -1,0 +1,242 @@
+bun test v1.4.5 (a7733435c)
+
+test\handoff-failures.test.ts:
+114 |       expect(result.stdout).toContain("[s]tart · [e]dit · [q]uit");
+115 | 
+116 |       const events = box.records()[0]!;
+117 |       const handoff = ofType(events, "handoff");
+118 |       expect(handoff).toHaveLength(1);
+119 |       expect(handoff[0]).toMatchObject({ text: RULE_BUILT, drafted: "rules", instruction: BUILTIN_HANDOFF_INSTRUCTION, template: { source: "builtin" } });
+                               ^
+error: expect(received).toMatchObject(expected)
+
+  {
+    "drafted": "rules",
+    "instruction": {
+-     "hash": "sha256:e5bd916baaa98a2e861e03ea61f519de12bc2215a5872ff1ca224b8cf53b2a67",
++     "hash": "sha256:38779c75e9c43b3eb36aecce0b2d4537fccae6dd76505e2ff7923a267cb35112",
+      "source": "builtin",
+    },
++   "seq": 24,
+    "template": {
++     "hash": "sha256:a8fc6fb365db03aaf60667ac4aa58b8a485d3f1dcc30486086feb34b45d4190c",
+      "source": "builtin",
+    },
+    "text": 
+  "## Goal
+  write the notes
+  
+  ## Done so far
+  Last assistant report (unverified; recheck before relying on it):
+  Wrote the notes.
+  
+  ## Decisions made
+  
+  ## Files involved
+  Successful write or edit calls (not proof of correctness):
+  - notes.md
+  
+  ## Next steps
+  
+  ## Open questions"
+  ,
++   "time": "2026-12-15T22:48:55.948Z",
++   "type": "handoff",
+  }
+
+- Expected  - 1
++ Received  + 5
+
+      at <anonymous> (C:\Users\alanw\.quartermaster\worktrees\quartermaster-473450\.scratch\calm-exchange\integrity\test\handoff-failures.test.ts:119:26)
+(fail) anthropic (Anthropic messages) > a drafting request that fails at the context limit gets a Handoff built by fixed rules, marked rule-built [1399.75ms]
+(pass) anthropic (Anthropic messages) > a turn past the context limit says so, in each provider's real error shape [1107.34ms]
+(pass) anthropic (Anthropic messages) > another drafting failure offers retry or rules; retry drafts with the model [1137.51ms]
+(pass) anthropic (Anthropic messages) > another drafting failure offers retry or rules; rules builds the Handoff from the record [1217.12ms]
+114 |       expect(result.stdout).toContain("[s]tart · [e]dit · [q]uit");
+115 | 
+116 |       const events = box.records()[0]!;
+117 |       const handoff = ofType(events, "handoff");
+118 |       expect(handoff).toHaveLength(1);
+119 |       expect(handoff[0]).toMatchObject({ text: RULE_BUILT, drafted: "rules", instruction: BUILTIN_HANDOFF_INSTRUCTION, template: { source: "builtin" } });
+                               ^
+error: expect(received).toMatchObject(expected)
+
+  {
+    "drafted": "rules",
+    "instruction": {
+-     "hash": "sha256:e5bd916baaa98a2e861e03ea61f519de12bc2215a5872ff1ca224b8cf53b2a67",
++     "hash": "sha256:38779c75e9c43b3eb36aecce0b2d4537fccae6dd76505e2ff7923a267cb35112",
+      "source": "builtin",
+    },
++   "seq": 24,
+    "template": {
++     "hash": "sha256:a8fc6fb365db03aaf60667ac4aa58b8a485d3f1dcc30486086feb34b45d4190c",
+      "source": "builtin",
+    },
+    "text": 
+  "## Goal
+  write the notes
+  
+  ## Done so far
+  Last assistant report (unverified; recheck before relying on it):
+  Wrote the notes.
+  
+  ## Decisions made
+  
+  ## Files involved
+  Successful write or edit calls (not proof of correctness):
+  - notes.md
+  
+  ## Next steps
+  
+  ## Open questions"
+  ,
++   "time": "2026-12-15T22:49:00.950Z",
++   "type": "handoff",
+  }
+
+- Expected  - 1
++ Received  + 5
+
+      at <anonymous> (C:\Users\alanw\.quartermaster\worktrees\quartermaster-473450\.scratch\calm-exchange\integrity\test\handoff-failures.test.ts:119:26)
+(fail) copilot gpt-4.1 (chat completions) > a drafting request that fails at the context limit gets a Handoff built by fixed rules, marked rule-built [1541.68ms]
+(pass) copilot gpt-4.1 (chat completions) > a turn past the context limit says so, in each provider's real error shape [1331.80ms]
+(pass) copilot gpt-4.1 (chat completions) > another drafting failure offers retry or rules; retry drafts with the model [1331.15ms]
+(pass) copilot gpt-4.1 (chat completions) > another drafting failure offers retry or rules; rules builds the Handoff from the record [1307.69ms]
+114 |       expect(result.stdout).toContain("[s]tart · [e]dit · [q]uit");
+115 | 
+116 |       const events = box.records()[0]!;
+117 |       const handoff = ofType(events, "handoff");
+118 |       expect(handoff).toHaveLength(1);
+119 |       expect(handoff[0]).toMatchObject({ text: RULE_BUILT, drafted: "rules", instruction: BUILTIN_HANDOFF_INSTRUCTION, template: { source: "builtin" } });
+                               ^
+error: expect(received).toMatchObject(expected)
+
+  {
+    "drafted": "rules",
+    "instruction": {
+-     "hash": "sha256:e5bd916baaa98a2e861e03ea61f519de12bc2215a5872ff1ca224b8cf53b2a67",
++     "hash": "sha256:38779c75e9c43b3eb36aecce0b2d4537fccae6dd76505e2ff7923a267cb35112",
+      "source": "builtin",
+    },
++   "seq": 23,
+    "template": {
++     "hash": "sha256:a8fc6fb365db03aaf60667ac4aa58b8a485d3f1dcc30486086feb34b45d4190c",
+      "source": "builtin",
+    },
+    "text": 
+  "## Goal
+  write the notes
+  
+  ## Done so far
+  Last assistant report (unverified; recheck before relying on it):
+  Wrote the notes.
+  
+  ## Decisions made
+  
+  ## Files involved
+  Successful write or edit calls (not proof of correctness):
+  - notes.md
+  
+  ## Next steps
+  
+  ## Open questions"
+  ,
++   "time": "2026-12-15T22:49:06.202Z",
++   "type": "handoff",
+  }
+
+- Expected  - 1
++ Received  + 5
+
+      at <anonymous> (C:\Users\alanw\.quartermaster\worktrees\quartermaster-473450\.scratch\calm-exchange\integrity\test\handoff-failures.test.ts:119:26)
+(fail) codex gpt-5.4 (Codex responses) > a drafting request that fails at the context limit gets a Handoff built by fixed rules, marked rule-built [1282.82ms]
+(pass) codex gpt-5.4 (Codex responses) > a turn past the context limit says so, in each provider's real error shape [1172.15ms]
+(pass) codex gpt-5.4 (Codex responses) > another drafting failure offers retry or rules; retry drafts with the model [1317.97ms]
+(pass) codex gpt-5.4 (Codex responses) > another drafting failure offers retry or rules; rules builds the Handoff from the record [1455.30ms]
+(pass) anthropic only > a passing failure is retried as usual before the choice is offered [1463.81ms]
+(pass) anthropic only > a drafting reply with no text offers the same choice [1212.97ms]
+(pass) anthropic only > input ending at the choice records no Handoff, and the session ends as usual [1170.04ms]
+(pass) anthropic only > Ctrl+C during drafting ends the drafting turn as interrupted, records no Handoff, and the session carries on [1422.75ms]
+(pass) ruleBuiltHandoff > takes the first user message, the files written or edited, and the last reply outside drafting turns [1.00ms]
+(pass) ruleBuiltHandoff > in a session started from a Handoff, Goal is that Handoff's Goal, not the whole Handoff [0.17ms]
+(pass) ruleBuiltHandoff > keeps evidence labels without inventing results for an empty record [0.04ms]
+
+test\memory.test.ts:
+(pass) an explicit {{memory}} template lists the memories, the project's first, then the pinned bodies; session_start records their paths and hashes [1160.23ms]
+(pass) with no memories the system prompt has no memory part, and no note is recalled [1297.23ms]
+(pass) a developer message gets one recall note before it: the best unseen matches above the threshold, best first [1166.07ms]
+(pass) a custom system without {{memory}} records no startup pins, recalls the unsent pin, then remembers that recall on continuation [2250.81ms]
+(pass) a pinned memory is seen from the start and never recalled [1305.27ms]
+294 |   expect(first.memory.index.map((ref: { id: string }) => ref.id)).toEqual([
+295 |     "quartermaster-is-a-bun-coding-agent-c1c2c3", "answers-in-british-english-b2e4f6",
+296 |   ]);
+297 |   expect(first.systemPrompt).toContain("Use British spelling");
+298 |   expect(first.systemPrompt).not.toContain("frozen-lockfile-in-a-fresh-worktree");
+299 |   expect(start(second).settings.memory).toEqual({ recall: false, recallCount: 1 });
+                                              ^
+error: expect(received).toEqual(expected)
+
+  {
++   "integrity": false,
+    "recall": false,
+    "recallCount": 1,
+  }
+
+- Expected  - 0
++ Received  + 1
+
+      at <anonymous> (C:\Users\alanw\.quartermaster\worktrees\quartermaster-473450\.scratch\calm-exchange\integrity\test\memory.test.ts:299:41)
+(fail) memory.recallCount caps a note, and memory.recall false turns recall off [2002.39ms]
+(pass) memory_search returns compact matches and memory_get a memory whole, which then counts as seen [1330.73ms]
+(pass) a Handoff is found by memory_search with kind handoff, and never recalled [2017.08ms]
+(pass) an edited memory file is picked up by the next session, and qm memory reindex rebuilds the index from the files [2669.18ms]
+(pass) a project cannot turn off Memory Integrity to inject unreviewed pins or recalls [1271.09ms]
+
+test\retro.test.ts:
+(pass) /retro: a last turn from RETRO.md after a recorded message of the nearest memories; the fixed proposals are recorded, and nothing is applied [1382.27ms]
+(pass) a session of retro.minTurns turns runs the retrospective when it ends; a shorter one is skipped [2044.67ms]
+(pass) retro.auto off and retro.minTurns are settings [1921.43ms]
+(pass) a Handoff ending: one request holds HANDOFF.md then RETRO.md; the reply is split into the Handoff and the proposals [1167.57ms]
+(pass) a short session's Handoff is drafted as before, with HANDOFF.md alone [1377.07ms]
+(pass) retro.autoApply accepts every proposal as it is recorded [1269.18ms]
+(pass) a reply without a usable block records nothing and says so [1223.75ms]
+(pass) Memory Integrity keeps proposals pending and omits automatic retrospective memory lists [1263.28ms]
+
+test\serve-handoff.test.ts:
+129 |   await events.until((e) => e.type === "session_ended");
+130 |   // The drafting turn is announced with the message Quartermaster wrote, then streams as any turn does.
+131 |   const drafting = events.events.find((e) => e.type === "handoff_drafting");
+132 |   expect(drafting).toEqual({ type: "handoff_drafting", label: "Handoff requested by Quartermaster", text: expect.any(String) });
+133 |   // The built-in instruction, unchanged: its hash is the constant instruction's.
+134 |   expect("sha256:" + createHash("sha256").update(drafting.text).digest("hex")).toBe(BUILTIN_HANDOFF_INSTRUCTION.hash);
+                                                                                     ^
+error: expect(received).toBe(expected)
+
+Expected: "sha256:e5bd916baaa98a2e861e03ea61f519de12bc2215a5872ff1ca224b8cf53b2a67"
+Received: "sha256:38779c75e9c43b3eb36aecce0b2d4537fccae6dd76505e2ff7923a267cb35112"
+
+      at <anonymous> (C:\Users\alanw\.quartermaster\worktrees\quartermaster-473450\.scratch\calm-exchange\integrity\test\serve-handoff.test.ts:134:80)
+(fail) a Handoff requested in a running session is drafted as its last turn, labelled, then ready, and the session ends with reason handoff [1282.69ms]
+(pass) starting from a Handoff with edited text and another model opens a live session whose first message is the text alone; a second start is 409 naming it [1299.01ms]
+(pass) a past session's Handoff, left unstarted by qm run, is read and started later through the API with its own settings [1985.56ms]
+(pass) a session with no Handoff has none to read or start from, and a Handoff cannot be asked of a session not running or mid-turn [1678.82ms]
+(pass) a start with bad settings is refused and starts nothing [1744.37ms]
+(pass) an automatic Handoff in a session from the app is drafted after the turn that reached the share, with the trigger's figures [1515.94ms]
+(pass) a drafting failure offers its choice: retry drafting gives the Handoff, and the state is in the running session's entry meanwhile [1436.19ms]
+(pass) after a drafting failure, build by fixed rules ends the session with a rule-built Handoff; refused when no failure waits [1346.95ms]
+(pass) a drafting request refused at the context limit is answered with a rule-built Handoff at once, flagged as such [1254.82ms]
+(pass) an interrupt during drafting records no Handoff and leaves the session open for the next message [1210.28ms]
+(pass) the Handoff resources refuse no token, a wrong token, a foreign Origin and a foreign Host, and nothing refused is acted on [1615.13ms]
+
+5 tests failed:
+(fail) anthropic (Anthropic messages) > a drafting request that fails at the context limit gets a Handoff built by fixed rules, marked rule-built [1399.75ms]
+(fail) copilot gpt-4.1 (chat completions) > a drafting request that fails at the context limit gets a Handoff built by fixed rules, marked rule-built [1541.68ms]
+(fail) codex gpt-5.4 (Codex responses) > a drafting request that fails at the context limit gets a Handoff built by fixed rules, marked rule-built [1282.82ms]
+(fail) memory.recallCount caps a note, and memory.recall false turns recall off [2002.39ms]
+(fail) a Handoff requested in a running session is drafted as its last turn, labelled, then ready, and the session ends with reason handoff [1282.69ms]
+
+ 43 pass
+ 5 fail
+ 345 expect() calls
+Ran 48 tests across 4 files. [66.00s]

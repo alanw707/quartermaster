@@ -1,0 +1,146 @@
+$ bun scripts/test-affected.ts
+test/prompts.test.ts
+test/tool-budget.test.ts
+test/ui-eval-runs.test.ts
+test/ui-layout.test.ts
+test/ui-live-scroll.test.ts
+test/ui-memory-provenance.test.ts
+test/ui-project.test.ts
+test/ui-providers.test.ts
+test/ui-settings-extensible.test.ts
+test/ui-settings.test.ts
+test/ui-sidebar.test.ts
+test/ui.test.ts
+bun test v1.4.5 (a7733435c)
+
+test\prompts.test.ts:
+(pass) with no prompt files, the first request is as before apart from the environment facts [1348.96ms]
+(pass) a user prompt file replaces the built-in, a project one replaces the user's, and each source is recorded [1126.15ms]
+(pass) a project SYSTEM.md replaces the user's [1207.36ms]
+(pass) APPEND_SYSTEM.md, the user's and then the project's, is added to the end of the system prompt [1131.59ms]
+(pass) placeholders are filled, the git branch is read from the repository, and an unknown one is left and warned about [1467.28ms]
+(pass) outside a repository the git branch is empty, and a line whose placeholders are all empty is left out [1015.75ms]
+(pass) AGENTS.md files go into the prompt in order, user first then root-most folder down, each headed by its path; CLAUDE.md only where there is no AGENTS.md [1180.20ms]
+(pass) editing prompt files during a running session changes none of its requests, its Handoff included [1075.89ms]
+(pass) a continued session sends its recorded system fragments and tool descriptions, whatever the prompt files say now [1686.16ms]
+(pass) a rule-built Handoff follows HANDOFF-RULES.md, and records the template it was built from [1198.38ms]
+(pass) a record from before prompt files still reads: its Handoff names the instruction's version, and its requests verify [1607.31ms]
+
+test\tool-budget.test.ts:
+(pass) the default Resident Tools' definitions stay within their budget [52.78ms]
+(pass) in a TypeScript folder the Resident Tools, the code tools with them, stay within their budget [34.36ms]
+(pass) the default tool interface's definitions measure 5,500 characters [38.62ms]
+(pass) the short tool interface's definitions measure 4,893 characters [33.22ms]
+(pass) the file tool interface's definitions measure 5,295 characters [33.30ms]
+(pass) built-in desktop prompt stays under 100 o200k tokens with project rules and searchable memory [40.85ms]
+
+test\ui-eval-runs.test.ts:
+(pass) with no runs, the section says how to make one [1139.67ms]
+(pass) runs are listed with label, model, date and outcomes; one opens its trials; two chosen open their comparison [14274.51ms]
+
+test\ui-layout.test.ts:
+(pass) the sidebar groups sessions by folder and shows each one's status changing live, without polling [2334.79ms]
+(pass) two tabs stream at once; a tab switched back to shows what arrived meanwhile, on the stream it never closed [2119.91ms]
+(pass) an ended session offers Continue; continued, it takes messages in its tab, in the same record [2971.67ms]
+(pass) a session that ended in a Handoff offers its Handoff, not Continue [2057.39ms]
+(pass) Activity is a wide transient strip above Chat and hands completed work to Workers history [4473.59ms]
+(pass) the drawer's tabs show the current session's cost, context, requests and Handoff [2823.31ms]
+(pass) the new-session form preselects the settings' provider and model, lists recent folders, and takes a folder from the system dialog [1919.99ms]
+(pass) in a plain browser the folder is typed: no dialog button is offered [1773.88ms]
+(pass) the new-session form offers the model's thinking levels and context windows, and the session starts with the ones picked [1689.58ms]
+(pass) the composer's model menu is worked by the keyboard alone: open, move, pick, close [1766.12ms]
+(pass) only the panes scroll: the page stays put with a long conversation scrolled back to its start [1727.06ms]
+(pass) a delayed model acknowledgement keeps Send disabled and preserves the draft until an explicit send [1669.07ms]
+(pass) the composer splits the model menu: a thinking level to click or arrow through, a context window only when there are two, the footer's one context figure after a request; none switch while a turn runs [1824.48ms]
+(pass) a session's header shows its project files and its permission level; yolo is offered, said loudly, and runs unasked [4490.01ms]
+(pass) a session's header lists the extensions it loaded (milestone five, ticket 01) [1446.24ms]
+(pass) the drawer shows Proposals when no session is shown, and the tab picked otherwise [592.16ms]
+(pass) a request's bar is against the largest request, and never thinner than a visible tick [618.54ms]
+(pass) a stacked bar leaves out a kind too small to see, rather than draw a sliver [622.62ms]
+(pass) closing a tab protects the unsent draft until explicit discard [1899.69ms]
+(pass) refresh with three running sessions keeps tabs, streams and drafts [2102.28ms]
+(pass) opening a session keeps an expanded turn, catches up and fetches each report once [1686.22ms]
+(pass) Usage distinguishes retry attempts from replies and preserves missing usage [2242.40ms]
+(pass) auto-continue keeps one conversation, its earlier messages and the unsent draft [1850.28ms]
+(pass) the selected session stays visible as space changes and tabs support keyboard navigation [2574.41ms]
+(pass) steering during automatic handoff reaches the resumed chief without exposing the drafting prompt [2453.18ms]
+(pass) consecutive automatic handoffs preserve the draft with a delayed session response [2687.19ms]
+(pass) consecutive automatic handoffs preserve the draft with a stale session response [2583.63ms]
+(pass) pin and rename sidebar sessions and folders without touching a live draft [2223.40ms]
+(pass) a failed sidebar rename does not hide an overlapping successful pin [1781.19ms]
+
+test\ui-live-scroll.test.ts:
+(pass) the Exchange follows streaming answers, pauses while reading and resumes at the bottom [4255.82ms]
+(pass) finishing a turn leaves inspected work open, focused and in place (summary) [4682.10ms]
+(pass) finishing a turn leaves inspected work open, focused and in place (inside output) [4189.62ms]
+(pass) a turn started outside the page's composer shows as working there too [8140.15ms]
+(pass) a command preview scrolls and stays visible by default [7964.15ms]
+(pass) a command preview scrolls and auto-collapses when enabled [7972.39ms]
+(pass) a running command that sends its output to a file says so, since it shows nothing until it ends [8027.70ms]
+(pass) a permission answer pressed twice is sent once: the call is allowed and nothing is reported as wrong [6375.26ms]
+(pass) while a command runs, its card says running and the turn's line says what it waits on; a prompt says it waits for the answer [7405.89ms]
+
+test\ui-memory-provenance.test.ts:
+(pass) the Memory view's columns and flags; an outdated decision traced to its session, verified, approved and retired [2001.04ms]
+
+test\ui-project.test.ts:
+(pass) a folder's heading shows its branch, a worktree's says whose worktree it is, and a folder outside git shows neither [9345.40ms]
+(pass) the tooltip identifies a session whose turn changed files, until its next turn starts [2244.25ms]
+
+test\ui-providers.test.ts:
+(pass) Anthropic: a pasted key is saved, never shown again; Log out removes it [1617.42ms]
+(pass) Copilot: the device code and address are shown, and the screen follows the approval to logged in [1939.02ms]
+(pass) Codex: the core takes the browser's return to its callback [1773.93ms]
+(pass) Codex: the address the browser ended on, pasted, finishes the sign-in [1109.59ms]
+(pass) a 409 'run qm login' in the app links to the Providers screen, where the login is made [1786.30ms]
+
+test\ui-settings-extensible.test.ts:
+(pass) Extensions: each with its source, tools and commands; the switches, worked from the keyboard, write extensions.off and tools.core [1727.37ms]
+(pass) Skills: each with its source and use; the switch writes skills.off [1699.00ms]
+(pass) MCP: servers with their source and catalogue; Refresh builds a catalogue, a failing start says why; the switch writes mcp.off [1907.71ms]
+(pass) Memory: listed by layer, searched, opened, edited, pinned, superseded and deleted to the bin folder [2721.21ms]
+(pass) the Prompts tab labels {{skills}}, {{memory}} and tool_search's catalogue with their sources [1133.68ms]
+(pass) the Exchange and the Inspector label each message's source: an extension, changed input with what was typed, a Handoff and the developer [2787.44ms]
+(pass) a session started from a Handoff labels its first message as the Handoff, and the drafting message as Quartermaster's [2933.06ms]
+
+test\ui-settings.test.ts:
+(pass) changing a setting writes its file and shows its new source [1844.33ms]
+(pass) values, prompts and rules from the project are marked as the project's [1810.00ms]
+(pass) the prompt preview matches the first request of a session then started in that folder [1838.13ms]
+(pass) removing a rule takes it out of its file and off the list [1443.65ms]
+(pass) the network log lists a login's calls, newest first [1866.14ms]
+(pass) General fits narrow and wide panes, keeps edits through search and shows the next graphics mode [1597.25ms]
+
+test\ui-sidebar.test.ts:
+(pass) Chief deletion keeps workers by default and offers all nested workers across worktrees [3044.19ms]
+(pass) folder removal includes hidden handoffs and nested workers, protects unrelated projects and requires fresh confirmation [2068.52ms]
+(pass) with many sessions only they scroll: the update banner, Settings and the version stay in view [2918.32ms]
+(pass) a collapsed folder stays collapsed when a newer session moves its group to the top [3893.18ms]
+(pass) waiting to restart, the banner and its Cancel stay even when a later check cannot reach the new version's tarball [1983.49ms]
+(pass) an ended session is deleted from its item: Delete, then Delete? Yes; No keeps it; a live session stops and moves to Trash after confirmation [6012.71ms]
+(pass) a session's row is titled by its first message, with its model and its start in local time; until then, by its model [4002.18ms]
+
+test\ui.test.ts:
+(pass) the page opened with the token lists a past session, and opens its exchange and cost table [4389.34ms]
+(pass) sessions linked by a Handoff show where each came from, and a past session links to the one before and after it with the chain's total [3160.90ms]
+(pass) the inspector says why a request read less from cache than the one before it [2608.20ms]
+(pass) the inspector opens on a request from the session's request list, with its parts, a part in full, and the verified raw bytes [2528.73ms]
+(pass) the inspector's system-prompt part names its prompt file and each instruction file, and the tool definitions part each description file [2669.29ms]
+(pass) the inspector shows a part the cache ended inside as partly cached, with its estimated cached tokens [2161.81ms]
+(pass) the session view ranks its tool results by cost, opens a tool to list its calls, and marks usage the provider did not report [2479.09ms]
+(pass) a long session's requests are paged, the latest page first, and a page holding a failed request is marked and a click away [2748.26ms]
+(pass) a session started from the form streams its reply and shows the turn's usage, and shows as running in the list [2191.66ms]
+(pass) a write asked about in a session from the app is allowed from the page, and its result shown [2054.18ms]
+(pass) a past session repriced against a model picked from another provider's table [2362.36ms]
+(pass) a past session's context usage report: per-turn table and bars by category, and the largest parts, all labelled estimated [3101.56ms]
+(pass) suggestions are shown with their figures and a link to the session they came from; with nothing to suggest, the view says so [5211.46ms]
+(pass) the page without the token shows no sessions and says why [2355.98ms]
+(pass) a Handoff drafted from the app is edited, started on another model, and the new session's first reply shown [2559.37ms]
+(pass) a drafting failure in the app offers retry and the rules; the rule-built Handoff is marked so [1995.41ms]
+(pass) a past session whose Handoff was never started shows it, and starts it from its view [2597.38ms]
+(pass) archive shows progress, then messages even if optional history stalls or fails [2187.39ms]
+
+ 103 pass
+ 0 fail
+ 936 expect() calls
+Ran 103 tests across 12 files. [282.86s]

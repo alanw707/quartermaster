@@ -1,0 +1,332 @@
+$ bun scripts/test-affected.ts
+test/cache-miss-cause.test.ts
+test/context-size.test.ts
+test/cost-total.test.ts
+test/cost.test.ts
+test/desktop-run.test.ts
+test/history-summary.test.ts
+test/mcp-session.test.ts
+test/memory.test.ts
+test/model-switch.test.ts
+test/output-profile.test.ts
+test/prompts.test.ts
+test/rebuild-check.test.ts
+test/runner-events.test.ts
+test/serve-context.test.ts
+test/serve-inspector-wires.test.ts
+test/serve-inspector.test.ts
+test/serve-settings.test.ts
+test/session-tree.test.ts
+test/tool-budget.test.ts
+test/tool-interface.test.ts
+test/tool-result-costs.test.ts
+test/ui-layout.test.ts
+test/ui-tree.test.ts
+test/ui.test.ts
+test/unknown-prices.test.ts
+test/visual-check.test.ts
+bun test v1.4.5 (a7733435c)
+
+test\cache-miss-cause.test.ts:
+(pass) a missing cache count after a warm request is unknown, not a cache miss [0.49ms]
+(pass) a model switch is the cause, whatever else changed with it [0.36ms]
+(pass) a changed tool definition is the cause, before the system prompt and the messages [0.09ms]
+(pass) a changed system prompt is the cause when the tools are the same [0.06ms]
+(pass) an edited message is named with its part in the request [0.21ms]
+(pass) the cache marker moving to the newest message is not a change [0.12ms]
+(pass) a message no longer sent is named without a part [0.10ms]
+(pass) with nothing changed the cache cause is uncertain, and the time between the two requests is told [0.21ms]
+
+test\context-size.test.ts:
+(pass) screenshot encoding length cannot trigger context pressure [0.58ms]
+(pass) local tool metadata does not inflate context or hide the tool result [2.47ms]
+(pass) opaque reasoning and signatures are preserved on the wire but do not inflate local counts [0.33ms]
+(pass) image blocks on all three wires are weighted separately from text [0.14ms]
+(pass) protocol-shaped arguments, outputs and schemas stay literal [0.16ms]
+(pass) cache decisions recognise recorded wire providers and reset on model changes [3.67ms]
+
+test\cost-total.test.ts:
+(pass) a session on one provider still totals to one cost, with no other field [0.35ms]
+(pass) a session that switched provider totals each provider's costs apart instead of going unknown [1.11ms]
+(pass) a turn whose price is unknown keeps the total unknown, but the known part is still shown [0.16ms]
+(pass) totals across sessions take each part of a switched session into its own provider's total [0.39ms]
+(pass) a turn with no price names the provider and model it has no price for, so a view can say why [0.15ms]
+(pass) Copilot prices claude-sonnet-5 from the published flat rates [0.41ms]
+(pass) Copilot prices claude-sonnet-5.5 from the published flat rates [0.08ms]
+(pass) Copilot prices gpt-5.4-nano from the published flat rates [0.08ms]
+(pass) mai-code-2 uses GitHub's published rates on either side of the promotion cutoff [0.15ms]
+(pass) mai-code-2-flash uses GitHub's published rates on either side of the promotion cutoff [0.08ms]
+(pass) Copilot's included gpt-4.1 is priced at nothing, not unknown [0.11ms]
+
+test\cost.test.ts:
+(pass) each turn prints its tokens, its cost in dollars, the session total and the context share [1097.40ms]
+(pass) usage is written to the session record with the price applied, so cost can be recomputed from it [1047.24ms]
+(pass) a malformed rate date 2027-5-17 cannot silently change billing [990.59ms]
+(pass) a malformed rate date 2027-02-30 cannot silently change billing [1000.57ms]
+(pass) a price changed in the Quartermaster home folder changes the printed cost [1089.03ms]
+(pass) a model missing from the price table prints its tokens and says the price is unknown [1060.40ms]
+(pass) a response with no usage is counted locally and every figure from it is marked [1062.43ms]
+(pass) a turn whose request failed prints no made-up tokens and adds nothing to the session total [1003.53ms]
+
+test\desktop-run.test.ts:
+(pass) a goal evaluates its outcome, repairs and audits again [1062.43ms]
+(pass) a goal respects request limits even inside tool use [1145.45ms]
+(pass) pause and resume preserve the goal and reject duplicate starts and stale controls [1065.98ms]
+(pass) saved workflow honours a gate and advances only on approval [1272.97ms]
+(pass) direct read workers have reports in the combined review without a chief request [1499.49ms]
+(pass) a reopened goal retains its request count and waits for explicit resume [1221.64ms]
+(pass) a stage halts at the retry limit and can be stopped without another turn [1070.71ms]
+(pass) write delegation keeps the patch outside the project until preview and accept [2821.57ms]
+(pass) a built-in workflow can start from the composer and rejects another active plan [1111.16ms]
+(pass) same-folder handoff carries the goal, without auto-resuming the loop [1275.71ms]
+(pass) a manual worker assignment can be steered from its chief before the worker finishes [1288.45ms]
+
+test\history-summary.test.ts:
+(pass) summaries are off by default; on, the share follows masking's rule, or the one set [496.63ms]
+(pass) the cut is always at a reply, so no tool call is parted from its result [465.43ms]
+(pass) the summary is written from the messages: the user's words, the replies trimmed, each call as one line [438.09ms]
+(pass) no summary within the threshold, and none that would save under 5% of the limit [453.26ms]
+(pass) the newest summary recorded is the one in force [449.79ms]
+(pass) with summaries off (the default), every message is sent and nothing is recorded [1157.73ms]
+(pass) past the threshold, the older messages go as one summary, by a decision recorded before the request [1198.43ms]
+(pass) a continued session keeps its summary and its settings, whatever the settings say now [1725.94ms]
+(pass) the Inspector names the summary as the cause of the cache miss it made [1876.50ms]
+(pass) qm replay --summarise measures summaries on a session recorded without them [3560.73ms]
+(pass) qm replay --summarise refuses a session that already summarised its history [2056.55ms]
+
+test\mcp-session.test.ts:
+(pass) a session that never uses MCP never starts a server; the catalogue line says a server has no catalogue yet [1008.83ms]
+(pass) without an mcp.json the bridge is not loaded: no extension listed, no lookup sent [1010.57ms]
+(pass) search uses a matching catalogue without starting the server [1039.03ms]
+(pass) search does not activate a server with a missing or stale catalogue [1101.85ms]
+(pass) use_tool starts the server once: both tools ask even when a server claims readOnlyHint, and the server is stopped at the end [1229.92ms]
+(pass) a recorded mask moves only the replaced MCP result into generic tool results [1458.89ms]
+(pass) an always-allow rule for an MCP tool lets its use_tool call through [1247.44ms]
+(pass) an HTTP server's calls are in network.jsonl, without headers [1168.39ms]
+(pass) a broken server gives a tool error naming it and its stderr, and the turn completes [1213.61ms]
+(pass) a call whose schema changed since the catalogue still runs, with a warning [1357.27ms]
+(pass) a continued session reaches the MCP tools its first search found [1828.15ms]
+(pass) a project mcp.json is a project file, and its entry replaces the user's [1020.97ms]
+(pass) a resident MCP definition is separated only when it matches the recorded wire schema [1029.71ms]
+(pass) codex: MCP calls and bridge results survive the provider wire, but local denial stays generic [2126.98ms]
+(pass) copilot: MCP calls and bridge results survive the provider wire, but local denial stays generic [2067.95ms]
+
+test\memory.test.ts:
+(pass) an explicit {{memory}} template lists the memories, the project's first, then the pinned bodies; session_start records their paths and hashes [1092.31ms]
+(pass) with no memories the system prompt has no memory part, and no note is recalled [1005.02ms]
+(pass) a developer message gets one recall note before it: the best unseen matches above the threshold, best first [1075.17ms]
+(pass) a custom system without {{memory}} records no startup pins, recalls the unsent pin, then remembers that recall on continuation [1603.96ms]
+(pass) a pinned memory is seen from the start and never recalled [1112.17ms]
+(pass) memory.recallCount caps a note, and memory.recall false turns recall off [1845.09ms]
+(pass) memory_search returns compact matches and memory_get a memory whole, which then counts as seen [1151.39ms]
+(pass) a Handoff is found by memory_search with kind handoff, and never recalled [1686.06ms]
+(pass) an edited memory file is picked up by the next session, and qm memory reindex rebuilds the index from the files [2210.50ms]
+
+test\model-switch.test.ts:
+(pass) a switch to another provider's model sends the next request there, on its wire, and the record explains every request [316.18ms]
+(pass) a Copilot long-context switch sends the catalog tier header through Pi [111.84ms]
+(pass) a switch on the same provider changes the model and the thinking level, and back again [104.22ms]
+(pass) a switch is refused while a turn runs, and for a thinking level or context window the model does not offer; nothing is recorded [107.46ms]
+(pass) the context windows offered come from the model's own data, never past what the provider enforces [8.40ms]
+(pass) a Copilot model's own listing decides images and reasoning, over Pi's table [8.89ms]
+
+test\output-profile.test.ts:
+(pass) output profile separates reported and mixed turns, including failures without inventing usage [0.30ms]
+(pass) failed and incomplete turns cannot contribute reported output [0.04ms]
+(pass) aborts and errors count once per request, including overlapping failure events [0.04ms]
+(pass) Copilot access renewal is distinct from a scheduled retry, even with retries disabled [0.05ms]
+(pass) serialized edit subsets reconcile without duplicating calls or exposing content [0.19ms]
+(pass) counts shared edit edges once without counting blank lines or matching interior lines [0.07ms]
+(pass) tree output includes nested workers once, even for unpriced turns with local estimates [0.09ms]
+(pass) Inspector only labels actual retries after a credential renewal [0.10ms]
+
+test\prompts.test.ts:
+(pass) with no prompt files, the first request is as before apart from the environment facts [1059.78ms]
+(pass) a user prompt file replaces the built-in, a project one replaces the user's, and each source is recorded [1017.54ms]
+(pass) a project SYSTEM.md replaces the user's [1207.41ms]
+(pass) APPEND_SYSTEM.md, the user's and then the project's, is added to the end of the system prompt [1039.36ms]
+(pass) placeholders are filled, the git branch is read from the repository, and an unknown one is left and warned about [1454.40ms]
+(pass) outside a repository the git branch is empty, and a line whose placeholders are all empty is left out [1014.95ms]
+(pass) AGENTS.md files go into the prompt in order, user first then root-most folder down, each headed by its path; CLAUDE.md only where there is no AGENTS.md [1372.99ms]
+(pass) editing prompt files during a running session changes none of its requests, its Handoff included [1051.57ms]
+(pass) a continued session sends its recorded system fragments and tool descriptions, whatever the prompt files say now [1605.31ms]
+(pass) a rule-built Handoff follows HANDOFF-RULES.md, and records the template it was built from [1028.10ms]
+(pass) a record from before prompt files still reads: its Handoff names the instruction's version, and its requests verify [2156.82ms]
+
+test\rebuild-check.test.ts:
+(pass) every request of a session follows from its message events, one by one, and names the events each message came from [1093.52ms]
+(pass) the check fails on a record edited by hand to drop a message, naming the message, though every hash still verifies [1540.79ms]
+(pass) the check fails when a tool result is changed by hand, naming the record's event [1041.91ms]
+(pass) qm request reports the rebuild check beside the hash check [1458.96ms]
+(pass) a text-only Copilot tool result explains only notices attributable to its recorded images [417.02ms]
+(pass) Copilot Chat Completions matches one ordered image message per tool-result run, not literal notices [451.73ms]
+
+test\runner-events.test.ts:
+(pass) a turn's reply arrives as text deltas, then its usage, then the end of the turn [91.10ms]
+(pass) a tool call that needs permission reports the call, the question with its description, and the decision [110.03ms]
+(pass) a prompt with no one to answer is decided as denied for end of input [97.42ms]
+(pass) a failed turn reports the failure line in the words the command line prints [90.68ms]
+(pass) the runner writes nothing to stdout or stderr itself [97.67ms]
+(pass) each response sends usage_progress with the turn's tokens so far and the context; none of it is recorded (milestone six) [111.86ms]
+
+test\serve-context.test.ts:
+(pass) a turn's context is split by category, adding up to the reported total of its last successful request, against the model's limit [1796.30ms]
+(pass) each category grows across a multi-turn session with tool results, and a turn with no successful request is shown as such [1975.13ms]
+(pass) the largest parts of the session's last request are listed by size, the big tool result first, with turn, category and an excerpt [1975.31ms]
+(pass) the largest parts carry the inspector's cache figures, a part the cache ended inside showing its estimated cached tokens [2100.81ms]
+(pass) with no context limit known the share is left out, and a turn whose response reported no usage is marked as counted locally [1965.30ms]
+(pass) the context limit the provider stated at session start wins over the price table [2907.79ms]
+(pass) Inspector and Context Usage separate the instructions and skills actually rendered by a custom prompt [2096.05ms]
+
+test\serve-inspector-wires.test.ts:
+(pass) chat completions (Copilot's GPT models): the system message is the system prompt, and a tool message is a tool result [2348.80ms]
+(pass) Anthropic messages through Copilot (Claude models) [2091.98ms]
+(pass) responses (Codex): instructions are the system prompt, a function call is the model's reply, its output a tool result [2363.75ms]
+
+test\serve-inspector.test.ts:
+180 |         const send = (text: string) => controller.enqueue(encoder.encode(text));
+181 |         const tool = script.toolUse;
+182 |         const dropNow = async () => {
+183 |           // The pause lets the chunks reach the client before the connection goes.
+184 |           await Bun.sleep(50);
+185 |           controller.error(new Error("fake provider: dropped mid-stream"));
+                                     ^
+error: fake provider: dropped mid-stream
+      at <anonymous> (C:\Users\alanw\.quartermaster\worktrees\quartermaster-473450\.scratch\calm-exchange\output\test\fake-provider.ts:185:32)
+(pass) a dropped response stream counts as one failure in both the Inspector and output profile [1981.19ms]
+(pass) a session's requests are listed with number, turn, byte length, whether each failed or was a retry, its reported tokens and what its reply did [1548.48ms]
+(pass) a request that read less from cache than the answered one before it is marked a cache miss [1602.72ms]
+(pass) a request is split into its parts, each with its category and marked new, changed or same against the request before [1999.28ms]
+(pass) the estimated split shares the reported input total out over the parts by characters, and the response's usage is shown [1780.32ms]
+(pass) the cached prefix ends at the last leading part that fits in the cached-read tokens, and a shorter prefix than the request before's is flagged [1917.46ms]
+(pass) when the cached-read tokens end inside a part, that part is marked partly cached with its estimated cached tokens [1796.55ms]
+(pass) a request that read as many cached tokens as the request before is not flagged, however the two estimated splits fall [1871.14ms]
+(pass) a request's raw bytes are the bytes sent, verified against their hash, with the statement qm request prints [2274.99ms]
+(pass) a tampered record is refused: the inspector shows no parts and no bytes, and says why [1861.56ms]
+(pass) queued output profiles use the latest worker snapshot and preserve damaged line diagnostics [2185.89ms]
+
+test\serve-settings.test.ts:
+(pass) the config read gives every setting's value in effect and its source, read afresh each time [490.77ms]
+(pass) a write sets one key at one layer, keeps the file's other keys in 2-space JSON, and refuses a wrong value with the reason [521.54ms]
+(pass) the prompt preview equals, byte for byte, what the first request of a session then started in that folder sends [1208.25ms]
+(pass) a custom base with no placeholders sends none of the discovered fragments [622.18ms]
+(pass) Settings lists and copies the skills heading, resolving project over user over built-in [640.18ms]
+(pass) a built-in prompt file is copied to the user's or the project's folder, never over a file already there [599.51ms]
+(pass) the always-allow rules are listed, user then project, and one is removed from its own file [500.38ms]
+(pass) a file Settings shows opens in the configured app; any other path is refused [545.12ms]
+(pass) with no QM_OPEN_COMMAND, Windows opens through ShellExecute, so a type with no app set gets the 'Open with' picker [3.96ms]
+(pass) with extensions, skills, memory and MCP, the preview still equals the first request byte for byte, and labels {{skills}}, {{memory}} and the catalogue with their sources [1175.68ms]
+(pass) graphics accepts only two user choices and ignores project overrides [501.46ms]
+
+test\session-tree.test.ts:
+(pass) workers nest under their chief, in the order they started; other sessions are roots in the order given [0.33ms]
+(pass) a later job whose worktree opens first precedes the slower job in the tree [0.06ms]
+(pass) a worker's own workers nest again; flatten is depth first and counts every worker [0.12ms]
+(pass) a worker whose chief's record is missing is a root; a Handoff's successor is never a worker [0.04ms]
+(pass) a loop of chiefs, which only a hand-edited record can make, is cut: every session is placed once [0.04ms]
+(pass) treeOf finds the whole tree from any of its sessions [0.11ms]
+(pass) a worker's summary carries its link and its brief's first line as its title [0.31ms]
+(pass) the tree's cost: each session's, and totals per provider and unit, notional never added to billed [0.72ms]
+(pass) the sidebar's tree: a worker stays under its chief whatever folder it works in; the count says how many run [0.32ms]
+
+test\tool-budget.test.ts:
+(pass) the default Resident Tools' definitions stay within their budget [34.78ms]
+(pass) in a TypeScript folder the Resident Tools, the code tools with them, stay within their budget [32.85ms]
+(pass) the default tool interface's definitions measure 5,500 characters [38.06ms]
+(pass) the short tool interface's definitions measure 4,893 characters [39.61ms]
+(pass) the file tool interface's definitions measure 5,295 characters [46.67ms]
+(pass) built-in desktop prompt stays under 100 o200k tokens with project rules and searchable memory [37.82ms]
+
+test\tool-interface.test.ts:
+(pass) each arm's session_start.tools: default unchanged, short the same tools described shorter, file in place of read, write and edit [2252.27ms]
+(pass) tools.interface takes default, short or file, and refuses anything else [970.94ms]
+(pass) file at the ask level: a read is never asked about, a write and an edit are, as write and edit; the stale-file guard and checkpoints as theirs [1103.98ms]
+(pass) file at the allow-edits level: a write and an edit go through, as write and edit do; a denied one changes nothing [1694.13ms]
+(pass) a continued session keeps its arm, whatever tools.interface says now; the file tool's reads count for the stale-file guard [2926.79ms]
+(pass) permissions decide a file call exactly as its op's own tool, and describe it so [441.33ms]
+(pass) the preview rules, masking and the Inspector see a file call's op [446.28ms]
+
+test\tool-result-costs.test.ts:
+(pass) each tool result's cost is what the requests after it carried: its text, then its mask line once a batch masked it [1104.98ms]
+(pass) a failed request and its retry each count as carrying the results before them [1050.11ms]
+(pass) a call through the lookup is named by the tool it used, and tools are ranked by their summed cost [449.90ms]
+(pass) the API lists every request with uncached input, cache reads and writes as reported, null for none, and serves the tool result costs [1966.15ms]
+(pass) the profiler distinguishes identical reads from changed files and different slices [1094.35ms]
+
+test\ui-layout.test.ts:
+(pass) the sidebar groups sessions by folder and shows each one's status changing live, without polling [4047.93ms]
+(pass) two tabs stream at once; a tab switched back to shows what arrived meanwhile, on the stream it never closed [2637.23ms]
+(pass) an ended session offers Continue; continued, it takes messages in its tab, in the same record [3439.44ms]
+(pass) a session that ended in a Handoff offers its Handoff, not Continue [1941.25ms]
+(pass) Activity is a wide transient strip above Chat and hands completed work to Workers history [6705.16ms]
+(pass) the drawer's tabs show the current session's cost, context, requests and Handoff [9401.27ms]
+(pass) the new-session form preselects the settings' provider and model, lists recent folders, and takes a folder from the system dialog [2283.20ms]
+(pass) in a plain browser the folder is typed: no dialog button is offered [1488.37ms]
+(pass) the new-session form offers the model's thinking levels and context windows, and the session starts with the ones picked [2148.99ms]
+(pass) the composer's model menu is worked by the keyboard alone: open, move, pick, close [1795.67ms]
+(pass) only the panes scroll: the page stays put with a long conversation scrolled back to its start [1874.43ms]
+(pass) a delayed model acknowledgement keeps Send disabled and preserves the draft until an explicit send [1740.08ms]
+(pass) an off-only model shows Off before and during a reply [1735.60ms]
+(pass) the composer splits the model menu: a thinking level to click or arrow through, a context window only when there are two, the footer's one context figure after a request; none switch while a turn runs [1831.07ms]
+(pass) a session's header shows its project files and its permission level; yolo is offered, said loudly, and runs unasked [3677.18ms]
+(pass) a session's header lists the extensions it loaded (milestone five, ticket 01) [1495.65ms]
+(pass) the drawer shows Proposals when no session is shown, and the tab picked otherwise [582.52ms]
+(pass) a request's bar is against the largest request, and never thinner than a visible tick [558.65ms]
+(pass) a stacked bar leaves out a kind too small to see, rather than draw a sliver [564.26ms]
+(pass) closing a tab protects the unsent draft until explicit discard [1859.62ms]
+(pass) refresh with three running sessions keeps tabs, streams and drafts [1904.62ms]
+(pass) opening a session keeps an expanded turn, catches up and fetches each report once [2317.93ms]
+(pass) Usage distinguishes retry attempts from replies and preserves missing usage [2896.06ms]
+(pass) auto-continue keeps one conversation, its earlier messages and the unsent draft [2312.45ms]
+(pass) the selected session stays visible as space changes and tabs support keyboard navigation [2524.17ms]
+(pass) steering during automatic handoff reaches the resumed chief without exposing the drafting prompt [1877.67ms]
+(pass) consecutive automatic handoffs preserve the draft with a delayed session response [2534.18ms]
+(pass) consecutive automatic handoffs preserve the draft with a stale session response [2465.62ms]
+(pass) pin and rename sidebar sessions and folders without touching a live draft [2612.42ms]
+(pass) a failed sidebar rename does not hide an overlapping successful pin [1652.86ms]
+
+test\ui-tree.test.ts:
+(pass) workers nest under their chief, collapsed, running while they run; the delegate card opens each worker and its Inspector; Usage shows the tree's total [3468.12ms]
+(pass) the running delegate beacon stays centered on Job 1 when the inline row wraps [1980.87ms]
+
+test\ui.test.ts:
+(pass) the page opened with the token lists a past session, and opens its exchange and cost table [2165.24ms]
+(pass) sessions linked by a Handoff show where each came from, and a past session links to the one before and after it with the chain's total [2762.22ms]
+(pass) the inspector says why a request read less from cache than the one before it [4452.26ms]
+(pass) the inspector opens on a request from the session's request list, with its parts, a part in full, and the verified raw bytes [3655.00ms]
+(pass) the inspector's system-prompt part names its prompt file and each instruction file, and the tool definitions part each description file [4349.34ms]
+(pass) the inspector shows a part the cache ended inside as partly cached, with its estimated cached tokens [2338.53ms]
+(pass) the session view ranks its tool results by cost, opens a tool to list its calls, and marks usage the provider did not report [2305.09ms]
+(pass) a long session's requests are paged, the latest page first, and a page holding a failed request is marked and a click away [2871.46ms]
+(pass) a session started from the form streams its reply and shows the turn's usage, and shows as running in the list [2069.37ms]
+(pass) a write asked about in a session from the app is allowed from the page, and its result shown [2001.19ms]
+(pass) a past session repriced against a model picked from another provider's table [2157.94ms]
+(pass) a past session's context usage report: per-turn table and bars by category, and the largest parts, all labelled estimated [4231.10ms]
+(pass) suggestions are shown with their figures and a link to the session they came from; with nothing to suggest, the view says so [4909.23ms]
+(pass) the page without the token shows no sessions and says why [2206.00ms]
+(pass) a Handoff drafted from the app is edited, started on another model, and the new session's first reply shown [2655.50ms]
+(pass) a drafting failure in the app offers retry and the rules; the rule-built Handoff is marked so [1854.65ms]
+(pass) a past session whose Handoff was never started shows it, and starts it from its view [2415.08ms]
+(pass) archive shows progress, then messages even if optional history stalls or fails [2050.49ms]
+
+test\unknown-prices.test.ts:
+(pass) the words: unknown turns counted, a total with what it leaves out, nothing known is 'unknown' [0.19ms]
+(pass) qm run: an unknown turn reads 'unknown', and the session total says what it leaves out [0.28ms]
+(pass) qm cost and qm sessions: each turn's cell and the session's total [0.52ms]
+(pass) totals over sessions say beside them which turns they leave out [0.27ms]
+(pass) the Session Tree's totals (qm cost --tree, the Usage tab) count a worker's unknown turns [0.62ms]
+(pass) the reprice view: the session's own cost of an unknown turn is unknown [0.44ms]
+(pass) eval: a trial's and a run's cost say what they leave out [0.29ms]
+(pass) the app: an Exchange's and the live view's usage line, a session's head and the Usage tab's total [0.49ms]
+
+test\visual-check.test.ts:
+(pass) workflow instructions appear in the Inspector when there is no typed message [1.88ms]
+(pass) visual checks reject ambiguous commands, unsafe baseline paths and bad thresholds [1.97ms]
+(pass) visual check catches a broken button and a shifted layout, saves evidence, and passes after repair [8440.53ms]
+(pass) stopping a visual check waits for Edge to release its temporary profile [821.31ms]
+(pass) refuses credential entry and unapproved links and redirects before reaching another server [4912.33ms]
+
+ 238 pass
+ 0 fail
+ 1962 expect() calls
+Ran 238 tests across 26 files. [305.91s]

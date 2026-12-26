@@ -1,0 +1,109 @@
+diff --git a/src/copilot.ts b/src/copilot.ts
+index 28257eb..abe60ef 100644
+--- a/src/copilot.ts
++++ b/src/copilot.ts
+@@ -237,6 +237,8 @@ export type CopilotModel = {
+   contextWindow?: number;
+   maxPromptTokens?: number;
+   maxOutputTokens?: number;
++  /** The account's advertised vision capability; undefined when the listing omits it. */
++  acceptsImages?: boolean;
+   /** The account's policy for the model ("enabled", "disabled"); undefined when Copilot states none. A disabled model is enabled in the account's Copilot settings. */
+   policy?: string;
+   /** `supported_endpoints` as Copilot lists them (`/chat/completions`, `/v1/messages`, `/responses`, `ws:/responses`); undefined when it names none. */
+@@ -269,6 +271,7 @@ export async function listCopilotModels(): Promise<CopilotModel[]> {
+       contextWindow: limit(m.capabilities?.limits?.max_context_window_tokens),
+       maxPromptTokens: limit(m.capabilities?.limits?.max_prompt_tokens),
+       maxOutputTokens: limit(m.capabilities?.limits?.max_output_tokens),
++      acceptsImages: typeof m.capabilities?.supports?.vision === "boolean" ? m.capabilities.supports.vision : undefined,
+     }));
+ }
+ 
+diff --git a/src/gateway.ts b/src/gateway.ts
+index 7927b5b..1726cf4 100644
+--- a/src/gateway.ts
++++ b/src/gateway.ts
+@@ -215,7 +215,9 @@ export function copilotModel(modelId: string, baseUrl: string, listed: CopilotMo
+           ...(WIRE_COMPAT[api] ? { compat: WIRE_COMPAT[api] } : {}),
+         };
+   // `provider: "github-copilot"` makes Pi add Copilot's per-request headers (X-Initiator, Openai-Intent).
+-  return { ...model, baseUrl, headers: { ...COPILOT_HEADERS } };
++  // The account listing is authoritative even when it explicitly disables vision.
++  const input: Model<Api>["input"] = listed.acceptsImages === undefined ? model.input : listed.acceptsImages ? ["text", "image"] : ["text"];
++  return { ...model, input, baseUrl, headers: { ...COPILOT_HEADERS } };
+ }
+ 
+ /**
+diff --git a/test/copilot-session.test.ts b/test/copilot-session.test.ts
+index 327ba27..580dbcd 100644
+--- a/test/copilot-session.test.ts
++++ b/test/copilot-session.test.ts
+@@ -4,7 +4,8 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+ import { basename, join } from "node:path";
+ import { startFakeCopilot, type FakeCopilot } from "./fake-copilot.ts";
+ import { failure } from "./fake-provider.ts";
+-import { sandbox, type Sandbox } from "./harness.ts";
++import { screenshot } from "./chat-image-fixture.ts";
++import { sandbox, serve, type Sandbox } from "./harness.ts";
+ 
+ /**
+  * Copilot sessions: what differs from the Anthropic API is credentials that
+@@ -339,3 +340,38 @@ test("the listing overrides Pi's table: a model Pi sends by responses that lists
+ test("a model whose entry names no endpoints keeps Pi's choice", async () => {
+   expect(await wireFor("gpt-4.1")).toEqual({ paths: ["/chat/completions"], wire: "openai-completions" });
+ });
++
++for (const { model, vision, acceptsImages } of [
++  { model: "mai-code-2", vision: true, acceptsImages: true },
++  { model: "mai-code-2-flash", vision: true, acceptsImages: true },
++  { model: "gpt-4.1", vision: false, acceptsImages: false },
++  { model: "gpt-4.1", vision: undefined, acceptsImages: true },
++  { model: "unlisted-in-pi", vision: undefined, acceptsImages: false },
++]) {
++  test(`Copilot image input follows the model listing for ${model} (vision ${vision})`, async () => {
++    fake.models = [{ id: model, vision, endpoints: ["/chat/completions"] }];
++    expect((await login()).code).toBe(0);
++    fake.chat.script({ chunks: ["Image received."] });
++    const core = await serve(box, fake.env);
++    try {
++      const post = (url: string, body: unknown) => core.api(url, {
++        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
++      });
++      const started = await post("/api/sessions", { provider: "copilot", model, cwd: box.work, permissionLevel: "ask" });
++      expect(started.status, await started.clone().text()).toBe(201);
++      const { id } = await started.json() as { id: string };
++      const data = screenshot.toString("base64");
++      const response = await post(`/api/sessions/${id}/messages`, { text: "What is in this image?", image: { type: "image", mimeType: "image/png", data } });
++      expect(response.status).toBe(acceptsImages ? 202 : 400);
++      if (!acceptsImages) {
++        expect(await response.text()).toContain("does not support image attachments");
++        expect(fake.chat.requests).toHaveLength(0);
++        return;
++      }
++      await firstTurnDone();
++      expect(fake.chat.requests[0]?.json.messages.at(-1).content).toContainEqual({ type: "image_url", image_url: { url: `data:image/png;base64,${data}` } });
++    } finally {
++      await core.stop();
++    }
++  }, 30_000);
++}
+diff --git a/test/fake-copilot.ts b/test/fake-copilot.ts
+index cca71a6..b621d70 100644
+--- a/test/fake-copilot.ts
++++ b/test/fake-copilot.ts
+@@ -19,6 +19,7 @@ export type FakeCopilotRequest = {
+ };
+ 
+ export type FakeCopilotModel = {
++  vision?: boolean;
+   id: string;
+   /** "chat" unless stated; Copilot also lists embedding models. */
+   type?: string;
+@@ -156,6 +157,7 @@ export function startFakeCopilot(): FakeCopilot {
+             capabilities: {
+               type: m.type ?? "chat",
+               family: m.id,
++              ...(m.vision === undefined ? {} : { supports: { vision: m.vision } }),
+               limits: {
+                 max_context_window_tokens: m.contextWindow,
+                 max_prompt_tokens: m.maxPrompt,

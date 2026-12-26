@@ -1,0 +1,32 @@
+bun test v1.4.5 (a7733435c)
+
+test\ui-performance.test.ts:
+opened in 332 ms
+(pass) a session of 2000 entries opens to its last turn in under a second [923.46ms]
+worst frame while scrolling: 111 ms
+172 |   console.log(`worst frame while scrolling: ${Math.round(worst)} ms`);
+173 |   if (TURNS === 1000) {
+174 |     // Keep the late verification update in the scenario even on a slow machine.
+175 |     await page.locator("#live .turn p.not-verified").nth(TURNS - 1).waitFor({ timeout: 10000 });
+176 |   }
+177 |   expect(worst).toBeLessThan(FRAME_MS);
+                      ^
+error: expect(received).toBeLessThan(expected)
+
+Expected: < 50
+Received: 111.19999999999993
+
+      at <anonymous> (C:\Users\alanw\.quartermaster\worktrees\quartermaster-473450\.scratch\calm-exchange\perf0428\test\ui-performance.test.ts:177:17)
+(fail) scrolling from top to bottom has no frame over 50 ms [1040.57ms]
+(pass) older turns mount work on demand and retain the open diff when folded again [123.08ms]
+(pass) a quick expansion of a just-mounted card survives its first paint and follows the next Ctrl+O [283.59ms]
+worst keypress to paint: 12 ms over 12 keys
+(pass) a keypress in the composer paints within 50 ms while a reply streams 100 deltas a second [4449.41ms]
+(pass) a burst of split Markdown in the large session settles exactly without losing a draft [3889.07ms]
+large stream: worst two-frame key 14 ms, Stop feedback 4 ms, removed 48 ms
+(pass) reading back, typing and interrupting during a long reply in the 2000-entry session [1796.55ms]
+
+ 6 pass
+ 1 fail
+ 26 expect() calls
+Ran 7 tests across 1 file. [17.87s]

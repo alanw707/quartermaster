@@ -1,0 +1,86 @@
+diff --git a/test/ui-layout.test.ts b/test/ui-layout.test.ts
+index 80670d1..9eed4e4 100644
+--- a/test/ui-layout.test.ts
++++ b/test/ui-layout.test.ts
+@@ -1094,3 +1094,55 @@ test("pin and rename sidebar sessions and folders without touching a live draft"
+   expect(await row.textContent()).not.toContain("Release checklist");
+   expect(await page.locator("#sidebar .folder-name").textContent()).not.toBe("Desktop app");
+ }, 30000);
++
++test("a failed sidebar rename does not hide an overlapping successful pin", async () => {
++  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
++  await page.goto(core.open);
++  const id = await startByApi();
++  const row = item(id);
++  const pinCommitted = Promise.withResolvers<number>();
++  const release = Promise.withResolvers<void>();
++  let failRename = true;
++  await page.route("**/api/sidebar", async route => {
++    if (route.request().method() !== "POST") return route.continue();
++    const { kind } = route.request().postDataJSON();
++    if (kind === "pin") {
++      const response = await route.fetch();
++      pinCommitted.resolve(response.status());
++      await release.promise;
++      return route.fulfill({ response });
++    }
++    if (kind === "session" && failRename) {
++      await release.promise;
++      return route.fulfill({ status: 500, json: { error: "Rename failed" } });
++    }
++    return route.continue();
++  });
++
++  const dialog = page.getByRole("dialog", { name: "Rename session" });
++  const input = dialog.getByRole("textbox");
++  try {
++    await row.getByRole("button", { name: "Pin session" }).click();
++    expect(await pinCommitted.promise).toBe(200);
++    expect((await core.json("/api/sidebar")).pins).toEqual([id]);
++    await row.getByRole("button", { name: "Rename session" }).click();
++    await input.fill("Release checklist");
++    await input.press("Enter");
++    // The rename was submitted while the committed pin's response was still held.
++    await dialog.locator('button[type="submit"]:disabled').waitFor();
++  } finally {
++    release.resolve();
++  }
++
++  await dialog.getByRole("alert").getByText("Rename failed").waitFor({ timeout: 5000 });
++  expect(await input.inputValue()).toBe("Release checklist");
++  expect((await core.json("/api/sidebar")).sessions).toEqual({});
++  const pinned = page.getByRole("region", { name: "Pinned sessions" });
++  await pinned.getByRole("button", { name: "Unpin session" }).waitFor({ timeout: 5000 });
++
++  failRename = false;
++  await dialog.getByRole("button", { name: "Save", exact: true }).click();
++  await dialog.waitFor({ state: "hidden" });
++  await pinned.getByRole("link", { name: "Release checklist" }).waitFor();
++  expect(await core.json("/api/sidebar")).toEqual({ pins: [id], sessions: { [id]: "Release checklist" }, folders: {} });
++}, 30000);
+diff --git a/ui/state/session-list.ts b/ui/state/session-list.ts
+index f539b50..65f66c5 100644
+--- a/ui/state/session-list.ts
++++ b/ui/state/session-list.ts
+@@ -175,10 +175,17 @@ export async function deleteSession(id: string, stopFirst = false): Promise<void
+ 
+ export const sidebar = signal<SidebarPreferences>({ pins: [], sessions: {}, folders: {} });
+ let preferenceVersion = 0;
+-export async function saveSidebar(kind: "session" | "folder" | "pin", key: string, value: string | boolean) {
+-  const version = ++preferenceVersion;
+-  const prefs = await post("/api/sidebar", { kind, key, value });
+-  if (version === preferenceVersion) sidebar.value = prefs;
++let sidebarSaves = Promise.resolve();
++export function saveSidebar(kind: "session" | "folder" | "pin", key: string, value: string | boolean): Promise<void> {
++  // Each save returns the whole snapshot. Apply them in order, and only
++  // invalidate pending loads once a successful save has a snapshot to use.
++  const save = sidebarSaves.then(async () => {
++    const prefs = await post("/api/sidebar", { kind, key, value });
++    preferenceVersion++;
++    sidebar.value = prefs;
++  });
++  sidebarSaves = save.catch(() => {}); // A failed save must not block the next one.
++  return save;
+ }
+ 
+ /** Keep pins and display labels on the same conversation across automatic handoffs. */

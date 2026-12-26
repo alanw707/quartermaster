@@ -1,0 +1,38 @@
+test('Phase one isolated output smoke', async () => {
+  const path='private-example.txt';
+  const oldText=Array.from({length:100},(_,i)=>`private-example-${i}`).join('\n');
+  const newText=oldText.replace('private-example-50','edited');
+  await Bun.write(join(box.work,path),oldText);
+  fake.script(
+    {chunks:[],toolUse:{id:'toolu_r',name:'read',input:{path}},usage:{input:500,output:15}},
+    {chunks:[],toolUse:{id:'toolu_e',name:'edit',input:{path,oldText,newText}},usage:{input:1000,output:1200}},
+    {chunks:['Done.'],usage:{input:2000,output:10}},
+    {chunks:['Confirmed.'],usage:{input:2100,output:25}},
+  );
+  const result=await box.run([...SONNET,'--permissions','allow-edits'],'edit the example\nconfirm\n',{QM_ANTHROPIC_BASE_URL:fake.url});
+  expect(result.code).toBe(0);
+  expect(readFileSync(join(box.work,path),'utf8')).toBe(newText);
+  const id=basename(box.recordFiles()[0]!,'.jsonl');
+  const turns=box.records()[0]!.filter((e:any)=>e.type==='turn_usage');
+  expect(turns.length).toBe(2);
+  const total=turns.reduce((sum:number,e:any)=>sum+e.tokens.output,0);
+  expect(total).toBe(1250);
+  core=await serve(box);
+  const profile=await core.json(`/api/sessions/${id}/output-profile`);
+  console.log(JSON.stringify(profile));
+  expect(profile).toMatchObject({reported:total,reportedTurns:2,calls:2,edits:1,repeatedLines:99,chars:{text:15}});
+  expect(profile.chars.arguments).toBe(JSON.stringify({path}).length+JSON.stringify({path,oldText,newText}).length);
+  expect(JSON.stringify(profile)).not.toContain('private-example');
+  let hits=0;
+  page.on('request',r=>{if(r.url().endsWith('/output-profile')) hits++;});
+  await page.goto(core.open);
+  await page.locator(`#sessions a[data-session-link="${id}"]`).first().click();
+  await page.getByRole('button',{name:'Usage by turn'}).click();
+  const details=page.locator('#drawer .output-details');
+  await details.waitFor(); expect(hits).toBe(0);
+  await details.locator('summary').press('Enter');
+  await details.getByText(/99 unchanged lines repeated/).waitFor();
+  expect(await details.innerText()).toContain('1,250 reported output tokens');
+  expect(hits).toBe(1);
+  await details.screenshot({path:'../phase1-smoke.png'});
+},30000);

@@ -1,0 +1,45 @@
+bun test v1.4.5 (a7733435c)
+
+test\probe83.test.ts:
+damage requests 422 line 4
+293 | import {appendFileSync} from 'node:fs';
+294 | test('probe83 corruption',async()=>{
+295 |  fake.script({chunks:['fine']});const id=await session(SONNET,'go\n');const path=box.recordFiles()[0]!;
+296 |  const lines=readFileSync(path,'utf8').split('\n');lines.splice(3,0,'not JSON');writeFileSync(path,lines.join('\n'));
+297 |  core=await serve(box);for(const suffix of ['requests','output-profile']){
+298 |  const res=await core.api(`/api/sessions/${id}/${suffix}`); const data=await res.json();console.log('damage',suffix,res.status,'line',data.line);expect.soft(res.status).toBe(422);}
+                                                                                                                                                              ^
+TypeError: expect.soft is not a function. (In 'expect.soft(res.status)', 'expect.soft' is undefined)
+      at <anonymous> (C:\Users\alanw\.quartermaster\worktrees\quartermaster-473450\.scratch\calm-exchange\probe83-old\test\probe83.test.ts:298:153)
+93 |       failed.push(`${file}: cannot be read: ${(error as Error).message}`);
+94 |       continue;
+95 |     }
+96 |     for (const { index, reason } of checkRecord(events)) failed.push(`${file}: request ${index}: ${reason}`);
+97 |   }
+98 |   if (failed.length > 0) throw new Error(`the rebuild check failed (ADR-0013):\n${failed.join("\n")}`);
+                                        ^
+error: the rebuild check failed (ADR-0013):
+C:\Users\alanw\AppData\Local\Temp\qm-test-NGPpfC\home\sessions\20261215-152152-e68501.jsonl: cannot be read: the session record C:\Users\alanw\AppData\Local\Temp\qm-test-NGPpfC\home\sessions\20261215-152152-e68501.jsonl is damaged at line 4: JSON Parse error: Unexpected identifier "not"
+      at checkRecords (C:\Users\alanw\.quartermaster\worktrees\quartermaster-473450\.scratch\calm-exchange\probe83-old\test\harness.ts:98:36)
+      at cleanup (C:\Users\alanw\.quartermaster\worktrees\quartermaster-473450\.scratch\calm-exchange\probe83-old\test\harness.ts:146:36)
+      at <anonymous> (C:\Users\alanw\.quartermaster\worktrees\quartermaster-473450\.scratch\calm-exchange\probe83-old\test\probe83.test.ts:33:7)
+(fail) probe83 corruption [1977.42ms]
+backoff Inspector second retry true profile 1 renewals undefined
+302 |  const events=box.records()[0]!; const i=events.findIndex((e:any)=>e.type==='request');const r=events[i] as any;
+303 |  core=await serve(box);for(const waitFrom of ['backoff','renewed-token']){
+304 |  const a=[...events];a.splice(i+1,0,{type:'request_failed',request:r.index,status:401,time:r.time},{type:'request_retry',request:r.index,waitFrom,retry:waitFrom==='backoff'?1:null,time:r.time});
+305 |  writeFileSync(path,a.map((x,seq)=>JSON.stringify({...x,seq})).join('\n')+'\n');
+306 |  const {requests}=await core.json(`/api/sessions/${id}/requests`);const p=await core.json(`/api/sessions/${id}/output-profile`);
+307 |  console.log(waitFrom,'Inspector second retry',requests[1].retry,'profile',p.retries,'renewals',p.tokenRenewals);expect.soft(requests[1].retry).toBe(waitFrom==='backoff');}
+                                                                                                                              ^
+TypeError: expect.soft is not a function. (In 'expect.soft(requests[1].retry)', 'expect.soft' is undefined)
+      at <anonymous> (C:\Users\alanw\.quartermaster\worktrees\quartermaster-473450\.scratch\calm-exchange\probe83-old\test\probe83.test.ts:307:121)
+(fail) probe83 retries [1487.91ms]
+during appends [ 200, 200, 200, 200, 200, 200 ] after 200
+(pass) probe83 growing [2291.88ms]
+
+ 1 pass
+ 9 filtered out
+ 2 fail
+ 6 expect() calls
+Ran 3 tests across 1 file. [6.08s]

@@ -1,0 +1,346 @@
+diff --git a/src/cost.ts b/src/cost.ts
+index 3b0587c..ce8f436 100644
+--- a/src/cost.ts
++++ b/src/cost.ts
+@@ -320,7 +320,7 @@ export function formatCostParts(total: SessionTotal): string | undefined {
+ }
+ 
+ /** True when at least one request of the turn got a response. */
+-export function respondedTo(turn: TurnUsage): boolean {
++export function respondedTo(turn: Pick<TurnUsage, "requests">): boolean {
+   return turn.requests > 0;
+ }
+ 
+diff --git a/src/inspect.ts b/src/inspect.ts
+index 919344e..dcb03e0 100644
+--- a/src/inspect.ts
++++ b/src/inspect.ts
+@@ -87,7 +87,7 @@ type Placement = {
+  * after it and before the next request; `request_failed` and
+  * `request_retry` name the request they are about.
+  */
+-function placements(events: SessionEvent[]): Placement[] {
++function placements(events: readonly SessionEvent[]): Placement[] {
+   const placed: Placement[] = [];
+   const failed = new Set<number>();
+   const retried = new Set<number>();
+@@ -120,6 +120,11 @@ function placements(events: SessionEvent[]): Placement[] {
+   return placed;
+ }
+ 
++/** Same failure rules as the Inspector, without formatting tool arguments. */
++export function failedRequestCount(events: readonly SessionEvent[]): number {
++  return placements(events).reduce((n, request) => n + Number(request.failed), 0);
++}
++
+ /** A request's reported tokens, or null when nothing answered it or its response carried no usage. */
+ function reportedTokens(p: Placement): RequestSummary["tokens"] {
+   if (!p.response?.usage) return null;
+diff --git a/src/output-profile.ts b/src/output-profile.ts
+index 1e6253e..3fdd8c6 100644
+--- a/src/output-profile.ts
++++ b/src/output-profile.ts
+@@ -1,5 +1,6 @@
+ import type { SessionEvent } from "./record.ts";
+-import type { CostReport } from "./sessions.ts";
++import { respondedTo } from "./cost.ts";
++import { failedRequestCount } from "./inspect.ts";
+ 
+ // Drop the enclosing quotes, keeping the JSON escaping used in the argument total.
+ const escapedLength = (text: string) => JSON.stringify(text).length - 2;
+@@ -23,12 +24,12 @@ function sharedEdgeLines(before: string, after: string): number {
+ /** Count serialized payloads, not estimated billing shares. No content leaves this projection. */
+ export function outputProfile(events: readonly SessionEvent[]) {
+   const chars = { text: 0, arguments: 0, oldText: 0, replacement: 0, otherArguments: 0 };
+-  let repeatedLines = 0, calls = 0, edits = 0, retries = 0, failedRequests = 0;
++  let repeatedLines = 0, calls = 0, edits = 0, retries = 0, tokenRenewals = 0;
+   let reportedTurns = 0, reported = 0, outputWithLocalEstimates = 0, localTurns = 0;
+   for (const event of events) {
+     if (event.type === "turn_usage") {
+       const output = (event.tokens as { output?: number } | undefined)?.output;
+-      if (typeof output !== "number" || event.requests === 0) continue;
++      if (typeof output !== "number" || !respondedTo({ requests: Number(event.requests) })) continue;
+       if (event.countedLocally) {
+         localTurns++;
+         outputWithLocalEstimates += output;
+@@ -37,8 +38,10 @@ export function outputProfile(events: readonly SessionEvent[]) {
+         reported += output;
+       }
+     }
+-    if (event.type === "request_retry") retries++;
+-    if (event.type === "request_failed") failedRequests++;
++    if (event.type === "request_retry") {
++      if (event.waitFrom === "renewed-token") tokenRenewals++;
++      else retries++;
++    }
+     // tool_call mirrors the assistant block. Never count both, or include results or thinking signatures.
+     if (event.type !== "assistant_message") continue;
+     const content = (event.message as { content?: unknown } | undefined)?.content;
+@@ -62,20 +65,7 @@ export function outputProfile(events: readonly SessionEvent[]) {
+     }
+   }
+   chars.otherArguments = chars.arguments - chars.oldText - chars.replacement;
+-  return { reportedTurns, repeatedLines, reported, outputWithLocalEstimates, localTurns, chars, calls, edits, retries, failedRequests };
++  return { reportedTurns, repeatedLines, reported, outputWithLocalEstimates, localTurns, chars, calls, edits, retries, tokenRenewals, failedRequests: failedRequestCount(events) };
+ }
+ 
+ export type OutputProfile = ReturnType<typeof outputProfile>;
+-
+-/** A tree response always starts at the root, even when opened from a worker. */
+-export function treeOutput(sessions: readonly (Pick<CostReport, "turns"> & { depth: number })[]) {
+-  let chief = 0, workers = 0, localTurns = 0;
+-  for (const session of sessions) {
+-    for (const turn of session.turns) {
+-      if (session.depth === 0) chief += turn.tokens.output;
+-      else workers += turn.tokens.output;
+-      if (turn.countedLocally) localTurns++;
+-    }
+-  }
+-  return { chief, workers, total: chief + workers, localTurns };
+-}
+diff --git a/src/serve/history-work.ts b/src/serve/history-work.ts
+index 1547a8a..641d39d 100644
+--- a/src/serve/history-work.ts
++++ b/src/serve/history-work.ts
+@@ -1,8 +1,9 @@
++import { outputProfile } from "../output-profile.ts";
+ import { contextReport } from "../context-report.ts";
+ import { contextSavings } from "../context/savings.ts";
+ import { inspectRequest, requestOverview, partText, rawRequest, toolResultCosts } from "../inspect.ts";
+ import { project } from "../session-index.ts";
+-import { cachedHistory, indexedSession } from "../sessions.ts";
++import { cachedHistory, indexedSession, readSession } from "../sessions.ts";
+ 
+ export type DetailMode = "raw" | "inspect" | "overview" | "part";
+ 
+@@ -12,8 +13,11 @@ export function requestDetail(events: import("../record.ts").SessionEvent[], n:
+   return mode === "overview" ? requestOverview(events, n) : inspectRequest(events, n);
+ }
+ 
++export const reportModes = ["savings", "tool-costs", "output-profile"] as const;
++export type ReportMode = typeof reportModes[number];
++
+ export type HistoryWork = { mode: "index"; paths: string[] } |
+-  { mode: "history" | "summary" | "request-list" | DetailMode | "savings" | "tool-costs" | "context"; path: string; revision: string; number?: number; position?: number };
++  { mode: "history" | "summary" | "request-list" | DetailMode | ReportMode | "context"; path: string; revision: string; number?: number; position?: number };
+ 
+ export function executeHistory(work: HistoryWork) {
+   if (work.mode === "index") {
+@@ -24,7 +28,13 @@ export function executeHistory(work: HistoryWork) {
+   }
+   const { path, revision, mode } = work;
+   const { index, summary } = indexedSession(path);
+-  if (!index.strict || index.revision !== revision) return;
++  if (index.revision !== revision) return;
++  if (mode === "output-profile") {
++    // Keep both the indexed scan and the legacy reader inside the report worker.
++    if (!index.strict) return outputProfile(readSession(path).events);
++    return project(path, index, "request-list", outputProfile);
++  }
++  if (!index.strict) return;
+   if (mode === "summary") return { summary, events: [] };
+   if (mode === "history" || mode === "request-list") return cachedHistory(path, revision, mode);
+   if (mode === "context") {
+diff --git a/src/serve/history.ts b/src/serve/history.ts
+index 80dab32..8191bb0 100644
+--- a/src/serve/history.ts
++++ b/src/serve/history.ts
+@@ -1,7 +1,7 @@
+ import { statSync } from "node:fs";
+ import { COMPILED } from "../version.ts";
+ import { hasIndex, recordPaths, recordRevision } from "../sessions.ts";
+-import { executeHistory, type HistoryWork } from "./history-work.ts";
++import { executeHistory, reportModes, type HistoryWork } from "./history-work.ts";
+ 
+ // Serialize large parses on one worker. A missing worker or an unreadable
+ // index falls back to the ordinary reader, which owns damage diagnostics.
+@@ -87,7 +87,7 @@ export function historyRead(work: Exclude<HistoryWork, {mode: "index"}>) {
+   const read = (async () => {
+     try {
+       if (work.mode === "context") return await context(work);
+-      if (work.mode === "savings" || work.mode === "tool-costs") return await reports(work);
++      if (reportModes.some(mode => mode === work.mode)) return await reports(work);
+       if (work.mode === "overview" || work.mode === "part" || work.mode === "inspect" || work.mode === "raw" || statSync(work.path).size > 1024 * 1024) return await background(work);
+       return executeHistory(work);
+     } catch { return undefined; }
+diff --git a/src/serve/inspector-api.ts b/src/serve/inspector-api.ts
+index 1293bdc..01317d8 100644
+--- a/src/serve/inspector-api.ts
++++ b/src/serve/inspector-api.ts
+@@ -1,6 +1,5 @@
+-import { outputProfile } from "../output-profile.ts";
+ import { contextLimitOf } from "../context-report.ts";
+-import { requestDetail, type DetailMode } from "./history-work.ts";
++import { requestDetail, type DetailMode, type ReportMode } from "./history-work.ts";
+ import { allRequests, rawRequest, toolResultCosts, turnHeads } from "../inspect.ts";
+ import { ApiError, json, type Router } from "./router.ts";
+ import { openRecord } from "./sessions-api.ts";
+@@ -40,8 +39,9 @@ async function detail(id: string, n: number, mode: DetailMode, position?: number
+  */
+ export function addInspectorRoutes(router: Router): void {
+   router.get("/api/sessions/:id/output-profile", async ({ params }) => {
+-    const record = await openRecord(params.id!, undefined, "request-list");
+-    return json(outputProfile(record.events));
++    const data = await report(params.id!, "output-profile");
++    if (!data) throw new ApiError(503, "Output profile unavailable for this record");
++    return json(data);
+   });
+ 
+   router.get("/api/sessions/:id/requests", async ({ params }) => {
+@@ -49,7 +49,7 @@ export function addInspectorRoutes(router: Router): void {
+     return json({ requests: allRequests(record.events), turns: turnHeads(record.events), limit: contextLimitOf(record.events) });
+   });
+ 
+-  async function report(id: string, mode: "savings" | "tool-costs", number?: number) {
++  async function report(id: string, mode: ReportMode, number?: number) {
+     if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new ApiError(404, "Unknown session");
+     let path: string;
+     try { path = findRecord(id); } catch { throw new ApiError(404, "Unknown session"); }
+diff --git a/src/workers/tree.ts b/src/workers/tree.ts
+index 5ba3fc6..8d0fa00 100644
+--- a/src/workers/tree.ts
++++ b/src/workers/tree.ts
+@@ -1,3 +1,5 @@
++import type { CostReport } from "../sessions.ts";
++
+ /**
+  * The Session Tree (GLOSSARY; milestone ten, ticket 07; ADR-0023): a chief together with every
+  * worker it started, directly or indirectly. The link is only in the worker's record, its
+@@ -68,3 +70,16 @@ export function flatten<T extends TreeSession>(root: TreeNode<T>, depth = 0): {
+ export function workerCount(node: TreeNode<TreeSession>): number {
+   return node.workers.reduce((n, w) => n + 1 + workerCount(w), 0);
+ }
++
++/** A tree response always starts at the root, even when opened from a worker. */
++export function treeOutput(sessions: readonly (Pick<CostReport, "turns"> & { depth: number })[]) {
++  let chief = 0, workers = 0, localTurns = 0;
++  for (const session of sessions) {
++    for (const turn of session.turns) {
++      if (session.depth === 0) chief += turn.tokens.output;
++      else workers += turn.tokens.output;
++      if (turn.countedLocally) localTurns++;
++    }
++  }
++  return { chief, workers, total: chief + workers, localTurns };
++}
+diff --git a/test/output-profile.test.ts b/test/output-profile.test.ts
+index 8b2dae0..342293c 100644
+--- a/test/output-profile.test.ts
++++ b/test/output-profile.test.ts
+@@ -1,5 +1,6 @@
+ import { expect, test } from "bun:test";
+-import { outputProfile, treeOutput } from "../src/output-profile.ts";
++import { treeOutput } from "../src/workers/tree.ts";
++import { outputProfile } from "../src/output-profile.ts";
+ import type { SessionEvent } from "../src/record.ts";
+ 
+ function record(...events: { type: string; [key: string]: unknown }[]): SessionEvent[] {
+@@ -8,15 +9,43 @@ function record(...events: { type: string; [key: string]: unknown }[]): SessionE
+ 
+ test("output profile separates reported and mixed turns, including failures without inventing usage", () => {
+   const profile = outputProfile(record(
+-    { type: "turn_usage", tokens: { output: 41 }, countedLocally: false },
+-    { type: "request_failed" }, { type: "request_retry" },
+-    { type: "turn_usage", tokens: { output: 11 }, countedLocally: true },
++    { type: "turn_usage", requests: 1, tokens: { output: 41 }, countedLocally: false },
++    { type: "request", index: 2 }, { type: "request_failed", request: 2 }, { type: "request_retry", request: 2 },
++    { type: "turn_usage", requests: 1, tokens: { output: 11 }, countedLocally: true },
+     { type: "assistant_message", message: { content: [{ type: "text", text: "in progress" }] } },
+   ));
+   expect(profile).toMatchObject({ reported: 41, outputWithLocalEstimates: 11, localTurns: 1, failedRequests: 1, retries: 1 });
+   expect(outputProfile([]).reported).toBe(0);
+ });
+ 
++test("failed and incomplete turns cannot contribute reported output", () => {
++  const profile = outputProfile(record(
++    { type: "turn_usage", requests: 0, tokens: { output: 0 } },
++    { type: "turn_usage", tokens: { output: 25 } },
++  ));
++  expect(profile).toMatchObject({ reportedTurns: 0, reported: 0, localTurns: 0 });
++});
++
++test("aborts and errors count once per request, including overlapping failure events", () => {
++  const profile = outputProfile(record(
++    { type: "request", index: 1 },
++    { type: "assistant_message", message: { stopReason: "aborted" } },
++    { type: "request", index: 2 },
++    { type: "request_failed", request: 2 },
++    { type: "assistant_message", message: { stopReason: "error" } },
++  ));
++  expect(profile.failedRequests).toBe(2);
++});
++
++test("Copilot access renewal is distinct from a scheduled retry, even with retries disabled", () => {
++  const profile = outputProfile(record(
++    { type: "request", index: 1 },
++    { type: "request_failed", request: 1, status: 401 },
++    { type: "request_retry", request: 1, retry: null, of: 0, waitFrom: "renewed-token" },
++  ));
++  expect(profile).toMatchObject({ tokenRenewals: 1, retries: 0, failedRequests: 1 });
++});
++
+ test("serialized edit subsets reconcile without duplicating calls or exposing content", () => {
+   const args = [
+     { path: "secret", oldText: "a\nb", newText: "" },
+diff --git a/test/serve-inspector.test.ts b/test/serve-inspector.test.ts
+index f23ed70..c913c2c 100644
+--- a/test/serve-inspector.test.ts
++++ b/test/serve-inspector.test.ts
+@@ -42,6 +42,18 @@ async function session(args: string[], input: string): Promise<string> {
+ 
+ const readNotes = { toolUse: { id: "toolu_r1", name: "read", input: { path: "notes.txt" } } };
+ 
++test("a dropped response stream counts as one failure in both the Inspector and output profile", async () => {
++  fake.script({ chunks: ["Half a "], dropMidStream: true }, { chunks: ["Whole."] });
++  const id = await session(SONNET, "first\nsecond\n");
++  core = await serve(box);
++  const url = `/api/sessions/${id}`;
++  const { requests } = await core.json(url + "/requests");
++  expect(requests.map((request: { failed: boolean }) => request.failed)).toEqual([true, false]);
++  const profile = await core.json(url + "/output-profile");
++  expect(profile).toMatchObject({ failedRequests: 1, retries: 0, tokenRenewals: 0 });
++  expect(JSON.stringify(profile)).not.toContain("Half a ");
++});
++
+ test("a session's requests are listed with number, turn, byte length, whether each failed or was a retry, its reported tokens and what its reply did", async () => {
+   fake.script(
+     { chunks: ["Reading."], ...readNotes, usage: { input: 1000, output: 20 } },
+diff --git a/ui/components/output-details.tsx b/ui/components/output-details.tsx
+index a0f9d05..ee111af 100644
+--- a/ui/components/output-details.tsx
++++ b/ui/components/output-details.tsx
+@@ -16,7 +16,7 @@ function Profile({ id }: { id: string }) {
+   const data = useLoad(() => api<OutputProfile>(`/api/sessions/${encodeURIComponent(id)}/output-profile`).catch(() => null));
+   if (data === undefined) return <p role="status">Loading output profile…</p>;
+   if (!data) return <p role="status">Output profile unavailable. Reopen to retry.</p>;
+-  const { reportedTurns, repeatedLines, reported, outputWithLocalEstimates, localTurns, chars, calls, edits, retries, failedRequests } = data;
++  const { reportedTurns, repeatedLines, reported, outputWithLocalEstimates, localTurns, chars, calls, edits, retries, tokenRenewals, failedRequests } = data;
+   return <div>
+     <p>This session · {reportedTurns ? `${count(reported)} reported output tokens` : "No fully reported turns"}
+       {localTurns > 0 && ` + ${count(outputWithLocalEstimates)} output tokens from turns with local estimates`}</p>
+@@ -29,6 +29,7 @@ function Profile({ id }: { id: string }) {
+       <li>Other arguments and JSON syntax · {count(chars.otherArguments)}</li>
+     </ul>}
+     {(failedRequests > 0 || retries > 0) && <p>Failed requests · {count(failedRequests)} · Retries scheduled · {count(retries)}</p>}
++    {tokenRenewals > 0 && <p>Access token renewals · {count(tokenRenewals)}</p>}
+     {repeatedLines > 0 && <p>{count(repeatedLines)} unchanged {repeatedLines === 1 ? "line" : "lines"} repeated at edit boundaries. Check whether shorter edits would still match uniquely.</p>}
+     <p class="muted">Character counts use recorded text and reconstructed JSON, not billed tokens or savings. Thinking blocks and tool results are excluded.</p>
+   </div>;
+diff --git a/ui/components/tree-total.tsx b/ui/components/tree-total.tsx
+index d8c91c4..6718b37 100644
+--- a/ui/components/tree-total.tsx
++++ b/ui/components/tree-total.tsx
+@@ -1,4 +1,3 @@
+-import { treeOutput } from "../../src/output-profile.ts";
+ import type { CostReport } from "../../src/sessions.ts";
+ import { count } from "../format.ts";
+ import { Coverage } from "./coverage.tsx";
+@@ -11,7 +10,7 @@ import type { PriceCoverage } from "../../src/coverage.ts";
+  */
+ import { api } from "../api.ts";
+ import { listed, openListed, statusWords, type ListEntry } from "../state/session-list.ts";
+-import { treeOf, workerCount } from "../../src/workers/tree.ts";
++import { treeOf, treeOutput, workerCount } from "../../src/workers/tree.ts";
+ import { Link, useLoad } from "./common.tsx";
+ 
+ type TreeSession = Pick<CostReport, "turns"> & { depth: number; brief?: { job: number }; session: ListEntry; total: CostReport["total"] };

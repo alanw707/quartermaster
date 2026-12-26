@@ -1,0 +1,272 @@
+diff --git a/prompts/SKILLS-HEADING.md b/prompts/SKILLS-HEADING.md
+index f229608..f87f5ca 100644
+--- a/prompts/SKILLS-HEADING.md
++++ b/prompts/SKILLS-HEADING.md
+@@ -1 +1 @@
+-Skills (read and follow the matching SKILL.md):
++Skills (announce the skill by name, then use the read tool, not shell, to load and follow its SKILL.md):
+diff --git a/src/events.ts b/src/events.ts
+index 960ef1c..c2fd993 100644
+--- a/src/events.ts
++++ b/src/events.ts
+@@ -43,7 +43,7 @@ export type RunnerEvent =
+    * For `write`, `previous` is what the file held before (tools/previous.ts), as the record's `tool_call` has it.
+    * For a `use_tool` call, `inner` is the tool it calls (lookup.ts), as the record has it; `arguments` are `use_tool`'s own.
+    */
+-  | { type: "tool_call"; toolCallId: string; name: string; inner?: string; arguments: unknown; previous?: PreviousContent }
++  | { type: "tool_call"; toolCallId: string; name: string; inner?: string; arguments: unknown; skillName?: string; previous?: PreviousContent }
+   /**
+    * The developer is being asked about a call. `description` is the whole of what will be written or run; `previous` as on `tool_call`.
+    * For a shell call, `proposal` is the prefix an "always" answer saves unless another is given (`proposePrefix`). The answer comes through the client's `readAnswer`.
+diff --git a/src/exchange.ts b/src/exchange.ts
+index ba0d6c9..2412ef8 100644
+--- a/src/exchange.ts
++++ b/src/exchange.ts
+@@ -52,7 +52,7 @@ export type ExchangeItem = { time: string } & (
+   | NonNullable<ReturnType<typeof teamUpdate>>
+   | { kind: "reply"; text: string; stopReason?: string; errorMessage?: string }
+   /** `previous`: for `write`, what the file held before (tools/previous.ts), when the record has it. `inner`: for `use_tool`, the tool it calls (ticket 02). */
+-  | { kind: "tool_call"; toolCallId: string; name: string; inner?: string; arguments: unknown; previous?: PreviousContent }
++  | { kind: "tool_call"; toolCallId: string; name: string; inner?: string; arguments: unknown; skillName?: string; previous?: PreviousContent }
+   /** `how` (ticket 04) is absent from records made before it; `rules`/`saved` as `PermissionDecision` has them. */
+   /** `how: "extension"` (ticket 03): an extension's `tool_call` handler blocked the call; `by` names it and `reason` is what the model was told. */
+   | { kind: "permission"; toolCallId: string; name: string; inner?: string; decision: string; by: string; how?: string; reason?: string; rules?: unknown; saved?: unknown }
+@@ -261,6 +261,7 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
+           name: String(event.name),
+           ...(str(event.inner) ? { inner: str(event.inner) } : {}),
+           arguments: event.arguments,
++          ...(typeof event.skillName === "string" ? { skillName: event.skillName } : {}),
+           ...("previous" in event ? { previous: event.previous as PreviousContent } : {}),
+         });
+         break;
+diff --git a/src/runner.ts b/src/runner.ts
+index 5e4abc1..5662340 100644
+--- a/src/runner.ts
++++ b/src/runner.ts
+@@ -4,7 +4,7 @@ import { planMasks, planSummary } from "./context/strategy.ts";
+ import { recoverRun } from "./studio.ts";
+ import { slowBaseline, rememberBaseline } from "./checks/timing.ts";
+ import { checkAction, executeCheck } from "./checks/execute.ts";
+-import { dirname } from "node:path";
++import { dirname, resolve } from "node:path";
+ import { runAgentLoop, runAgentLoopContinue, type AgentContext, type AgentEvent, type AgentMessage, type AgentTool, type StreamFn } from "@mariozechner/pi-agent-core";
+ import { clampThinkingLevel, createAssistantMessageEventStream, type Api, type AssistantMessage, type Message, type Model } from "@mariozechner/pi-ai";
+ import { TreeBudget, budgetEvent } from "./budget-ledger.ts";
+@@ -351,6 +351,7 @@ export class Session {
+    * afresh when a session is continued; its `session_start` keeps what the
+    * model was told.
+    */
++  private discoveredSkills: readonly Skill[];
+   private commandSkillList: Skill[];
+   get skills(): readonly Skill[] { return this.commandSkillList; }
+   private readonly skillReadRoots: string[];
+@@ -764,6 +765,7 @@ export class Session {
+     this.baseReadRoots = [...(recorded?.skillFolders ?? found.skills.map(skill => skill.folder)), outputsDir(recorded?.sessionId ?? options.extensions.sessionId)];
+     const readRoots = this.skillReadRoots = [...new Set([...this.baseReadRoots, ...found.skills.map(skill => skill.folder)])];
+     // Built-in and extension commands win a name clash (ticket 01 refuses an extension command named like a built-in).
++    this.discoveredSkills = found.skills;
+     const commands = commandSkills(found.skills, [...BUILTIN_COMMANDS, ...options.extensions.commands.map((command) => command.name)]);
+     this.commandSkillList = commands.skills;
+     // A new session's skipped skills are among its prompts' notices; a continued one has no prompts resolved.
+@@ -1533,8 +1535,13 @@ export class Session {
+         const content = previousContent(this.cwd, acting.name, acting.args, this.toolOutputCap);
+         this.previous = content === undefined ? undefined : { toolCallId: event.toolCallId, content };
+         const previous = content === undefined ? {} : { previous: content };
+-        this.record.append("tool_call", { toolCallId: event.toolCallId, name: event.toolName, ...via, arguments: event.args, ...previous });
+-        this.emit({ type: "tool_call", toolCallId: event.toolCallId, name: event.toolName, ...via, arguments: event.args, ...previous });
++        // Only a full read of a discovered skill, never a shell command or a file merely called SKILL.md.
++        const read = acting.name === "read" ? acting.args as { path?: unknown; offset?: unknown; limit?: unknown } | undefined : undefined;
++        const path = typeof read?.path === "string" && read.offset === undefined && read.limit === undefined ? resolve(this.cwd, read.path) : undefined;
++        const skillName = path && this.discoveredSkills.find(skill => !skill.commandOnly && skill.path === path)?.name;
++        const call = { toolCallId: event.toolCallId, name: event.toolName, ...via, arguments: event.args, ...previous, ...(skillName ? { skillName } : {}) };
++        this.record.append("tool_call", call);
++        this.emit({ type: "tool_call", ...call });
+         this.phase = { during: "tool", toolCallId: event.toolCallId };
+       }
+       if (event.type === "tool_execution_update") {
+@@ -1970,6 +1977,7 @@ export class Session {
+   /** Reload explicit skill commands without changing the recorded prompt or tool definitions. */
+   refreshSkills(): { count: number; notices: string[] } {
+     const found = discoverSkills(this.cwd, loadSettings(this.cwd).settings.skills.off);
++    this.discoveredSkills = found.skills;
+     const commands = commandSkills(found.skills, [...BUILTIN_COMMANDS, ...this.extensions.commands.map(command => command.name)]);
+     this.commandSkillList = commands.skills;
+     this.skillReadRoots.splice(0, this.skillReadRoots.length, ...new Set([...this.baseReadRoots, ...found.skills.map(skill => skill.folder)]));
+diff --git a/test/serve-settings.test.ts b/test/serve-settings.test.ts
+index 469789d..c8a92ed 100644
+--- a/test/serve-settings.test.ts
++++ b/test/serve-settings.test.ts
+@@ -224,7 +224,7 @@ test("Settings lists and copies the skills heading, resolving project over user
+   expect(blank.projectFiles).not.toContain(projectFile);
+   expect(blank.files.find((file: any) => file.name === name).source).toBe(project);
+   expect(blank.systemPrompt).toContain("\n- testing: Check a fixture.");
+-  expect(blank.systemPrompt).not.toContain("Skills (read and follow");
++  expect(blank.systemPrompt).not.toContain("Skills (announce the skill");
+ });
+ 
+ test("a built-in prompt file is copied to the user's or the project's folder, never over a file already there", async () => {
+diff --git a/test/skills-session.test.ts b/test/skills-session.test.ts
+index e5a3d14..7b29c6c 100644
+--- a/test/skills-session.test.ts
++++ b/test/skills-session.test.ts
+@@ -81,7 +81,7 @@ test("the first request's system prompt lists the skills the model may use, in o
+   const system = systemOf(fake.requests[0]!);
+   expect(system).toContain(
+     [
+-      "Skills (read and follow the matching SKILL.md):",
++      "Skills (announce the skill by name, then use the read tool, not shell, to load and follow its SKILL.md):",
+       `- review: Review a change for bugs (${paths.review})`,
+       `- deploy: Deploy: the steps, in order (${paths.deploy})`,
+       `- end: Clashes with the built-in /end (${paths.end})`,
+@@ -127,7 +127,7 @@ test("the composed preview matches the first request without duplicating role, s
+   expect(preview.memory.pinned.map((entry: any) => entry.id)).toEqual(["note-123456"]);
+   expect(preview.systemPrompt).toBe([
+     role, `${os} · ${shell} · ${date}`, `Folder: ${cwd}`,
+-    "Skills (read and follow the matching SKILL.md):",
++    "Skills (announce the skill by name, then use the read tool, not shell, to load and follow its SKILL.md):",
+     `- review: Review a change for bugs (${paths.review})`,
+     `- deploy: Deploy: the steps, in order (${paths.deploy})`,
+     `- end: Clashes with the built-in /end (${paths.end})`,
+diff --git a/test/ui-rendering.test.ts b/test/ui-rendering.test.ts
+index 2ef50d9..6bd3668 100644
+--- a/test/ui-rendering.test.ts
++++ b/test/ui-rendering.test.ts
+@@ -1,5 +1,5 @@
+ import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
+-import { readFileSync, writeFileSync } from "node:fs";
++import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+ import { basename, join } from "node:path";
+ import { chromium, type Browser, type Page } from "playwright-core";
+ import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
+@@ -510,3 +510,22 @@ test("'always allow' on a prompt saves a rule, shown after it, and the next such
+   await page.keyboard.press("Control+o");
+   expect(await live.locator(".card[data-tool='shell'] pre.output").allTextContents()).toEqual(["one", "two"]);
+ }, 60_000);
++
++test("a registered skill read shows its declared name outside exploration and keeps the path on hover", async () => {
++  const folder = join(box.home, "skills", "other-folder");
++  mkdirSync(folder, { recursive: true });
++  const path = join(folder, "SKILL.md");
++  writeFileSync(path, "---\nname: review\ndescription: Check edits\n---\nCheck the diff.");
++  fake.script(
++    { chunks: [], toolUse: { id: "toolu_skill", name: "read", input: { path } } },
++    { chunks: [], toolUse: { id: "toolu_files", name: "ls", input: {} } },
++    { chunks: ["Done."] },
++  );
++  await openPast(await session("review\n"));
++  await page.locator("#exchange details.worked > summary").click();
++  const card = page.locator("#exchange .card[data-tool='read']");
++  expect(await card.isVisible()).toBe(true);
++  expect(await card.locator(".tool-name").textContent()).toBe("Used skill");
++  expect(await card.locator(".subject").textContent()).toBe("review");
++  expect(await card.locator(".subject").getAttribute("title")).toBe(path);
++});
+diff --git a/ui/components/exchange.tsx b/ui/components/exchange.tsx
+index 961eecd..d665470 100644
+--- a/ui/components/exchange.tsx
++++ b/ui/components/exchange.tsx
+@@ -124,8 +124,9 @@ export function itemRow(item: any, key: string | number, node: preact.ComponentC
+ export const quietDecision = (how: string | undefined) => how === "read_only" || how === "yolo";
+ 
+ /** A tool call's row facts: the tool it shows and what it worked on. */
+-export function callRow(call: { name: string; inner?: string; arguments?: unknown }): Pick<Row, "tool" | "toolName" | "subject"> {
++export function callRow(call: { name: string; skillName?: string; inner?: string; arguments?: unknown }): Pick<Row, "tool" | "toolName" | "subject"> {
+   const { name, args } = shownCall(call);
++  if (call.skillName) return { tool: true, toolName: "skill", subject: call.skillName };
+   return { tool: true, toolName: name, subject: callSubject(name, args) };
+ }
+ 
+@@ -165,7 +166,7 @@ export function ExchangeItem({ item, results, live, running, jobSubject }: { ite
+         </div>
+       );
+     case "tool_call":
+-      return <ToolCard {...shownCall(item)} previous={item.previous} result={results?.get(item.toolCallId)} live={live} running={running} callId={item.toolCallId} jobSubject={jobSubject} />;
++      return <ToolCard {...shownCall(item)} skillName={item.skillName} previous={item.previous} result={results?.get(item.toolCallId)} live={live} running={running} callId={item.toolCallId} jobSubject={jobSubject} />;
+     case "permission":
+       if (quietDecision(item.how)) return null;
+       return (
+diff --git a/ui/components/tool-card.tsx b/ui/components/tool-card.tsx
+index 5f992cd..afa79a4 100644
+--- a/ui/components/tool-card.tsx
++++ b/ui/components/tool-card.tsx
+@@ -292,6 +292,7 @@ function LiveTail({ command, live }: { command: string; live?: string }) {
+  * `callId`: the call's id, by which a `delegate` card finds its workers (milestone ten, ticket 07).
+  */
+ export function ToolCard({
++  skillName,
+   name,
+   args,
+   previous,
+@@ -309,6 +310,7 @@ export function ToolCard({
+   live?: string;
+   callId?: string;
+   jobSubject?: string;
++  skillName?: string;
+ }) {
+   const a = argsOf(args);
+   const id = name === "job" ? result?.backgroundJob?.id ?? jobId(a) : undefined;
+@@ -317,6 +319,7 @@ export function ToolCard({
+   const more = command !== undefined ? describeCommand(command).more : 0;
+   const state = status(name, a, previous, result, running);
+   const failed = failedCall(name, a, result) || (name === "job" && (result?.backgroundJob?.exitCode ?? 0) !== 0);
++  const skillVerb = failed ? "Failed to load skill" : result ? "Used skill" : "Using skill";
+   const dim = foundNothing(name, a, result);
+   const [open, onToggle] = useOpen();
+   // A command with no result that is running, or has printed something, shows its latest lines.
+@@ -326,10 +329,10 @@ export function ToolCard({
+       {/* Closed: one line, until a click (or Ctrl+O) opens it; what is inside is rendered only while open. */}
+       <details open={open} onToggle={onToggle}>
+         <summary>
+-          <span class="tool-name">{name === "job" && a.stop === true ? result ? "Stop job" : "Stopping job" : verb(name, previous, Boolean(result))}</span>
++          <span class="tool-name">{skillName ? skillVerb : name === "job" && a.stop === true ? result ? "Stop job" : "Stopping job" : verb(name, previous, Boolean(result))}</span>
+           {about !== undefined && (
+             <code class="subject" title={command ?? about}>
+-              {about}
++              {skillName ?? about}
+             </code>
+           )}
+           {more > 0 && <span class="more">{`+${more} more`}</span>}
+diff --git a/ui/state/sessions.ts b/ui/state/sessions.ts
+index 27b3c46..6e4affb 100644
+--- a/ui/state/sessions.ts
++++ b/ui/state/sessions.ts
+@@ -58,7 +58,7 @@ export type LiveEntry =
+   /** The model thinking (ADR-0017): its summary grows as pieces arrive; `ms` once it has ended. `since`: when it began. */
+   | { kind: "thinking"; text: Signal<string>; ms: Signal<number | undefined>; since: number }
+   /** A tool call as it is made; its result arrives as an `exchange` item and shows in its card. `previous`: a write's file before (ticket 09). */
+-  | { kind: "tool"; toolCallId: string; name: string; arguments: unknown; previous?: PreviousContent }
++  | { kind: "tool"; toolCallId: string; name: string; arguments: unknown; skillName?: string; previous?: PreviousContent }
+   /** A line in the command line's words; `cls` is its look (meta, usage, warning, failure). */
+   | { kind: "line"; cls: string; text: string; usage?: { tokens: TurnTokens; cost?: Money | "unknown" } }
+   /** A permission prompt; `waiting` until it is decided, when its buttons go. */
+@@ -511,7 +511,7 @@ export class LiveSession {
+       case "tool_call": {
+         // A `use_tool` call's card shows the tool it calls (ticket 02).
+         const { name, args } = shownCall(event);
+-        return this.add({ kind: "tool", toolCallId: event.toolCallId, name, arguments: args, previous: event.previous });
++        return this.add({ kind: "tool", toolCallId: event.toolCallId, name, arguments: args, skillName: event.skillName, previous: event.previous });
+       }
+       case "permission_asked":
+         return this.ask(event);
+diff --git a/ui/views/live.tsx b/ui/views/live.tsx
+index c5b5a6d..93bf0d2 100644
+--- a/ui/views/live.tsx
++++ b/ui/views/live.tsx
+@@ -477,7 +477,7 @@ function rowOf(entry: LiveEntry, node: preact.ComponentChildren): Row {
+     case "reply":
+       return { key, role: "reply", node, ...time };
+     case "tool":
+-      return { key, role: "work", ...callRow({ name: entry.name, arguments: entry.arguments }), callId: entry.toolCallId, node, ...time };
++      return { key, role: "work", ...callRow(entry), callId: entry.toolCallId, node, ...time };
+     case "thinking":
+       return { key, role: "work", thought: true, node, ...time };
+     case "line":
+@@ -515,7 +515,7 @@ function Entry({ session, entry, results, running, jobSubject }: { session: Live
+     case "thinking":
+       return <Thinking text={entry.text.value} ms={entry.ms.value} since={entry.since} />;
+     case "tool":
+-      return <ToolCard name={entry.name} args={entry.arguments} previous={entry.previous} result={results.get(entry.toolCallId)} running={running} live={session.outputs.value.get(entry.toolCallId)} callId={entry.toolCallId} jobSubject={jobSubject} />;
++      return <ToolCard name={entry.name} args={entry.arguments} skillName={entry.skillName} previous={entry.previous} result={results.get(entry.toolCallId)} running={running} live={session.outputs.value.get(entry.toolCallId)} callId={entry.toolCallId} jobSubject={jobSubject} />;
+     case "line":
+       if (entry.usage) return <UsageRow words={usageWords(entry.usage.tokens, entry.usage.cost)} full={entry.text} />;
+       return (

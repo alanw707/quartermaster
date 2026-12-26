@@ -1,0 +1,71 @@
+bun test v1.4.5 (a7733435c)
+
+test\probe83.test.ts:
+damage requests 422 line 4
+damage output-profile 503 line undefined
+305 | import {appendFileSync} from 'node:fs';
+306 | test('probe83 corruption',async()=>{
+307 |  fake.script({chunks:['fine']});const id=await session(SONNET,'go\n');const path=box.recordFiles()[0]!;
+308 |  box.skipRebuildCheck('intentionally corrupt fixture'); const lines=readFileSync(path,'utf8').split('\n');lines.splice(3,0,'not JSON');writeFileSync(path,lines.join('\n'));
+309 |  core=await serve(box);for(const suffix of ['requests','output-profile']){
+310 |  const res=await core.api(`/api/sessions/${id}/${suffix}`); const data=await res.json();console.log('damage',suffix,res.status,'line',data.line);expect(res.status).toBe(422);}
+                                                                                                                                                                          ^
+error: expect(received).toBe(expected)
+
+Expected: 422
+Received: 503
+
+      at <anonymous> (C:\Users\alanw\.quartermaster\worktrees\quartermaster-473450\.scratch\calm-exchange\output\test\probe83.test.ts:310:165)
+(fail) probe83 corruption [1783.69ms]
+backoff Inspector second retry true profile 1 renewals 0
+renewed-token Inspector second retry true profile 0 renewals 1
+314 |  const events=box.records()[0]!; const i=events.findIndex((e:any)=>e.type==='request');const r=events[i] as any;
+315 |  core=await serve(box);for(const waitFrom of ['backoff','renewed-token']){
+316 |  const a=[...events];a.splice(i+1,0,{type:'request_failed',request:r.index,status:401,time:r.time},{type:'request_retry',request:r.index,waitFrom,retry:waitFrom==='backoff'?1:null,time:r.time});
+317 |  writeFileSync(path,a.map((x,seq)=>JSON.stringify({...x,seq})).join('\n')+'\n');
+318 |  const {requests}=await core.json(`/api/sessions/${id}/requests`);const p=await core.json(`/api/sessions/${id}/output-profile`);
+319 |  console.log(waitFrom,'Inspector second retry',requests[1].retry,'profile',p.retries,'renewals',p.tokenRenewals);expect(requests[1].retry).toBe(waitFrom==='backoff');}
+                                                                                                                                                 ^
+error: expect(received).toBe(expected)
+
+Expected: false
+Received: true
+
+      at <anonymous> (C:\Users\alanw\.quartermaster\worktrees\quartermaster-473450\.scratch\calm-exchange\output\test\probe83.test.ts:319:140)
+(fail) probe83 retries [1809.92ms]
+during appends [ 503, 503, 503, 503, 503, 503 ] after 200
+324 |  const make=()=>JSON.stringify({seq:seq++,time:new Date().toISOString(),type:'assistant_message',message:{role:'assistant',content:[{type:'toolCall',name:'edit',arguments:{oldText:'hello\n'.repeat(500),newText:'hello\n'.repeat(500)}}]}})+'\n';
+325 |  writeFileSync(path,a.map(x=>JSON.stringify(x)).join('\n')+'\n'+Array.from({length:300},make).join(''));
+326 |  core=await serve(box);const read=async()=>{const r=await core!.api(`/api/sessions/${id}/output-profile`);await r.text();return r.status};
+327 |  expect(await read()).toBe(200);const statuses=[];const interval=setInterval(()=>appendFileSync(path,make()),5);
+328 |  try{for(let i=0;i<6;i++)statuses.push(await read())}finally{clearInterval(interval)}
+329 |  const settled=await read();console.log('during appends',statuses,'after',settled);expect(settled).toBe(200);expect(statuses).toEqual(Array(6).fill(200));
+                                                                                                                                    ^
+error: expect(received).toEqual(expected)
+
+  [
+-   200,
+-   200,
+-   200,
+-   200,
+-   200,
+-   200,
++   503,
++   503,
++   503,
++   503,
++   503,
++   503,
+  ]
+
+- Expected  - 6
++ Received  + 6
+
+      at <anonymous> (C:\Users\alanw\.quartermaster\worktrees\quartermaster-473450\.scratch\calm-exchange\output\test\probe83.test.ts:329:127)
+(fail) probe83 growing [2049.60ms]
+
+ 0 pass
+ 10 filtered out
+ 3 fail
+ 10 expect() calls
+Ran 3 tests across 1 file. [5.85s]

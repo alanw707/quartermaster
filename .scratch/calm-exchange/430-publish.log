@@ -1,0 +1,789 @@
+Refreshing run status every 35 seconds. Press Ctrl+C to quit.
+
+* v0.4.30 App · 49639282895
+Triggered via push less than a minute ago
+
+JOBS
+* checks / previous (ID 152881438954)
+  ✓ Set up job
+  * Run actions/checkout@v4
+  * Run if git diff --quiet --no-renames HEAD^1 HEAD -- . ':(exclude)README.md' ':(exclude,glob)docs/**/*.md'; then
+  * Run node scripts/verified-ci.mjs
+  * Post Run actions/checkout@v4
+Refreshing run status every 35 seconds. Press Ctrl+C to quit.
+
+* v0.4.30 App · 49639282895
+Triggered via push less than a minute ago
+
+JOBS
+✓ checks / previous in 19s (ID 152881438954)
+  ✓ Set up job
+  ✓ Run actions/checkout@v4
+  - Run if git diff --quiet --no-renames HEAD^1 HEAD -- . ':(exclude)README.md' ':(exclude,glob)docs/**/*.md'; then
+  ✓ Run node scripts/verified-ci.mjs
+  ✓ Post Run actions/checkout@v4
+  ✓ Complete job
+- checks / test in 0s (ID 152881699416)
+* build (ID 152881700423)
+  ✓ Set up job
+  ✓ Run actions/checkout@v4
+  ✓ Run oven-sh/setup-bun@v2
+  ✓ Run dtolnay/rust-toolchain@stable
+  * Run Swatinem/rust-cache@v2
+  * Run actions/cache@v4
+  * Run bun install --frozen-lockfile
+  * Check the tag names the version
+  * Run bun run build:app
+  * Collect the installer, portable zip and qm.exe
+  * Stage the npm packages
+  * Run actions/upload-artifact@v4
+  * Post Run Swatinem/rust-cache@v2
+  * Post Run oven-sh/setup-bun@v2
+  * Post Run actions/checkout@v4
+- checks / Quartermaster CI (ID 152881701518)
+
+ANNOTATIONS
+! Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/
+checks / previous: .github#4
+
+Refreshing run status every 35 seconds. Press Ctrl+C to quit.
+
+* v0.4.30 App · 49639282895
+Triggered via push about 1 minute ago
+
+JOBS
+✓ checks / previous in 19s (ID 152881438954)
+  ✓ Set up job
+  ✓ Run actions/checkout@v4
+  - Run if git diff --quiet --no-renames HEAD^1 HEAD -- . ':(exclude)README.md' ':(exclude,glob)docs/**/*.md'; then
+  ✓ Run node scripts/verified-ci.mjs
+  ✓ Post Run actions/checkout@v4
+  ✓ Complete job
+- checks / test in 0s (ID 152881699416)
+* build (ID 152881700423)
+  ✓ Set up job
+  ✓ Run actions/checkout@v4
+  ✓ Run oven-sh/setup-bun@v2
+  ✓ Run dtolnay/rust-toolchain@stable
+  ✓ Run Swatinem/rust-cache@v2
+  ✓ Run actions/cache@v4
+  ✓ Run bun install --frozen-lockfile
+  ✓ Check the tag names the version
+  * Run bun run build:app
+  * Collect the installer, portable zip and qm.exe
+  * Stage the npm packages
+  * Run actions/upload-artifact@v4
+  * Post Run actions/cache@v4
+  * Post Run Swatinem/rust-cache@v2
+  * Post Run oven-sh/setup-bun@v2
+  * Post Run actions/checkout@v4
+- checks / Quartermaster CI (ID 152881701518)
+
+ANNOTATIONS
+! Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/
+checks / previous: .github#4
+
+Refreshing run status every 35 seconds. Press Ctrl+C to quit.
+
+* v0.4.30 App · 49639282895
+Triggered via push about 1 minute ago
+
+JOBS
+✓ checks / previous in 19s (ID 152881438954)
+  ✓ Set up job
+  ✓ Run actions/checkout@v4
+  - Run if git diff --quiet --no-renames HEAD^1 HEAD -- . ':(exclude)README.md' ':(exclude,glob)docs/**/*.md'; then
+  ✓ Run node scripts/verified-ci.mjs
+  ✓ Post Run actions/checkout@v4
+  ✓ Complete job
+- checks / test in 0s (ID 152881699416)
+* build (ID 152881700423)
+  ✓ Set up job
+  ✓ Run actions/checkout@v4
+  ✓ Run oven-sh/setup-bun@v2
+  ✓ Run dtolnay/rust-toolchain@stable
+  ✓ Run Swatinem/rust-cache@v2
+  ✓ Run actions/cache@v4
+  ✓ Run bun install --frozen-lockfile
+  ✓ Check the tag names the version
+  * Run bun run build:app
+  * Collect the installer, portable zip and qm.exe
+  * Stage the npm packages
+  * Run actions/upload-artifact@v4
+  * Post Run actions/cache@v4
+  * Post Run Swatinem/rust-cache@v2
+  * Post Run oven-sh/setup-bun@v2
+  * Post Run actions/checkout@v4
+- checks / Quartermaster CI (ID 152881701518)
+
+ANNOTATIONS
+! Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/
+checks / previous: .github#4
+
+Refreshing run status every 35 seconds. Press Ctrl+C to quit.
+
+* v0.4.30 App · 49639282895
+Triggered via push about 2 minutes ago
+
+JOBS
+✓ checks / previous in 19s (ID 152881438954)
+  ✓ Set up job
+  ✓ Run actions/checkout@v4
+  - Run if git diff --quiet --no-renames HEAD^1 HEAD -- . ':(exclude)README.md' ':(exclude,glob)docs/**/*.md'; then
+  ✓ Run node scripts/verified-ci.mjs
+  ✓ Post Run actions/checkout@v4
+  ✓ Complete job
+- checks / test in 0s (ID 152881699416)
+* build (ID 152881700423)
+  ✓ Set up job
+  ✓ Run actions/checkout@v4
+  ✓ Run oven-sh/setup-bun@v2
+  ✓ Run dtolnay/rust-toolchain@stable
+  ✓ Run Swatinem/rust-cache@v2
+  ✓ Run actions/cache@v4
+  ✓ Run bun install --frozen-lockfile
+  ✓ Check the tag names the version
+  * Run bun run build:app
+  * Collect the installer, portable zip and qm.exe
+  * Stage the npm packages
+  * Run actions/upload-artifact@v4
+  * Post Run actions/cache@v4
+  * Post Run Swatinem/rust-cache@v2
+  * Post Run oven-sh/setup-bun@v2
+  * Post Run actions/checkout@v4
+- checks / Quartermaster CI (ID 152881701518)
+
+ANNOTATIONS
+! Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/
+checks / previous: .github#4
+
+Refreshing run status every 35 seconds. Press Ctrl+C to quit.
+
+* v0.4.30 App · 49639282895
+Triggered via push about 3 minutes ago
+
+JOBS
+✓ checks / previous in 19s (ID 152881438954)
+  ✓ Set up job
+  ✓ Run actions/checkout@v4
+  - Run if git diff --quiet --no-renames HEAD^1 HEAD -- . ':(exclude)README.md' ':(exclude,glob)docs/**/*.md'; then
+  ✓ Run node scripts/verified-ci.mjs
+  ✓ Post Run actions/checkout@v4
+  ✓ Complete job
+- checks / test in 0s (ID 152881699416)
+* build (ID 152881700423)
+  ✓ Set up job
+  ✓ Run actions/checkout@v4
+  ✓ Run oven-sh/setup-bun@v2
+  ✓ Run dtolnay/rust-toolchain@stable
+  ✓ Run Swatinem/rust-cache@v2
+  ✓ Run actions/cache@v4
+  ✓ Run bun install --frozen-lockfile
+  ✓ Check the tag names the version
+  * Run bun run build:app
+  * Collect the installer, portable zip and qm.exe
+  * Stage the npm packages
+  * Run actions/upload-artifact@v4
+  * Post Run actions/cache@v4
+  * Post Run Swatinem/rust-cache@v2
+  * Post Run oven-sh/setup-bun@v2
+  * Post Run actions/checkout@v4
+- checks / Quartermaster CI (ID 152881701518)
+
+ANNOTATIONS
+! Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/
+checks / previous: .github#4
+
+Refreshing run status every 35 seconds. Press Ctrl+C to quit.
+
+* v0.4.30 App · 49639282895
+Triggered via push about 3 minutes ago
+
+JOBS
+✓ checks / previous in 19s (ID 152881438954)
+  ✓ Set up job
+  ✓ Run actions/checkout@v4
+  - Run if git diff --quiet --no-renames HEAD^1 HEAD -- . ':(exclude)README.md' ':(exclude,glob)docs/**/*.md'; then
+  ✓ Run node scripts/verified-ci.mjs
+  ✓ Post Run actions/checkout@v4
+  ✓ Complete job
+- checks / test in 0s (ID 152881699416)
+* build (ID 152881700423)
+  ✓ Set up job
+  ✓ Run actions/checkout@v4
+  ✓ Run oven-sh/setup-bun@v2
+  ✓ Run dtolnay/rust-toolchain@stable
+  ✓ Run Swatinem/rust-cache@v2
+  ✓ Run actions/cache@v4
+  ✓ Run bun install --frozen-lockfile
+  ✓ Check the tag names the version
+  * Run bun run build:app
+  * Collect the installer, portable zip and qm.exe
+  * Stage the npm packages
+  * Run actions/upload-artifact@v4
+  * Post Run actions/cache@v4
+  * Post Run Swatinem/rust-cache@v2
+  * Post Run oven-sh/setup-bun@v2
+  * Post Run actions/checkout@v4
+- checks / Quartermaster CI (ID 152881701518)
+
+ANNOTATIONS
+! Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/
+checks / previous: .github#4
+
+Refreshing run status every 35 seconds. Press Ctrl+C to quit.
+
+* v0.4.30 App · 49639282895
+Triggered via push about 4 minutes ago
+
+JOBS
+✓ checks / previous in 19s (ID 152881438954)
+  ✓ Set up job
+  ✓ Run actions/checkout@v4
+  - Run if git diff --quiet --no-renames HEAD^1 HEAD -- . ':(exclude)README.md' ':(exclude,glob)docs/**/*.md'; then
+  ✓ Run node scripts/verified-ci.mjs
+  ✓ Post Run actions/checkout@v4
+  ✓ Complete job
+- checks / test in 0s (ID 152881699416)
+* build (ID 152881700423)
+  ✓ Set up job
+  ✓ Run actions/checkout@v4
+  ✓ Run oven-sh/setup-bun@v2
+  ✓ Run dtolnay/rust-toolchain@stable
+  ✓ Run Swatinem/rust-cache@v2
+  ✓ Run actions/cache@v4
+  ✓ Run bun install --frozen-lockfile
+  ✓ Check the tag names the version
+  * Run bun run build:app
+  * Collect the installer, portable zip and qm.exe
+  * Stage the npm packages
+  * Run actions/upload-artifact@v4
+  * Post Run actions/cache@v4
+  * Post Run Swatinem/rust-cache@v2
+  * Post Run oven-sh/setup-bun@v2
+  * Post Run actions/checkout@v4
+- checks / Quartermaster CI (ID 152881701518)
+
+ANNOTATIONS
+! Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/
+checks / previous: .github#4
+
+Refreshing run status every 35 seconds. Press Ctrl+C to quit.
+
+* v0.4.30 App · 49639282895
+Triggered via push about 4 minutes ago
+
+JOBS
+✓ checks / previous in 19s (ID 152881438954)
+  ✓ Set up job
+  ✓ Run actions/checkout@v4
+  - Run if git diff --quiet --no-renames HEAD^1 HEAD -- . ':(exclude)README.md' ':(exclude,glob)docs/**/*.md'; then
+  ✓ Run node scripts/verified-ci.mjs
+  ✓ Post Run actions/checkout@v4
+  ✓ Complete job
+- checks / test in 0s (ID 152881699416)
+* build (ID 152881700423)
+  ✓ Set up job
+  ✓ Run actions/checkout@v4
+  ✓ Run oven-sh/setup-bun@v2
+  ✓ Run dtolnay/rust-toolchain@stable
+  ✓ Run Swatinem/rust-cache@v2
+  ✓ Run actions/cache@v4
+  ✓ Run bun install --frozen-lockfile
+  ✓ Check the tag names the version
+  * Run bun run build:app
+  * Collect the installer, portable zip and qm.exe
+  * Stage the npm packages
+  * Run actions/upload-artifact@v4
+  * Post Run actions/cache@v4
+  * Post Run Swatinem/rust-cache@v2
+  * Post Run oven-sh/setup-bun@v2
+  * Post Run actions/checkout@v4
+- checks / Quartermaster CI (ID 152881701518)
+
+ANNOTATIONS
+! Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/
+checks / previous: .github#4
+
+Refreshing run status every 35 seconds. Press Ctrl+C to quit.
+
+* v0.4.30 App · 49639282895
+Triggered via push about 5 minutes ago
+
+JOBS
+✓ checks / previous in 19s (ID 152881438954)
+  ✓ Set up job
+  ✓ Run actions/checkout@v4
+  - Run if git diff --quiet --no-renames HEAD^1 HEAD -- . ':(exclude)README.md' ':(exclude,glob)docs/**/*.md'; then
+  ✓ Run node scripts/verified-ci.mjs
+  ✓ Post Run actions/checkout@v4
+  ✓ Complete job
+- checks / test in 0s (ID 152881699416)
+* build (ID 152881700423)
+  ✓ Set up job
+  ✓ Run actions/checkout@v4
+  ✓ Run oven-sh/setup-bun@v2
+  ✓ Run dtolnay/rust-toolchain@stable
+  ✓ Run Swatinem/rust-cache@v2
+  ✓ Run actions/cache@v4
+  ✓ Run bun install --frozen-lockfile
+  ✓ Check the tag names the version
+  * Run bun run build:app
+  * Collect the installer, portable zip and qm.exe
+  * Stage the npm packages
+  * Run actions/upload-artifact@v4
+  * Post Run actions/cache@v4
+  * Post Run Swatinem/rust-cache@v2
+  * Post Run oven-sh/setup-bun@v2
+  * Post Run actions/checkout@v4
+- checks / Quartermaster CI (ID 152881701518)
+
+ANNOTATIONS
+! Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/
+checks / previous: .github#4
+
+Refreshing run status every 35 seconds. Press Ctrl+C to quit.
+
+* v0.4.30 App · 49639282895
+Triggered via push about 6 minutes ago
+
+JOBS
+✓ checks / previous in 19s (ID 152881438954)
+  ✓ Set up job
+  ✓ Run actions/checkout@v4
+  - Run if git diff --quiet --no-renames HEAD^1 HEAD -- . ':(exclude)README.md' ':(exclude,glob)docs/**/*.md'; then
+  ✓ Run node scripts/verified-ci.mjs
+  ✓ Post Run actions/checkout@v4
+  ✓ Complete job
+- checks / test in 0s (ID 152881699416)
+* build (ID 152881700423)
+  ✓ Set up job
+  ✓ Run actions/checkout@v4
+  ✓ Run oven-sh/setup-bun@v2
+  ✓ Run dtolnay/rust-toolchain@stable
+  ✓ Run Swatinem/rust-cache@v2
+  ✓ Run actions/cache@v4
+  ✓ Run bun install --frozen-lockfile
+  ✓ Check the tag names the version
+  * Run bun run build:app
+  * Collect the installer, portable zip and qm.exe
+  * Stage the npm packages
+  * Run actions/upload-artifact@v4
+  * Post Run actions/cache@v4
+  * Post Run Swatinem/rust-cache@v2
+  * Post Run oven-sh/setup-bun@v2
+  * Post Run actions/checkout@v4
+- checks / Quartermaster CI (ID 152881701518)
+
+ANNOTATIONS
+! Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/
+checks / previous: .github#4
+
+Refreshing run status every 35 seconds. Press Ctrl+C to quit.
+
+* v0.4.30 App · 49639282895
+Triggered via push about 6 minutes ago
+
+JOBS
+✓ checks / previous in 19s (ID 152881438954)
+  ✓ Set up job
+  ✓ Run actions/checkout@v4
+  - Run if git diff --quiet --no-renames HEAD^1 HEAD -- . ':(exclude)README.md' ':(exclude,glob)docs/**/*.md'; then
+  ✓ Run node scripts/verified-ci.mjs
+  ✓ Post Run actions/checkout@v4
+  ✓ Complete job
+- checks / test in 0s (ID 152881699416)
+* build (ID 152881700423)
+  ✓ Set up job
+  ✓ Run actions/checkout@v4
+  ✓ Run oven-sh/setup-bun@v2
+  ✓ Run dtolnay/rust-toolchain@stable
+  ✓ Run Swatinem/rust-cache@v2
+  ✓ Run actions/cache@v4
+  ✓ Run bun install --frozen-lockfile
+  ✓ Check the tag names the version
+  * Run bun run build:app
+  * Collect the installer, portable zip and qm.exe
+  * Stage the npm packages
+  * Run actions/upload-artifact@v4
+  * Post Run actions/cache@v4
+  * Post Run Swatinem/rust-cache@v2
+  * Post Run oven-sh/setup-bun@v2
+  * Post Run actions/checkout@v4
+- checks / Quartermaster CI (ID 152881701518)
+
+ANNOTATIONS
+! Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/
+checks / previous: .github#4
+
+Refreshing run status every 35 seconds. Press Ctrl+C to quit.
+
+* v0.4.30 App · 49639282895
+Triggered via push about 7 minutes ago
+
+JOBS
+✓ checks / previous in 19s (ID 152881438954)
+  ✓ Set up job
+  ✓ Run actions/checkout@v4
+  - Run if git diff --quiet --no-renames HEAD^1 HEAD -- . ':(exclude)README.md' ':(exclude,glob)docs/**/*.md'; then
+  ✓ Run node scripts/verified-ci.mjs
+  ✓ Post Run actions/checkout@v4
+  ✓ Complete job
+- checks / test in 0s (ID 152881699416)
+* build (ID 152881700423)
+  ✓ Set up job
+  ✓ Run actions/checkout@v4
+  ✓ Run oven-sh/setup-bun@v2
+  ✓ Run dtolnay/rust-toolchain@stable
+  ✓ Run Swatinem/rust-cache@v2
+  ✓ Run actions/cache@v4
+  ✓ Run bun install --frozen-lockfile
+  ✓ Check the tag names the version
+  ✓ Run bun run build:app
+  ✓ Collect the installer, portable zip and qm.exe
+  * Stage the npm packages
+  * Run actions/upload-artifact@v4
+  * Post Run actions/cache@v4
+  * Post Run Swatinem/rust-cache@v2
+  * Post Run oven-sh/setup-bun@v2
+  * Post Run actions/checkout@v4
+- checks / Quartermaster CI (ID 152881701518)
+
+ANNOTATIONS
+! Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/
+checks / previous: .github#4
+
+Refreshing run status every 35 seconds. Press Ctrl+C to quit.
+
+* v0.4.30 App · 49639282895
+Triggered via push about 7 minutes ago
+
+JOBS
+✓ checks / previous in 19s (ID 152881438954)
+  ✓ Set up job
+  ✓ Run actions/checkout@v4
+  - Run if git diff --quiet --no-renames HEAD^1 HEAD -- . ':(exclude)README.md' ':(exclude,glob)docs/**/*.md'; then
+  ✓ Run node scripts/verified-ci.mjs
+  ✓ Post Run actions/checkout@v4
+  ✓ Complete job
+- checks / test in 0s (ID 152881699416)
+* build (ID 152881700423)
+  ✓ Set up job
+  ✓ Run actions/checkout@v4
+  ✓ Run oven-sh/setup-bun@v2
+  ✓ Run dtolnay/rust-toolchain@stable
+  ✓ Run Swatinem/rust-cache@v2
+  ✓ Run actions/cache@v4
+  ✓ Run bun install --frozen-lockfile
+  ✓ Check the tag names the version
+  ✓ Run bun run build:app
+  ✓ Collect the installer, portable zip and qm.exe
+  ✓ Stage the npm packages
+  ✓ Run actions/upload-artifact@v4
+  ✓ Post Run actions/cache@v4
+  * Post Run Swatinem/rust-cache@v2
+  * Post Run oven-sh/setup-bun@v2
+  * Post Run actions/checkout@v4
+- checks / Quartermaster CI (ID 152881701518)
+
+ANNOTATIONS
+! Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/
+checks / previous: .github#4
+
+Refreshing run status every 35 seconds. Press Ctrl+C to quit.
+
+* v0.4.30 App · 49639282895
+Triggered via push about 8 minutes ago
+
+JOBS
+✓ checks / previous in 19s (ID 152881438954)
+  ✓ Set up job
+  ✓ Run actions/checkout@v4
+  - Run if git diff --quiet --no-renames HEAD^1 HEAD -- . ':(exclude)README.md' ':(exclude,glob)docs/**/*.md'; then
+  ✓ Run node scripts/verified-ci.mjs
+  ✓ Post Run actions/checkout@v4
+  ✓ Complete job
+- checks / test in 0s (ID 152881699416)
+✓ build in 7m51s (ID 152881700423)
+  ✓ Set up job
+  ✓ Run actions/checkout@v4
+  ✓ Run oven-sh/setup-bun@v2
+  ✓ Run dtolnay/rust-toolchain@stable
+  ✓ Run Swatinem/rust-cache@v2
+  ✓ Run actions/cache@v4
+  ✓ Run bun install --frozen-lockfile
+  ✓ Check the tag names the version
+  ✓ Run bun run build:app
+  ✓ Collect the installer, portable zip and qm.exe
+  ✓ Stage the npm packages
+  ✓ Run actions/upload-artifact@v4
+  ✓ Post Run actions/cache@v4
+  ✓ Post Run Swatinem/rust-cache@v2
+  ✓ Post Run oven-sh/setup-bun@v2
+  ✓ Post Run actions/checkout@v4
+  ✓ Complete job
+- checks / Quartermaster CI (ID 152881701518)
+* smoke (ID 152887363274)
+  ✓ Set up job
+  ✓ Run actions/checkout@v4
+  ✓ Run oven-sh/setup-bun@v2
+  * Run actions/download-artifact@v4
+  * Verify and extract the exact build
+  * Run bun install --frozen-lockfile
+  * Ensure WebView2 Runtime
+  * Check the packaged desktop app against local fixtures
+  * Post Run oven-sh/setup-bun@v2
+  * Post Run actions/checkout@v4
+
+ANNOTATIONS
+! Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/
+checks / previous: .github#4
+
+Refreshing run status every 35 seconds. Press Ctrl+C to quit.
+
+* v0.4.30 App · 49639282895
+Triggered via push about 9 minutes ago
+
+JOBS
+✓ checks / previous in 19s (ID 152881438954)
+  ✓ Set up job
+  ✓ Run actions/checkout@v4
+  - Run if git diff --quiet --no-renames HEAD^1 HEAD -- . ':(exclude)README.md' ':(exclude,glob)docs/**/*.md'; then
+  ✓ Run node scripts/verified-ci.mjs
+  ✓ Post Run actions/checkout@v4
+  ✓ Complete job
+- checks / test in 0s (ID 152881699416)
+✓ build in 7m51s (ID 152881700423)
+  ✓ Set up job
+  ✓ Run actions/checkout@v4
+  ✓ Run oven-sh/setup-bun@v2
+  ✓ Run dtolnay/rust-toolchain@stable
+  ✓ Run Swatinem/rust-cache@v2
+  ✓ Run actions/cache@v4
+  ✓ Run bun install --frozen-lockfile
+  ✓ Check the tag names the version
+  ✓ Run bun run build:app
+  ✓ Collect the installer, portable zip and qm.exe
+  ✓ Stage the npm packages
+  ✓ Run actions/upload-artifact@v4
+  ✓ Post Run actions/cache@v4
+  ✓ Post Run Swatinem/rust-cache@v2
+  ✓ Post Run oven-sh/setup-bun@v2
+  ✓ Post Run actions/checkout@v4
+  ✓ Complete job
+- checks / Quartermaster CI (ID 152881701518)
+* smoke (ID 152887363274)
+  ✓ Set up job
+  ✓ Run actions/checkout@v4
+  ✓ Run oven-sh/setup-bun@v2
+  ✓ Run actions/download-artifact@v4
+  ✓ Verify and extract the exact build
+  ✓ Run bun install --frozen-lockfile
+  ✓ Ensure WebView2 Runtime
+  * Check the packaged desktop app against local fixtures
+  * Post Run oven-sh/setup-bun@v2
+  * Post Run actions/checkout@v4
+
+ANNOTATIONS
+! Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/
+checks / previous: .github#4
+
+Refreshing run status every 35 seconds. Press Ctrl+C to quit.
+
+* v0.4.30 App · 49639282895
+Triggered via push about 9 minutes ago
+
+JOBS
+✓ checks / previous in 19s (ID 152881438954)
+  ✓ Set up job
+  ✓ Run actions/checkout@v4
+  - Run if git diff --quiet --no-renames HEAD^1 HEAD -- . ':(exclude)README.md' ':(exclude,glob)docs/**/*.md'; then
+  ✓ Run node scripts/verified-ci.mjs
+  ✓ Post Run actions/checkout@v4
+  ✓ Complete job
+- checks / test in 0s (ID 152881699416)
+✓ build in 7m51s (ID 152881700423)
+  ✓ Set up job
+  ✓ Run actions/checkout@v4
+  ✓ Run oven-sh/setup-bun@v2
+  ✓ Run dtolnay/rust-toolchain@stable
+  ✓ Run Swatinem/rust-cache@v2
+  ✓ Run actions/cache@v4
+  ✓ Run bun install --frozen-lockfile
+  ✓ Check the tag names the version
+  ✓ Run bun run build:app
+  ✓ Collect the installer, portable zip and qm.exe
+  ✓ Stage the npm packages
+  ✓ Run actions/upload-artifact@v4
+  ✓ Post Run actions/cache@v4
+  ✓ Post Run Swatinem/rust-cache@v2
+  ✓ Post Run oven-sh/setup-bun@v2
+  ✓ Post Run actions/checkout@v4
+  ✓ Complete job
+- checks / Quartermaster CI (ID 152881701518)
+✓ smoke in 1m5s (ID 152887363274)
+  ✓ Set up job
+  ✓ Run actions/checkout@v4
+  ✓ Run oven-sh/setup-bun@v2
+  ✓ Run actions/download-artifact@v4
+  ✓ Verify and extract the exact build
+  ✓ Run bun install --frozen-lockfile
+  ✓ Ensure WebView2 Runtime
+  ✓ Check the packaged desktop app against local fixtures
+  ✓ Post Run oven-sh/setup-bun@v2
+  ✓ Post Run actions/checkout@v4
+  ✓ Complete job
+* publish (ID 152888145432)
+  ✓ Set up job
+  ✓ Run actions/checkout@v4
+  ✓ Run oven-sh/setup-bun@v2
+  ✓ Run actions/download-artifact@v4
+  * Verify and extract the exact build
+  * Run bun run npm:stage portable
+  * Publish the release
+  * Run actions/setup-node@v4
+  * Publish to npm
+  * Post Run oven-sh/setup-bun@v2
+  * Post Run actions/checkout@v4
+
+ANNOTATIONS
+! Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/
+checks / previous: .github#4
+
+! Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4, actions/download-artifact@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/
+smoke: .github#2
+
+Refreshing run status every 35 seconds. Press Ctrl+C to quit.
+
+* v0.4.30 App · 49639282895
+Triggered via push about 10 minutes ago
+
+JOBS
+✓ checks / previous in 19s (ID 152881438954)
+  ✓ Set up job
+  ✓ Run actions/checkout@v4
+  - Run if git diff --quiet --no-renames HEAD^1 HEAD -- . ':(exclude)README.md' ':(exclude,glob)docs/**/*.md'; then
+  ✓ Run node scripts/verified-ci.mjs
+  ✓ Post Run actions/checkout@v4
+  ✓ Complete job
+- checks / test in 0s (ID 152881699416)
+✓ build in 7m51s (ID 152881700423)
+  ✓ Set up job
+  ✓ Run actions/checkout@v4
+  ✓ Run oven-sh/setup-bun@v2
+  ✓ Run dtolnay/rust-toolchain@stable
+  ✓ Run Swatinem/rust-cache@v2
+  ✓ Run actions/cache@v4
+  ✓ Run bun install --frozen-lockfile
+  ✓ Check the tag names the version
+  ✓ Run bun run build:app
+  ✓ Collect the installer, portable zip and qm.exe
+  ✓ Stage the npm packages
+  ✓ Run actions/upload-artifact@v4
+  ✓ Post Run actions/cache@v4
+  ✓ Post Run Swatinem/rust-cache@v2
+  ✓ Post Run oven-sh/setup-bun@v2
+  ✓ Post Run actions/checkout@v4
+  ✓ Complete job
+- checks / Quartermaster CI (ID 152881701518)
+✓ smoke in 1m5s (ID 152887363274)
+  ✓ Set up job
+  ✓ Run actions/checkout@v4
+  ✓ Run oven-sh/setup-bun@v2
+  ✓ Run actions/download-artifact@v4
+  ✓ Verify and extract the exact build
+  ✓ Run bun install --frozen-lockfile
+  ✓ Ensure WebView2 Runtime
+  ✓ Check the packaged desktop app against local fixtures
+  ✓ Post Run oven-sh/setup-bun@v2
+  ✓ Post Run actions/checkout@v4
+  ✓ Complete job
+* publish (ID 152888145432)
+  ✓ Set up job
+  ✓ Run actions/checkout@v4
+  ✓ Run oven-sh/setup-bun@v2
+  ✓ Run actions/download-artifact@v4
+  ✓ Verify and extract the exact build
+  ✓ Run bun run npm:stage portable
+  ✓ Publish the release
+  ✓ Run actions/setup-node@v4
+  * Publish to npm
+  * Post Run actions/setup-node@v4
+  * Post Run oven-sh/setup-bun@v2
+  * Post Run actions/checkout@v4
+
+ANNOTATIONS
+! Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/
+checks / previous: .github#4
+
+! Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4, actions/download-artifact@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/
+smoke: .github#2
+
+✓ v0.4.30 App · 49639282895
+Triggered via push about 10 minutes ago
+
+JOBS
+✓ checks / previous in 19s (ID 152881438954)
+  ✓ Set up job
+  ✓ Run actions/checkout@v4
+  - Run if git diff --quiet --no-renames HEAD^1 HEAD -- . ':(exclude)README.md' ':(exclude,glob)docs/**/*.md'; then
+  ✓ Run node scripts/verified-ci.mjs
+  ✓ Post Run actions/checkout@v4
+  ✓ Complete job
+- checks / test in 0s (ID 152881699416)
+✓ build in 7m51s (ID 152881700423)
+  ✓ Set up job
+  ✓ Run actions/checkout@v4
+  ✓ Run oven-sh/setup-bun@v2
+  ✓ Run dtolnay/rust-toolchain@stable
+  ✓ Run Swatinem/rust-cache@v2
+  ✓ Run actions/cache@v4
+  ✓ Run bun install --frozen-lockfile
+  ✓ Check the tag names the version
+  ✓ Run bun run build:app
+  ✓ Collect the installer, portable zip and qm.exe
+  ✓ Stage the npm packages
+  ✓ Run actions/upload-artifact@v4
+  ✓ Post Run actions/cache@v4
+  ✓ Post Run Swatinem/rust-cache@v2
+  ✓ Post Run oven-sh/setup-bun@v2
+  ✓ Post Run actions/checkout@v4
+  ✓ Complete job
+- checks / Quartermaster CI (ID 152881701518)
+✓ smoke in 1m5s (ID 152887363274)
+  ✓ Set up job
+  ✓ Run actions/checkout@v4
+  ✓ Run oven-sh/setup-bun@v2
+  ✓ Run actions/download-artifact@v4
+  ✓ Verify and extract the exact build
+  ✓ Run bun install --frozen-lockfile
+  ✓ Ensure WebView2 Runtime
+  ✓ Check the packaged desktop app against local fixtures
+  ✓ Post Run oven-sh/setup-bun@v2
+  ✓ Post Run actions/checkout@v4
+  ✓ Complete job
+✓ publish in 1m16s (ID 152888145432)
+  ✓ Set up job
+  ✓ Run actions/checkout@v4
+  ✓ Run oven-sh/setup-bun@v2
+  ✓ Run actions/download-artifact@v4
+  ✓ Verify and extract the exact build
+  ✓ Run bun run npm:stage portable
+  ✓ Publish the release
+  ✓ Run actions/setup-node@v4
+  ✓ Publish to npm
+  ✓ Post Run actions/setup-node@v4
+  ✓ Post Run oven-sh/setup-bun@v2
+  ✓ Post Run actions/checkout@v4
+  ✓ Complete job
+
+ANNOTATIONS
+! Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/
+checks / previous: .github#4
+
+! Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4, actions/download-artifact@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/
+smoke: .github#2
+
+! Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4, actions/download-artifact@v4, actions/setup-node@v4, softprops/action-gh-release@v2. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/
+publish: .github#2
+

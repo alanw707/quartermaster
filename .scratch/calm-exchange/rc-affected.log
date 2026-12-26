@@ -1,0 +1,62 @@
+$ bun scripts/test-affected.ts
+test/eval-run.test.ts
+test/prompts.test.ts
+test/result-search.test.ts
+test/tool-budget.test.ts
+test/version.test.ts
+bun test v1.4.5 (a7733435c)
+
+test\eval-run.test.ts:
+(pass) a two-task suite: the fixed file is completed, the claimed-but-failing one a false claim; run.json says it all [5680.27ms]
+(pass) a check passing at the revision that fails after the session is a regression; --keep keeps the worktree; trials repeat [3900.69ms]
+(pass) a session past its time limit is a timeout; a revision not in the repository is an error, and the run goes on [4998.38ms]
+(pass) a paid run prints an estimate from earlier runs and asks: no runs nothing, --yes does not ask [7936.60ms]
+(pass) only a provider on this machine is free [392.62ms]
+(pass) qm eval run from the command line: the suite runs, each trial's line is printed, run.json is written [6142.17ms]
+(pass) trial accounting includes the worker's own output exactly once [2703.44ms]
+(pass) an explicit recovery prompt gets one correction turn after a required regression [2370.22ms]
+
+test\prompts.test.ts:
+(pass) with no prompt files, the first request is as before apart from the environment facts [1143.24ms]
+(pass) a user prompt file replaces the built-in, a project one replaces the user's, and each source is recorded [1211.68ms]
+(pass) a project SYSTEM.md replaces the user's [1107.55ms]
+(pass) APPEND_SYSTEM.md, the user's and then the project's, is added to the end of the system prompt [1136.88ms]
+(pass) placeholders are filled, the git branch is read from the repository, and an unknown one is left and warned about [1528.96ms]
+(pass) outside a repository the git branch is empty, and a line whose placeholders are all empty is left out [1105.49ms]
+(pass) AGENTS.md files go into the prompt in order, user first then root-most folder down, each headed by its path; CLAUDE.md only where there is no AGENTS.md [1477.10ms]
+(pass) editing prompt files during a running session changes none of its requests, its Handoff included [1102.62ms]
+(pass) a continued session sends its recorded system fragments and tool descriptions, whatever the prompt files say now [1836.94ms]
+(pass) a rule-built Handoff follows HANDOFF-RULES.md, and records the template it was built from [1130.19ms]
+(pass) a record from before prompt files still reads: its Handoff names the instruction's version, and its requests verify [2086.70ms]
+
+test\result-search.test.ts:
+(pass) found by its full hash, a prefix of 8 or more, or the path it was stored at, upper case and slashes as given [21.87ms]
+(pass) neither pattern nor lines: what the output is, and its first lines [10.06ms]
+(pass) a pattern: the matching lines, numbered, at most MAX_MATCHES, and a count of the rest [12.32ms]
+(pass) a line range: those lines numbered; past the end, the rest; under the cap, where it stopped [12.83ms]
+(pass) refused, saying what to do: an unknown hash, a short one, an ambiguous prefix, a bad regex, a bad range [11.93ms]
+(pass) scoped to the session's own outputs: a path elsewhere is refused, another session's hash is not found [14.82ms]
+(pass) a result_search result, stored in its turn, can itself be searched [17.36ms]
+(pass) each stored result is a row: its call, its tool, its hash, characters and lines; text put without a call is not indexed [15.06ms]
+(pass) a deleted index is rebuilt from the record and the folder [17.97ms]
+(pass) a damaged index does not stop the store or the tool: it is rebuilt, and without one the files serve [28.77ms]
+(pass) a real session with tools.result_search on: a shortened read is searched by its hash, unasked; it is kept when continued, and deleted with the session [2418.91ms]
+(pass) a session started with result_search off does not get it when continued with it on [1717.23ms]
+(pass) a store that is never closed leaves its folder free to remove: the index is open only while it is used [10.82ms]
+
+test\tool-budget.test.ts:
+(pass) the default Resident Tools' definitions stay within their budget [40.76ms]
+(pass) in a TypeScript folder the Resident Tools, the code tools with them, stay within their budget [32.47ms]
+(pass) the default tool interface's definitions measure 5,500 characters [40.17ms]
+(pass) the short tool interface's definitions measure 4,893 characters [35.95ms]
+(pass) the file tool interface's definitions measure 5,295 characters [35.37ms]
+(pass) built-in desktop prompt stays under 100 o200k tokens with project rules and searchable memory [44.04ms]
+
+test\version.test.ts:
+(pass) qm license carries the repository license even outside the checkout [454.10ms]
+(pass) qm --version prints the version and the commit it was built from [490.12ms]
+
+ 40 pass
+ 0 fail
+ 240 expect() calls
+Ran 40 tests across 5 files. [55.15s]

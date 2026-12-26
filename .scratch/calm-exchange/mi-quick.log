@@ -1,0 +1,28 @@
+bun test v1.4.5 (a7733435c)
+
+test\handoff-failures.test.ts:
+(pass) ruleBuiltHandoff > takes the first user message, the files written or edited, and the last reply outside drafting turns [0.69ms]
+(pass) ruleBuiltHandoff > in a session started from a Handoff, Goal is that Handoff's Goal, not the whole Handoff [0.18ms]
+(pass) ruleBuiltHandoff > keeps a developer workflow request, not a preceding recall, as the goal [0.06ms]
+(pass) ruleBuiltHandoff > keeps evidence labels without inventing results for an empty record [0.03ms]
+
+test\memory-integrity.test.ts:
+(pass) forged verification, stale review and same-size edits cannot authorize automatic use [134.14ms]
+(pass) expired, stale, missing, changed and conflicting evidence withholds even verified pins [127.92ms]
+(pass) the project workflow requires developer gates and uses configured checks [12.14ms]
+(pass) new incoming conflicts apply before the next recall; expired ones no longer block it [65.31ms]
+
+test\memory.test.ts:
+(pass) a project cannot turn off Memory Integrity to inject unreviewed pins or recalls [1377.10ms]
+
+test\retro.test.ts:
+(pass) Memory Integrity keeps proposals pending and omits automatic retrospective memory lists [1267.67ms]
+
+test\ui-memory-provenance.test.ts:
+(pass) Memory Integrity requires local review of the displayed revision and allows explicit expiry [1786.58ms]
+
+ 11 pass
+ 33 filtered out
+ 0 fail
+ 35 expect() calls
+Ran 11 tests across 5 files. [6.21s]

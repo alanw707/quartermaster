@@ -1,0 +1,26 @@
+import {appendFileSync} from 'node:fs';
+test('probe83 corruption',async()=>{
+ fake.script({chunks:['fine']});const id=await session(SONNET,'go\n');const path=box.recordFiles()[0]!;
+ const lines=readFileSync(path,'utf8').split('\n');lines.splice(3,0,'not JSON');writeFileSync(path,lines.join('\n'));
+ core=await serve(box);for(const suffix of ['requests','output-profile']){
+ const res=await core.api(`/api/sessions/${id}/${suffix}`); const data=await res.json();console.log('damage',suffix,res.status,'line',data.line);expect.soft(res.status).toBe(422);}
+});
+test('probe83 retries',async()=>{
+ fake.script({chunks:['ok']},{chunks:['again']});const id=await session(SONNET,'go\nagain\n'); const path=box.recordFiles()[0]!;
+ const events=box.records()[0]!; const i=events.findIndex((e:any)=>e.type==='request');const r=events[i] as any;
+ core=await serve(box);for(const waitFrom of ['backoff','renewed-token']){
+ const a=[...events];a.splice(i+1,0,{type:'request_failed',request:r.index,status:401,time:r.time},{type:'request_retry',request:r.index,waitFrom,retry:waitFrom==='backoff'?1:null,time:r.time});
+ writeFileSync(path,a.map((x,seq)=>JSON.stringify({...x,seq})).join('\n')+'\n');
+ const {requests}=await core.json(`/api/sessions/${id}/requests`);const p=await core.json(`/api/sessions/${id}/output-profile`);
+ console.log(waitFrom,'Inspector second retry',requests[1].retry,'profile',p.retries,'renewals',p.tokenRenewals);expect.soft(requests[1].retry).toBe(waitFrom==='backoff');}
+});
+test('probe83 growing',async()=>{
+ fake.script({chunks:['fine']});const id=await session(SONNET,'go\n');const path=box.recordFiles()[0]!;
+ const a=box.records()[0]!.filter((e:any)=>e.type!=='session_end');let seq=a.length;
+ const make=()=>JSON.stringify({seq:seq++,time:new Date().toISOString(),type:'assistant_message',message:{role:'assistant',content:[{type:'toolCall',name:'edit',arguments:{oldText:'hello\n'.repeat(500),newText:'hello\n'.repeat(500)}}]}})+'\n';
+ writeFileSync(path,a.map(x=>JSON.stringify(x)).join('\n')+'\n'+Array.from({length:300},make).join(''));
+ core=await serve(box);const read=async()=>{const r=await core!.api(`/api/sessions/${id}/output-profile`);await r.text();return r.status};
+ expect(await read()).toBe(200);const statuses=[];const interval=setInterval(()=>appendFileSync(path,make()),5);
+ try{for(let i=0;i<6;i++)statuses.push(await read())}finally{clearInterval(interval)}
+ const settled=await read();console.log('during appends',statuses,'after',settled);expect(settled).toBe(200);expect(statuses).toEqual(Array(6).fill(200));
+},30000);

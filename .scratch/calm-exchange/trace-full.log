@@ -1,0 +1,28 @@
+bun test v1.4.5 (a7733435c)
+
+test\trace-scroll.test.ts:
+opened in 362 ms
+(pass) a session of 2000 entries opens to its last turn in under a second [1010.38ms]
+worst frame while scrolling: 194 ms
+[[["Log",355],["Log committed",401],["marks 200",402],["marks 160",444],["stream",480],["marks 120",496],["marks 80",526],["marks 40",530],["marks 200",562],["marks 160",580],["marks 120",618],["scroll",632],["marks 80",634],["marks 40",823],["gap 194.39999999999998 at 518",827]],[[31,69,100,100,[["http://127.0.0.1:61564/app.js",50]]],[172,122,293,294,[]],[349,95,437,444,[["Response.json.then",86]]],[446,50,487,496,[["ReadableStreamDefaultReader.read.then",12]]],[546,52,580,587,[["FrameRequestCallback",8]]],[646,182,822,827,[]]]]
+events [[-45,"UpdateLayoutTree",5,null,null],[-40,"Layout",4,null,null],[-29,"RunTask",13,null,null],[-29,"ThreadControllerImpl::RunTask",13,null,"Accept"],[-29,"Edge_RunTask",13,null,null],[-29,"Receive mojo message",13,null,null],[-27,"EvaluateScript",10,null,null],[-16,"RunTask",15,null,null],[-16,"ThreadControllerImpl::RunTask",15,null,"ScheduledActionSendBeginMainFrame"],[-16,"Edge_RunTask",15,null,null],[0,"RunTask",14,null,null],[0,"ThreadControllerImpl::RunTask",14,null,"ScheduledActionSendBeginMainFrame"],[0,"Edge_RunTask",14,null,null],[4,"FireAnimationFrame",6,null,null],[4,"v8.callFunction",6,"",null],[4,"FunctionCall",6,"",null],[190,"RunTask",9,null,null],[190,"ThreadControllerImpl::RunTask",8,null,"ScheduledActionSendBeginMainFrame"],[190,"Edge_RunTask",8,null,null],[231,"RunTask",4,null,null],[231,"ThreadControllerImpl::RunTask",4,null,"ScheduledActionSendBeginMainFrame"],[231,"Edge_RunTask",4,null,null],[238,"RunTask",5,null,null],[238,"ThreadControllerImpl::RunTask",5,null,"ScheduledActionSendBeginMainFrame"],[238,"Edge_RunTask",5,null,null],[252,"RunTask",4,null,null],[252,"ThreadControllerImpl::RunTask",4,null,"ScheduledActionSendBeginMainFrame"],[252,"Edge_RunTask",4,null,null],[259,"RunTask",4,null,null],[259,"ThreadControllerImpl::RunTask",4,null,"ScheduledActionSendBeginMainFrame"],[259,"Edge_RunTask",4,null,null],[266,"RunTask",4,null,null],[266,"ThreadControllerImpl::RunTask",4,null,"ScheduledActionSendBeginMainFrame"],[266,"Edge_RunTask",4,null,null],[287,"RunTask",4,null,null],[287,"ThreadControllerImpl::RunTask",4,null,"ScheduledActionSendBeginMainFrame"],[287,"Edge_RunTask",4,null,null],[335,"RunTask",4,null,null],[335,"ThreadControllerImpl::RunTask",4,null,"ScheduledActionSendBeginMainFrame"],[335,"Edge_RunTask",4,null,null],[342,"RunTask",4,null,null],[342,"ThreadControllerImpl::RunTask",4,null,"ScheduledActionSendBeginMainFrame"],[342,"Edge_RunTask",4,null,null],[363,"RunTask",4,null,null],[363,"ThreadControllerImpl::RunTask",4,null,"ScheduledActionSendBeginMainFrame"],[363,"Edge_RunTask",4,null,null],[384,"RunTask",4,null,null],[384,"ThreadControllerImpl::RunTask",4,null,"ScheduledActionSendBeginMainFrame"],[384,"Edge_RunTask",4,null,null],[481,"RunTask",4,null,null],[481,"ThreadControllerImpl::RunTask",4,null,"ScheduledActionSendBeginMainFrame"],[481,"Edge_RunTask",4,null,null],[578,"RunTask",4,null,null],[578,"ThreadControllerImpl::RunTask",4,null,"ScheduledActionSendBeginMainFrame"],[578,"Edge_RunTask",4,null,null]]
+185 |   const debug=(page as any).debug;const done=new Promise(resolve=>debug.once('Tracing.tracingComplete',resolve));
+186 |   await debug.send('Tracing.end');await done;
+187 |   const trace=(page as any).trace;const scroll=trace.find(e=>e.name==='scroll' && e.cat==='blink.user_timing');
+188 |   if(scroll) console.log('events',JSON.stringify(trace.filter(e=>e.ts>=scroll.ts-50000&& e.tid===scroll.tid && e.pid===scroll.pid && e.dur>3500).map(e=>[Math.round((e.ts-scroll.ts)/1000),e.name,Math.round(e.dur/1000),e.args?.data?.functionName,e.args?.src_func]).slice(0,60)));
+189 |   await Bun.write('../trace-safe.json',JSON.stringify(trace.map(e=>({pid:e.pid,tid:e.tid,name:e.name,ts:e.ts,dur:e.dur,cat:e.cat,fn:e.args?.data?.functionName,src:e.args?.src_func}))));
+190 |   expect(worst).toBeLessThan(FRAME_MS);
+                      ^
+error: expect(received).toBeLessThan(expected)
+
+Expected: < 50
+Received: 194.39999999999998
+
+      at <anonymous> (C:\Users\alanw\.quartermaster\worktrees\quartermaster-473450\.scratch\calm-exchange\scroll\test\trace-scroll.test.ts:190:17)
+(fail) scrolling from top to bottom has no frame over 50 ms [1384.07ms]
+
+ 1 pass
+ 5 filtered out
+ 1 fail
+ 3 expect() calls
+Ran 2 tests across 1 file. [6.62s]

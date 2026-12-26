@@ -1,0 +1,19 @@
+bun test v1.4.5 (a7733435c)
+
+test\ui-performance.test.ts:
+opened in 394 ms
+(pass) a session of 2000 entries opens to its last turn in under a second [1360.74ms]
+worst frame while scrolling: 7 ms
+(pass) scrolling from top to bottom has no frame over 50 ms [646.36ms]
+(pass) older turns mount work on demand and retain the open diff when folded again [134.96ms]
+(pass) a quick expansion of a just-mounted card survives its first paint and follows the next Ctrl+O [114.06ms]
+worst keypress to paint: 11 ms over 12 keys
+(pass) a keypress in the composer paints within 50 ms while a reply streams 100 deltas a second [4446.61ms]
+(pass) a burst of split Markdown in the large session settles exactly without losing a draft [3973.25ms]
+large stream: worst two-frame key 12 ms, Stop feedback 3 ms, removed 30 ms
+(pass) reading back, typing and interrupting during a long reply in the 2000-entry session [1739.84ms]
+
+ 7 pass
+ 0 fail
+ 26 expect() calls
+Ran 7 tests across 1 file. [16.91s]

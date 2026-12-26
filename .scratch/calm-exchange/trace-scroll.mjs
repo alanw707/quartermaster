@@ -1,0 +1,15 @@
+import {sub} from './sub.mjs';
+import fs from 'node:fs';
+const p='test/trace-scroll.test.ts';fs.copyFileSync('test/ui-performance.test.ts',p);
+sub(p,'  if ("open" in core) await page.goto(core.open);',`  await page.addInitScript(\x60window.framesOver=[];new PerformanceObserver(list=>{for(const e of list.getEntries()) framesOver.push([Math.round(e.startTime),Math.round(e.duration),Math.round(e.renderStart),Math.round(e.styleAndLayoutStart),e.scripts.map(s=>[s.invoker,Math.round(s.duration)])])}).observe({type:'long-animation-frame'});\x60);
+  if ("open" in core) await page.goto(core.open);`);
+sub(p,'    const step = live.clientHeight * 0.8;',`    performance.mark('scroll');
+    const step = live.clientHeight * 0.8;`);
+sub(p,'      worst = Math.max(worst, now - last);',`      if(now-last>25)performance.mark('gap '+(now-last)+' at '+live.scrollTop); worst = Math.max(worst, now - last);`);
+sub(p,'  expect(worst).toBeLessThan(FRAME_MS);',`  console.log(await page.evaluate(\x60JSON.stringify([performance.getEntriesByType('mark').map(m=>[m.name,Math.round(m.startTime)]),framesOver])\x60));
+  expect(worst).toBeLessThan(FRAME_MS);`);
+sub('ui/views/live.tsx','  const marks = useLiveMarks(session);',`  performance.mark('Log');
+  useLayoutEffect(()=>{performance.mark('Log committed')});
+  const marks = useLiveMarks(session);`);
+sub('ui/views/live.tsx','      const flush = () => {',`      const flush = () => { performance.mark('marks '+pending.length);`);
+sub('ui/state/sessions.ts','      case "stream_opened":','      case "stream_opened": performance.mark("stream");');

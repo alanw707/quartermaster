@@ -1,0 +1,27 @@
+bun test v1.4.5 (a7733435c)
+
+test\trace-scroll.test.ts:
+opened in 375 ms
+(pass) a session of 2000 entries opens to its last turn in under a second [1054.44ms]
+worst frame while scrolling: 160 ms
+[[["Log",379],["Log committed",431],["marks 200",431],["marks 160",480],["stream",508],["marks 120",514],["marks 80",559],["marks 40",561],["marks 200",574],["marks 160",599],["scroll",607],["marks 120",608],["marks 80",617],["marks 40",773],["gap 159.79999999999995 at 1036",778]],[[49,61,110,110,[["http://127.0.0.1:61530/app.js",56]]],[263,51,313,314,[]],[374,106,474,480,[["Response.json.then",99]]],[624,154,772,778,[]]]]
+175 |   if (TURNS === 1000) {
+176 |     // Keep the late verification update in the scenario even on a slow machine.
+177 |     await page.locator("#live .turn p.not-verified").nth(TURNS - 1).waitFor({ timeout: 10000 });
+178 |   }
+179 |   console.log(await page.evaluate(`JSON.stringify([performance.getEntriesByType('mark').map(m=>[m.name,Math.round(m.startTime)]),framesOver])`));
+180 |   expect(worst).toBeLessThan(FRAME_MS);
+                      ^
+error: expect(received).toBeLessThan(expected)
+
+Expected: < 50
+Received: 159.79999999999995
+
+      at <anonymous> (C:\Users\alanw\.quartermaster\worktrees\quartermaster-473450\.scratch\calm-exchange\scroll\test\trace-scroll.test.ts:180:17)
+(fail) scrolling from top to bottom has no frame over 50 ms [831.51ms]
+
+ 1 pass
+ 5 filtered out
+ 1 fail
+ 3 expect() calls
+Ran 2 tests across 1 file. [6.38s]

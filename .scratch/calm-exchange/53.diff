@@ -1,0 +1,611 @@
+diff --git a/src/events.ts b/src/events.ts
+index e6015f8..960ef1c 100644
+--- a/src/events.ts
++++ b/src/events.ts
+@@ -10,6 +10,7 @@ import type { CheckRun } from "./checks/events.ts";
+ import type { CheckOutcome, FailingTests } from "./checks/verdict.ts";
+ import type { ReportedVerdict } from "./checks/notice.ts";
+ import type { GateFields, StageFields } from "./workflows/state.ts";
++import type { BackgroundJob } from "./job-display.ts";
+ import type { BrowserActionFields } from "./browser/tool.ts";
+ 
+ /**
+@@ -68,7 +69,7 @@ export type RunnerEvent =
+    */
+   | { type: "worker_ended"; toolCallId: string; job: number; workerId: string; outcome: "reported" | "stopped" | "cancelled" | "failed"; stopped?: WorkerStop }
+   /** A tool call's result, as recorded and sent back to the model; `text` is its text parts joined. The command line prints nothing for it. */
+-  | { type: "tool_result"; toolCallId: string; name: string; inner?: string; text: string; isError: boolean }
++  | { type: "tool_result"; toolCallId: string; name: string; inner?: string; text: string; isError: boolean; backgroundJob?: BackgroundJob }
+   /** The latest output of a tool still running (the shell's), replacing any sent before. Not in the record; the command line prints nothing for it. */
+   | { type: "tool_output"; toolCallId: string; text: string }
+   /** A failed request is being sent again. `text` is the line the command line prints. */
+diff --git a/src/exchange.ts b/src/exchange.ts
+index 15964f6..ba0d6c9 100644
+--- a/src/exchange.ts
++++ b/src/exchange.ts
+@@ -2,6 +2,7 @@ import { teamUpdate, type Progress } from "./studio.ts";
+ import type { Tokens, TurnUsage } from "./cost.ts";
+ import { readReason, type SwitchReason } from "./model-roles.ts";
+ import type { SessionEvent } from "./record.ts";
++import { backgroundJobOf, type BackgroundJob } from "./job-display.ts";
+ import { textOf } from "./message-text.ts";
+ import { isChatImage, type ChatImage } from "./chat-image.ts";
+ import { costRow } from "./sessions.ts";
+@@ -56,7 +57,7 @@ export type ExchangeItem = { time: string } & (
+   /** `how: "extension"` (ticket 03): an extension's `tool_call` handler blocked the call; `by` names it and `reason` is what the model was told. */
+   | { kind: "permission"; toolCallId: string; name: string; inner?: string; decision: string; by: string; how?: string; reason?: string; rules?: unknown; saved?: unknown }
+   /** `changedBy` (ticket 03): the extensions whose `tool_result` handlers changed the result; `text` is what was sent. */
+-  | { kind: "tool_result"; toolCallId: string; name: string; inner?: string; text: string; isError: boolean; changedBy?: string[] }
++  | { kind: "tool_result"; toolCallId: string; name: string; inner?: string; text: string; isError: boolean; changedBy?: string[]; backgroundJob?: BackgroundJob }
+   | { kind: "interrupt"; turn: number; during?: string; toolCallId?: string }
+   /** `warning` is the warning's own kind, e.g. `turn_cost`, `context_share`, `no_cache`. */
+   | ({ kind: "browser_action"; sessionId: string } & import("./browser/tool.ts").BrowserActionFields)
+@@ -282,6 +283,7 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
+       case "tool_result": {
+         // A `use_tool` result names the tool its call called, as the call's own item does.
+         const inner = innerById.get(String(message.toolCallId));
++        const backgroundJob = backgroundJobOf(inner ?? String(message.toolName), message.details, Boolean(names(event.changedBy)));
+         items.push({
+           time,
+           kind: "tool_result",
+@@ -290,6 +292,7 @@ export function exchange(events: readonly SessionEvent[]): ExchangeItem[] {
+           ...(inner ? { inner } : {}),
+           text: textOf(message.content),
+           isError: Boolean(message.isError),
++          ...(backgroundJob ? { backgroundJob } : {}),
+           ...(names(event.changedBy) ? { changedBy: names(event.changedBy) } : {}),
+         });
+         break;
+diff --git a/src/job-display.ts b/src/job-display.ts
+new file mode 100644
+index 0000000..42626be
+--- /dev/null
++++ b/src/job-display.ts
+@@ -0,0 +1,19 @@
++/** Presentation metadata for a shell job, shared by live events and recorded Chat. */
++export type BackgroundJob = { id: number; running?: boolean; exitCode?: number; stopped?: true; quietPoll?: true };
++
++export function backgroundJobOf(name: string, details: unknown, changed: boolean): BackgroundJob | undefined {
++  if (changed || (name !== "shell" && name !== "job") || !details || typeof details !== "object") return;
++  const d = details as Record<string, unknown>;
++  if (typeof d.job !== "number" || !Number.isSafeInteger(d.job) || d.job < 1) return;
++  if (name === "shell") return { id: d.job };
++  if (typeof d.running !== "boolean") return;
++  // A preview rule can replace the result text. Don't group that result away.
++  const whole = (d.shown as { rule?: string } | undefined)?.rule === "whole";
++  const filesChanged = d.change !== undefined || (Array.isArray(d.changes) && d.changes.length > 0);
++  return {
++    id: d.job, running: d.running,
++    ...(typeof d.exitCode === "number" ? { exitCode: d.exitCode } : {}),
++    ...(d.stopped === true ? { stopped: true } : {}),
++    ...(d.quietPoll === true && d.running && !d.stopped && d.exitCode === undefined && whole && !filesChanged ? { quietPoll: true } : {}),
++  };
++}
+diff --git a/src/runner.ts b/src/runner.ts
+index c8e24ad..9a5e47f 100644
+--- a/src/runner.ts
++++ b/src/runner.ts
+@@ -36,6 +36,7 @@ import type { InterruptOutcome } from "./interrupt.ts";
+ import type { AccessBlock, EndReason, ExtensionBlock, RunnerEvent, RunnerEventListener } from "./events.ts";
+ import type { DeliverAs, EndingTurn, ExtensionEventName, PromptRef, SendOptions } from "./extension-events.ts";
+ import { applyProposal, decisionFields, refreshIndex, type Proposal, type ProposalDraft } from "./proposals.ts";
++import { backgroundJobOf } from "./job-display.ts";
+ import { textOf } from "./message-text.ts";
+ import type { ChatImage } from "./chat-image.ts";
+ import type { WrittenByQuartermaster } from "./handoff.ts";
+@@ -1599,6 +1600,7 @@ export class Session {
+         this.record.append("tool_result", { message, ...(changedBy ? { changedBy } : {}) });
+         const inner = this.innerNames.get(message.toolCallId);
+         this.innerNames.delete(message.toolCallId);
++        const backgroundJob = backgroundJobOf(inner ?? message.toolName, message.details, Boolean(changedBy));
+         this.emit({
+           type: "tool_result",
+           toolCallId: message.toolCallId,
+@@ -1606,6 +1608,7 @@ export class Session {
+           ...(inner ? { inner } : {}),
+           text: textOf(message.content),
+           isError: message.isError,
++          ...(backgroundJob ? { backgroundJob } : {}),
+         });
+       }
+     };
+diff --git a/src/tools/job.ts b/src/tools/job.ts
+index d5498f2..25f8694 100644
+--- a/src/tools/job.ts
++++ b/src/tools/job.ts
+@@ -230,7 +230,15 @@ export function jobTool(jobs: Jobs, timing: JobTiming = {}): UndescribedTool<typ
+       if (dropped > 0) text += `\n[${dropped} earlier characters of output were not kept.]`;
+       text += output ? `\n${output}` : "\n(no new output)";
+       const running = job.endedAt === undefined;
+-      return { content: [{ type: "text", text }], details: { job: job.id, running, ...(job.exitCode !== undefined && !job.stopped ? { exitCode: job.exitCode } : {}) } };
++      // Presentation only: elapsed time is not a change, but output (even the
++      // literal text "(no new output)"), discarded output and stop requests are.
++      const quiet = running && !signal?.aborted && !stop && !job.stopped && !job.advice && !dropped && !output;
++      return { content: [{ type: "text", text }], details: {
++        job: job.id, running,
++        ...(job.exitCode !== undefined && !job.stopped ? { exitCode: job.exitCode } : {}),
++        ...(job.stopped ? { stopped: true } : {}),
++        ...(quiet ? { quietPoll: true } : {}),
++      } };
+     },
+   };
+ }
+diff --git a/test/jobs.test.ts b/test/jobs.test.ts
+index 156ac13..352b0d3 100644
+--- a/test/jobs.test.ts
++++ b/test/jobs.test.ts
+@@ -55,7 +55,7 @@ test("a command past its timeout keeps running as a job; job with wait returns i
+   // Asked at once, it is still running and has printed nothing new.
+   const early = await job.execute("call", { id: 1 }, undefined);
+   expect(text(early)).toMatch(/^Job 1 \('one'; Start-Sleep 4; 'two'; exit 3\): still running after \d+ s\.\n\n\(no new output\)$/);
+-  expect(early.details).toEqual({ job: 1, running: true });
++  expect(early.details).toEqual({ job: 1, running: true, quietPoll: true });
+ 
+   // Waited for, it ends: the exit code, and only what came since the timeout.
+   const done = await job.execute("call", { id: 1, wait: 30 }, undefined);
+@@ -76,13 +76,25 @@ test("a wait shorter than the command comes back with it still running; stop end
+   const started = Date.now();
+   const waited = await job.execute("call", { id: 1, wait: 1 }, undefined);
+   expect(Date.now() - started).toBeGreaterThanOrEqual(900);
+-  expect(waited.details).toEqual({ job: 1, running: true });
++  expect(waited.details).toEqual({ job: 1, running: true, quietPoll: true });
+ 
+   const stopped = await job.execute("call", { id: 1, stop: true }, undefined);
+   expect(text(stopped)).toMatch(/: stopped after \d+ s\./);
+-  expect(stopped.details).toEqual({ job: 1, running: false });
++  expect(stopped.details).toEqual({ job: 1, running: false, stopped: true });
+ }, 30_000);
+ 
++test("a poll with literal no-new-output text still reports new output", async () => {
++  const jobs = new Jobs();
++  const adopted = jobs.adopt({ command: "a long command", startedAt: Date.now(), exited: new Promise(() => {}), kill() {} })!;
++  const job = jobTool(jobs);
++  adopted.heard("(no new output)");
++  const printed = await job.execute("printed", { id: adopted.id }, undefined);
++  expect(text(printed)).toEndWith("\n\n(no new output)");
++  expect(printed.details).not.toHaveProperty("quietPoll");
++  const empty = await job.execute("empty", { id: adopted.id }, undefined);
++  expect(empty.details).toMatchObject({ quietPoll: true });
++});
++
+ test("a job there is none of is an error that lists the jobs there are", async () => {
+   const jobs = new Jobs();
+   const job = jobTool(jobs);
+@@ -196,7 +208,7 @@ test("steering releases both waits and preserves the original process and its ou
+   const waiting = job.execute("wait", { id: 1, wait: 30 }, undefined);
+   await Bun.sleep(100);
+   jobs.steer(true);
+-  expect((await waiting).details).toEqual({ job: 1, running: true });
++  expect((await waiting).details).toEqual({ job: 1, running: true, quietPoll: true });
+   jobs.steer(false);
+   expect(text(await job.execute("finish", { id: 1, wait: 30 }, undefined))).toContain("still here");
+ }, 10000);
+diff --git a/test/ui-calm-exchange.test.ts b/test/ui-calm-exchange.test.ts
+index cdd5b76..786bc71 100644
+--- a/test/ui-calm-exchange.test.ts
++++ b/test/ui-calm-exchange.test.ts
+@@ -46,11 +46,11 @@ afterEach(async () => {
+ const post = (path: string, body: unknown = {}) =>
+   core!.api(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+ 
+-/** A yolo session, opened in the page. */
+-async function open(): Promise<string> {
++/** A session opened in the page, yolo unless the test needs approval. */
++async function open(permissionLevel = "yolo"): Promise<string> {
+   core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+   await page.goto(core.open);
+-  const response = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "yolo" });
++  const response = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel });
+   const { id } = (await response.json()) as { id: string };
+   await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
+   await page.locator(`h2[data-conversation="${id}"]`).waitFor();
+@@ -294,3 +294,54 @@ test("the head line, the Exchange and the footer share one column", async () =>
+   // Within a scrollbar's half-width: the Exchange's column is centred in the scroll box, beside its scrollbar.
+   for (const selector of [".session-head h2", ".foot-line", ".composer-box"]) expect(Math.abs((await left(selector)) - exchange)).toBeLessThan(10);
+ }, 30_000);
++
++test("Chat nests only quiet polls under the shell activity and keeps failures and raw details", async () => {
++  const id = await open("allow-edits");
++  const command = "$jobLabel = 'test';\nwhile (!(Test-Path 'finish-job')) { Start-Sleep -Milliseconds 50 }; 'job output'; exit 7";
++  fake.script(
++    { chunks: [], toolUse: { name: "shell", input: { command, timeout: 1 } } },
++    { chunks: [], toolUse: { name: "job", input: { id: 1 } } },
++    { chunks: [], toolUse: { name: "job", input: { id: 1 } } },
++    { chunks: [], toolUse: { name: "job", input: { id: 99 } } },
++    { chunks: [], toolUse: { name: "job", input: { id: 1, wait: 25 } } },
++    { chunks: ["The job finished."] },
++  );
++  expect((await post(`/api/sessions/${id}/messages`, { text: "Run and check the job" })).status).toBe(202);
++  const live = page.locator("#live");
++  await live.getByText("Permission needed to run a command:").waitFor();
++  await live.getByRole("button", { name: "Allow", exact: true }).click();
++  const activity = live.locator(".job-activity");
++  const history = activity.locator(".job-polls");
++  await history.getByText("2 checks · no new output").waitFor({ timeout: 8000 });
++  expect(await activity.locator(".card[data-tool='shell'] > details > summary .status").textContent()).toBe("background job #1");
++  const error = live.locator(".card[data-tool='job'].failed", { hasText: "#99" });
++  await error.waitFor();
++  expect(await error.locator(".status").textContent()).toBe("error");
++  await live.locator(".card[data-tool='job'][data-running='true'] .subject", { hasText: `#1 · while (!(Test-Path 'finish-job'))` }).waitFor();
++  await Bun.write(`${box.work}/finish-job`, "done");
++  await live.getByText("The job finished.").waitFor();
++
++  const inspect = async (chat: typeof live) => {
++    await chat.locator("details.worked > summary").click();
++    expect(await chat.locator(".card[data-tool='job']").count()).toBe(2);
++    const history = chat.locator(".job-activity .job-polls");
++    const exit = chat.locator(".card[data-tool='job'].failed", { hasText: "exit 7" });
++    await exit.locator("summary").first().click();
++    await exit.locator(".result > summary").click();
++    expect(await exit.locator(".result pre").textContent()).toContain("job output");
++    await history.locator(":scope > summary").click();
++    await history.locator(".card[data-tool='job']").last().waitFor();
++    expect(await history.locator(".card[data-tool='job']").count()).toBe(2);
++    const poll = history.locator(".card[data-tool='job']").first();
++    await poll.locator("summary").first().click();
++    await poll.locator(".result > summary").click();
++    expect(await poll.locator(".result pre").textContent()).toContain("(no new output)");
++  };
++  await inspect(live);
++  // After the session ends, the same Chat is rendered from the record alone.
++  expect((await post(`/api/sessions/${id}/end`)).ok).toBe(true);
++  await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
++  const recorded = page.locator("#exchange");
++  await recorded.getByText("The job finished.").waitFor({ timeout: 8000 });
++  await inspect(recorded);
++}, 45_000);
+diff --git a/ui/components/exchange.tsx b/ui/components/exchange.tsx
+index 324512c..961eecd 100644
+--- a/ui/components/exchange.tsx
++++ b/ui/components/exchange.tsx
+@@ -2,11 +2,11 @@ import { chatImageSrc } from "../../src/chat-image.ts";
+ import { endStatus } from "../state/session-words.ts";
+ import { BrowserEvidence } from "./evidence.tsx";
+ /** One item of a session's exchange, as the record holds it. */
+-import { count, shownCall } from "../format.ts";
++import { count, describeCommand, shownCall } from "../format.ts";
+ import { chatLink } from "../state/preview.ts";
+ import { Markdown } from "./markdown.tsx";
+ import { DialogLine } from "./dialog.tsx";
+-import { callSubject, FullOutput, ToolCard, type ToolResult } from "./tool-card.tsx";
++import { callSubject, FullOutput, jobId, ToolCard, type ToolResult } from "./tool-card.tsx";
+ import { Thinking, Turns, type Role, type Row, type TurnMark } from "./turns.tsx";
+ import { usageCost, usageWords } from "../state/working-line.ts";
+ 
+@@ -14,20 +14,60 @@ import { usageCost, usageWords } from "../state/working-line.ts";
+  * The results to show inside their call's card, by tool call id: every
+  * `tool_result` among `items` whose `tool_call` is there too. A result
+  * without its call (none in a well-formed record) still shows on its own.
++ * Shell results that started a job also supply the subject of later checks.
+  */
+-export function resultsInCards(items: readonly any[]): Map<string, ToolResult> {
+-  const calls = new Set(items.filter((item) => item?.kind === "tool_call").map((item) => item.toolCallId));
++export function indexChatCalls(items: readonly any[]) {
++  const calls = new Map<string, { name: string; args: unknown }>();
+   const results = new Map<string, ToolResult>();
++  const origins = new Map<number, { callId: string; subject: string }>();
++  const jobOrigins = new Map<string, { callId: string; subject: string; id: number }>();
++  const approvals = new Set<string>();
+   for (const item of items) {
+-    if (item?.kind === "tool_result" && calls.has(item.toolCallId)) results.set(item.toolCallId, item.inner ? { ...item, name: item.inner } : item);
++    if (item?.kind === "session_end" || item?.kind === "continued") origins.clear();
++    if (item?.kind === "permission" && !quietDecision(item.how)) approvals.add(item.toolCallId);
++    if (item?.kind === "tool_call") {
++      const call = shownCall(item);
++      calls.set(item.toolCallId, call);
++      if (call.name === "job") {
++        const id = jobId(call.args);
++        const origin = id === undefined ? undefined : origins.get(id);
++        if (id !== undefined && origin) jobOrigins.set(item.toolCallId, { ...origin, id });
++      }
++    }
++    if (item?.kind === "tool_result") {
++      const call = calls.get(item.toolCallId);
++      if (!call) continue;
++      const result: ToolResult = item.inner ? { ...item, name: item.inner } : item;
++      results.set(item.toolCallId, result);
++      const command = (call.args as { command?: unknown } | undefined)?.command;
++      if (!result.isError && call.name === "shell" && result.name === "shell" && result.backgroundJob && typeof command === "string") {
++        origins.set(result.backgroundJob.id, { callId: item.toolCallId, subject: describeCommand(command).main });
++      }
++    }
++  }
++  return { results, jobOrigins, approvals };
++}
++
++type ChatCalls = ReturnType<typeof indexChatCalls>;
++
++export function jobRow(row: Row, { results, jobOrigins, approvals }: ChatCalls): Row {
++  if (!row.callId) return row;
++  const result = results.get(row.callId);
++  const job = result?.backgroundJob;
++  if (!job || result.isError) return row;
++  if (row.toolName === "shell" && result.name === "shell") return { ...row, jobActivity: true };
++  const origin = jobOrigins.get(row.callId);
++  if (row.toolName === "job" && result.name === "job" && job.quietPoll && origin?.id === job.id && !approvals.has(row.callId)) {
++    return { ...row, quietPollFor: origin.callId };
+   }
+-  return results;
++  return row;
+ }
+ 
+ /** A recorded exchange: each item in order, a tool call's result inside its card, a turn at a time (turns.tsx). */
+ export function ExchangeList({ items, mark }: { items: readonly any[]; mark?: TurnMark }) {
+-  const results = resultsInCards(items);
+-  return <Turns running={false} mark={mark} rows={items.map((item, n) => itemRow(item, n, <ExchangeItem item={item} results={results} />))} />;
++  const calls = indexChatCalls(items);
++  return <Turns running={false} mark={mark} rows={items.map((item, n) => jobRow(itemRow(item, n,
++    <ExchangeItem key={n} item={item} results={calls.results} jobSubject={calls.jobOrigins.get(item.toolCallId)?.subject} />), calls))} />;
+ }
+ 
+ /** What a recorded item is to its turn (turns.tsx). */
+@@ -92,8 +132,8 @@ export function callRow(call: { name: string; inner?: string; arguments?: unknow
+ /** How a queued message the loop took is named (milestone five, ticket 05). */
+ export const DELIVERY = { steer: "steer", followUp: "queued", nextTurn: "next turn" } as const;
+ 
+-/** One item. `results` are those shown in their call's card (`resultsInCards`); such a result renders nothing of its own. */
+-export function ExchangeItem({ item, results, live }: { item: any; results?: ReadonlyMap<string, ToolResult>; live?: string }) {
++/** One item. `results` are those shown in their call's card (`indexChatCalls`); such a result renders nothing of its own. */
++export function ExchangeItem({ item, results, live, running, jobSubject }: { item: any; results?: ReadonlyMap<string, ToolResult>; live?: string; running?: boolean; jobSubject?: string }) {
+   switch (item.kind) {
+     case "user":
+       // A message Quartermaster wrote (the Handoff drafting instruction) carries its own label.
+@@ -125,7 +165,7 @@ export function ExchangeItem({ item, results, live }: { item: any; results?: Rea
+         </div>
+       );
+     case "tool_call":
+-      return <ToolCard {...shownCall(item)} previous={item.previous} result={results?.get(item.toolCallId)} live={live} callId={item.toolCallId} />;
++      return <ToolCard {...shownCall(item)} previous={item.previous} result={results?.get(item.toolCallId)} live={live} running={running} callId={item.toolCallId} jobSubject={jobSubject} />;
+     case "permission":
+       if (quietDecision(item.how)) return null;
+       return (
+diff --git a/ui/components/tool-card.tsx b/ui/components/tool-card.tsx
+index 7067482..5f992cd 100644
+--- a/ui/components/tool-card.tsx
++++ b/ui/components/tool-card.tsx
+@@ -12,6 +12,7 @@
+  * - `read`, `grep`, `find`, `ls`: what they looked at.
+  * - Any other tool (milestone five's): its arguments as formatted JSON.
+  */
++import type { BackgroundJob } from "../../src/job-display.ts";
+ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+ import { approxTokens, count, describeCommand, redirectsOutput } from "../format.ts";
+ import { details, isDetailsKey, resetDetails, toggleDetails } from "../state/details.ts";
+@@ -26,7 +27,7 @@ import { DelegateWorkers } from "./workers.tsx";
+ export type PreviousContent = null | { text: string } | { omitted: "too_large"; chars?: number; bytes?: number };
+ 
+ /** A tool call's result, as the exchange's `tool_result` item has it. */
+-export type ToolResult = { name: string; text: string; isError: boolean };
++export type ToolResult = { name: string; text: string; isError: boolean; backgroundJob?: BackgroundJob };
+ 
+ type Args = Record<string, unknown>;
+ 
+@@ -36,6 +37,11 @@ const argsOf = (args: unknown): Args => (typeof args === "object" && args !== nu
+ /** Lines of a shell's output shown in its opened card before the full output. */
+ const OUTPUT_LINES = 20;
+ 
++export function jobId(args: unknown): number | undefined {
++  const { id } = argsOf(args);
++  return typeof id === "number" && Number.isSafeInteger(id) ? id : undefined;
++}
++
+ export { shellOutput };
+ 
+ /** Ctrl+O in a session view: every card shown or hidden; the view opens with them hidden. The browser's Open File is prevented. */
+@@ -120,6 +126,8 @@ function verb(name: string, previous: PreviousContent | undefined, done: boolean
+       return pick("Listed", "Listing");
+     case "tasks":
+       return "Plan";
++    case "job":
++      return pick("Checked job", "Checking job");
+     case "delegate":
+       return pick("Delegated", "Delegating");
+     default:
+@@ -223,6 +231,13 @@ function Body({ name, args, previous, result }: { name: string; args: Args; prev
+ function status(name: string, args: Args, previous: PreviousContent | undefined, result: ToolResult | undefined, running: boolean): string | undefined {
+   if (!result) return running ? "running" : "not run yet";
+   if (result.isError) return "error";
++  const job = result.backgroundJob;
++  if (job && name === "shell") return `background job #${job.id}`;
++  if (job && name === "job") {
++    if (job.exitCode !== undefined) return `exit ${job.exitCode}`;
++    if (job.stopped) return job.running ? "stopping" : "stopped";
++    return job.running ? job.quietPoll ? "no new output" : "still running" : "ended";
++  }
+   if (foundNothing(name, args, result)) return "no matches";
+   if (name === "shell") {
+     const { exitCode } = shellOutput(result.text);
+@@ -284,6 +299,7 @@ export function ToolCard({
+   running = false,
+   live,
+   callId,
++  jobSubject,
+ }: {
+   name: string;
+   args: unknown;
+@@ -292,13 +308,15 @@ export function ToolCard({
+   running?: boolean;
+   live?: string;
+   callId?: string;
++  jobSubject?: string;
+ }) {
+   const a = argsOf(args);
+-  const about = subject(name, a);
++  const id = name === "job" ? result?.backgroundJob?.id ?? jobId(a) : undefined;
++  const about = id === undefined ? subject(name, a) : `#${id}${jobSubject ? ` · ${jobSubject}` : ""}`;
+   const command = name === "shell" ? str(a.command) : undefined;
+   const more = command !== undefined ? describeCommand(command).more : 0;
+   const state = status(name, a, previous, result, running);
+-  const failed = failedCall(name, a, result);
++  const failed = failedCall(name, a, result) || (name === "job" && (result?.backgroundJob?.exitCode ?? 0) !== 0);
+   const dim = foundNothing(name, a, result);
+   const [open, onToggle] = useOpen();
+   // A command with no result that is running, or has printed something, shows its latest lines.
+@@ -308,7 +326,7 @@ export function ToolCard({
+       {/* Closed: one line, until a click (or Ctrl+O) opens it; what is inside is rendered only while open. */}
+       <details open={open} onToggle={onToggle}>
+         <summary>
+-          <span class="tool-name">{verb(name, previous, Boolean(result))}</span>
++          <span class="tool-name">{name === "job" && a.stop === true ? result ? "Stop job" : "Stopping job" : verb(name, previous, Boolean(result))}</span>
+           {about !== undefined && (
+             <code class="subject" title={command ?? about}>
+               {about}
+diff --git a/ui/components/turns.tsx b/ui/components/turns.tsx
+index 810fca0..fb21026 100644
+--- a/ui/components/turns.tsx
++++ b/ui/components/turns.tsx
+@@ -25,18 +25,47 @@ import { useOpen } from "./tool-card.tsx";
+  * `pending`: what the turn is waiting on in this entry, while it is: "running shell", "waiting for your answer".
+  * `toolName`, `subject`: a tool call's tool and what it worked on, as its card's line says (milestone six, for the Explored row).
+  * `silent`: renders nothing (a result shown in its card, a read-only permission decision); it does not end an Explored run.
++ * `jobActivity`, `quietPollFor`: a shell that started a job, or an uneventful check linked to that call.
+  * `callId`: a tool call's id, by which a turn that changed files is found (milestone nine's "Not verified" mark).
+  */
+ export type Role = "developer" | "reply" | "work" | "keep" | "apart";
+-export type Row = { key: string | number; role: Role; ends?: boolean; tool?: boolean; thought?: boolean; pending?: string; time?: number; toolName?: string; subject?: string; silent?: boolean; callId?: string; node: ComponentChildren };
++export type Row = { key: string | number; role: Role; ends?: boolean; tool?: boolean; thought?: boolean; pending?: string; time?: number; toolName?: string; subject?: string; silent?: boolean; callId?: string; jobActivity?: boolean; quietPollFor?: string; node: ComponentChildren };
+ 
+ /** A run of reads, lists and searches as one Explored row (milestone six, spec section 5). */
+ export const grouped = (rows: readonly Row[]): Row[] =>
+-  groupExploration(rows, (run) => {
++  withJobPolls(groupExploration(rows, (run) => {
+     const calls = run.filter((row) => row.toolName !== undefined);
+     const pending = run.findLast((row) => row.pending !== undefined);
+     return { key: run[0]!.key, role: "work", tool: true, time: run[0]!.time, ...(pending ? { pending: pending.pending, time: pending.time } : {}), node: <Explored key={run[0]!.key} rows={run} calls={calls} /> };
+-  });
++  }));
++
++/** Only attach to an origin in this visible group of work, never in an earlier turn. */
++function withJobPolls(rows: Row[]): Row[] {
++  if (!rows.some(row => row.toolName === "shell" && row.callId)) return rows;
++  const polls = new Map<string, Row[]>();
++  const out: Row[] = [];
++  for (const row of rows) {
++    const history = row.quietPollFor === undefined ? undefined : polls.get(row.quietPollFor);
++    if (history) history.push(row);
++    else if (row.toolName === "shell" && row.callId) {
++      const history: Row[] = [];
++      if (row.jobActivity) polls.set(row.callId, history);
++      out.push({ ...row, node: <JobActivity key={row.key} origin={row.node} polls={history} /> });
++    } else out.push(row);
++  }
++  return out;
++}
++
++function JobActivity({ origin, polls }: { origin: ComponentChildren; polls: Row[] }) {
++  const [open, onToggle] = useOpen();
++  return <div class="job-activity">
++    {origin}
++    {polls.length > 0 && <details class="item meta job-polls" open={open} onToggle={onToggle}>
++      <summary>{`${polls.length} ${polls.length === 1 ? "check" : "checks"} · no new output`}</summary>
++      {open && <div class="explored-calls">{polls.map(row => row.node)}</div>}
++    </details>}
++  </div>;
++}
+ 
+ /** "Explored: a.ts, b.ts, /pattern/ in src", running or how many calls; opened, each call's card. */
+ function Explored({ rows, calls }: { rows: Row[]; calls: Row[] }) {
+diff --git a/ui/style.css b/ui/style.css
+index 4dcbecf..1dcd79a 100644
+--- a/ui/style.css
++++ b/ui/style.css
+@@ -432,6 +432,8 @@ td.warning { color: var(--warn); }
+ .card > details > summary::before { content: "▸"; font-size: var(--text-xs); flex: none; }
+ .card > details[open] > summary::before { content: "▾"; }
+ .card > details > summary:hover { color: var(--text); }
++.job-polls { margin-inline-start: var(--s-3); }
++.job-polls > summary { cursor: pointer; width: fit-content; }
+ .card .tool-name { color: var(--accent); font-weight: 600; flex: none; }
+ .card .subject { font-family: var(--font-mono); font-size: var(--text-xs); overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
+ .card .status, .card .more { font-size: var(--text-xs); flex: none; }
+diff --git a/ui/views/live.tsx b/ui/views/live.tsx
+index c888b81..cb51bf8 100644
+--- a/ui/views/live.tsx
++++ b/ui/views/live.tsx
+@@ -14,7 +14,7 @@ import { ContinueOffer } from "../components/continue-offer.tsx";
+ import { WorktreeOffer } from "../components/worktree-offer.tsx";
+ import { Composer } from "../components/composer.tsx";
+ import { StartFacts } from "../components/common.tsx";
+-import { callRow, ExchangeItem, itemRow, resultsInCards, UsageRow, Who } from "../components/exchange.tsx";
++import { callRow, ExchangeItem, indexChatCalls, itemRow, jobRow, UsageRow, Who } from "../components/exchange.tsx";
+ import { elapsed, Thinking, Turns, type Row } from "../components/turns.tsx";
+ import { Markdown } from "../components/markdown.tsx";
+ import { PermissionPrompt } from "../components/permission-prompt.tsx";
+@@ -310,9 +310,11 @@ function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void
+     toEnd();
+   }, [sent]);
+ 
+-  const { results, runs, pending } = useCalls(session);
++  const { calls, runs, pending } = useCalls(session);
+   const rows = entries.map((entry, n) => {
+-    const row = rowOf(entry, <Entry key={keyOf(entry)} session={session} entry={entry} results={results} running={runs(entry, n)} />);
++    const item = entry.kind === "exchange" ? entry.item : entry.kind === "tool" ? entry : undefined;
++    const row = jobRow(rowOf(entry, <Entry key={keyOf(entry)} session={session} entry={entry} results={calls.results}
++      running={runs(entry, n)} jobSubject={calls.jobOrigins.get(item?.toolCallId)?.subject} />), calls);
+     const waits = pending(entry, n);
+     return waits ? { ...row, pending: waits } : row;
+   });
+@@ -340,10 +342,14 @@ function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void
+  */
+ function indexCalls(entries: readonly LiveEntry[]) {
+   // A tool call's result shows in its card, whether the call was recorded before the page opened or made since.
+-  const results = resultsInCards(entries.map((entry) => (entry.kind === "exchange" ? entry.item : entry.kind === "tool" ? { kind: "tool_call", toolCallId: entry.toolCallId } : undefined)));
++  const calls = indexChatCalls(entries.map(entry => {
++    if (entry.kind === "exchange") return entry.item;
++    if (entry.kind === "tool") return { ...entry, kind: "tool_call" };
++    if (entry.kind === "prompt") return { kind: "permission", toolCallId: entry.prompt.toolCallId };
++  }));
+   const turnStart = entries.findLastIndex((entry) => rowOf(entry, null).role === "developer");
+   const prompts = entries.filter(entry => entry.kind === "prompt");
+-  return { results, turnStart, prompts };
++  return { calls, turnStart, prompts };
+ }
+ 
+ // A streamed delta only changes signals inside the same entries. Do not scan
+@@ -351,20 +357,20 @@ function indexCalls(entries: readonly LiveEntry[]) {
+ function useCalls(session: LiveSession) {
+   const entries = session.entries.value;
+   const busy = session.busy.value;
+-  const { results, turnStart, prompts } = useMemo(() => indexCalls(entries), [entries]);
++  const { calls, turnStart, prompts } = useMemo(() => indexCalls(entries), [entries]);
+   const asking = new Set(prompts.flatMap(entry => entry.waiting.value ? [entry.prompt.toolCallId] : []));
+   const callOf = (entry: LiveEntry) =>
+     entry.kind === "tool" ? entry : entry.kind === "exchange" && entry.item?.kind === "tool_call" ? (entry.item as { toolCallId: string; name: string }) : undefined;
+   const runs = (entry: LiveEntry, n: number) => {
+     const call = callOf(entry);
+-    return busy && n > turnStart && call !== undefined && !results.has(call.toolCallId) && !asking.has(call.toolCallId);
++    return busy && n > turnStart && call !== undefined && !calls.results.has(call.toolCallId) && !asking.has(call.toolCallId);
+   };
+   const pending = (entry: LiveEntry, n: number): string | undefined => {
+     if (runs(entry, n)) return `running ${callOf(entry)!.name}`;
+     if (busy && entry.kind === "prompt" && entry.waiting.value) return "waiting for your answer";
+     return undefined;
+   };
+-  return { results, runs, pending, turnStart };
++  return { calls, runs, pending, turnStart };
+ }
+ 
+ /**
+@@ -479,11 +485,11 @@ function rowOf(entry: LiveEntry, node: preact.ComponentChildren): Row {
+   }
+ }
+ 
+-function Entry({ session, entry, results, running }: { session: LiveSession; entry: LiveEntry; results: ReadonlyMap<string, ToolResult>; running: boolean }) {
++function Entry({ session, entry, results, running, jobSubject }: { session: LiveSession; entry: LiveEntry; results: ReadonlyMap<string, ToolResult>; running: boolean; jobSubject?: string }) {
+   switch (entry.kind) {
+     case "exchange":
+       // A `delegate` card lists its workers itself (components/workers.tsx), each cancellable while it runs.
+-      return <ExchangeItem item={entry.item} results={results} live={entry.item?.kind === "tool_call" ? session.outputs.value.get(entry.item.toolCallId) : undefined} />;
++      return <ExchangeItem item={entry.item} results={results} running={running} jobSubject={jobSubject} live={entry.item?.kind === "tool_call" ? session.outputs.value.get(entry.item.toolCallId) : undefined} />;
+     case "reply":
+       return (
+         <div class="item reply">
+@@ -494,7 +500,7 @@ function Entry({ session, entry, results, running }: { session: LiveSession; ent
+     case "thinking":
+       return <Thinking text={entry.text.value} ms={entry.ms.value} since={entry.since} />;
+     case "tool":
+-      return <ToolCard name={entry.name} args={entry.arguments} previous={entry.previous} result={results.get(entry.toolCallId)} running={running} live={session.outputs.value.get(entry.toolCallId)} callId={entry.toolCallId} />;
++      return <ToolCard name={entry.name} args={entry.arguments} previous={entry.previous} result={results.get(entry.toolCallId)} running={running} live={session.outputs.value.get(entry.toolCallId)} callId={entry.toolCallId} jobSubject={jobSubject} />;
+     case "line":
+       if (entry.usage) return <UsageRow words={usageWords(entry.usage.tokens, entry.usage.cost)} full={entry.text} />;
+       return (

@@ -1,0 +1,371 @@
+diff --git a/test/ui-layout.test.ts b/test/ui-layout.test.ts
+index 80670d1..183b1ad 100644
+--- a/test/ui-layout.test.ts
++++ b/test/ui-layout.test.ts
+@@ -226,6 +226,106 @@ test("a session that ended in a Handoff offers its Handoff, not Continue", async
+   expect(await refused.json()).toMatchObject({ reason: "handoff", handoff: { sessionId: id, startedSessionId: null } });
+ }, 30_000);
+ 
++test("Activity is a left-hand card in wide Chat and hands off to Workers without duplication", async () => {
++  fake.script(
++    { chunks: [], toolUse: { id: "checks", name: "shell", input: {
++      command: "# bun test\nwhile (-not (Test-Path 'finish.txt')) { Start-Sleep -Milliseconds 100 }; '2 pass'; '0 fail'",
++      timeout: 1,
++    } } },
++    { chunks: ["Checks are running."] },
++  );
++  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
++  await page.goto(core.open);
++  const id = await startByApi("yolo");
++  await item(id).getByRole("link").click();
++  const card = page.locator(".activity-card");
++  const running = page.getByRole("button", { name: /^Activity · 1 active/ });
++  const tools = page.getByRole("button", { name: "Tools panel" });
++  const analysis = page.getByRole("combobox", { name: "Analysis view" });
++  const team = page.getByRole("region", { name: "Team activity" });
++  const bounds = async (selector: string) => (await page.locator(selector).boundingBox())!;
++  const checkCard = async (beside: boolean) => {
++    const position = (await card.boundingBox())!;
++    const body = await bounds(".live-body");
++    const header = await bounds(".session-head");
++    const exchange = await bounds(".exchange-pane");
++    const footer = await bounds(".live-foot");
++    expect(await card.count()).toBe(1);
++    expect(position.width).toBeLessThan(body.width);
++    expect(position.x).toBeGreaterThanOrEqual(body.x);
++    expect(position.x + position.width).toBeLessThanOrEqual(body.x + body.width);
++    expect(position.y).toBeGreaterThanOrEqual(header.y + header.height);
++    expect(exchange.height).toBeGreaterThan(0);
++    expect(exchange.y + exchange.height).toBeLessThanOrEqual(footer.y + 1);
++    if (beside) {
++      expect(position.x + position.width).toBeLessThan(exchange.x);
++      expect(position.y).toBeLessThan(exchange.y + exchange.height);
++    } else {
++      expect(position.y + position.height).toBeLessThanOrEqual(exchange.y + 1);
++    }
++  };
++
++  await page.getByRole("textbox", { name: "Message" }).waitFor();
++  expect(await card.count()).toBe(0);
++  expect((await post(`/api/sessions/${id}/messages`, { text: "Run checks" })).status).toBe(202);
++  await running.waitFor();
++  await page.locator("#live").getByText("Checks are running.").waitFor();
++  expect(await running.innerText()).toContain("Test run");
++  for (const [width, beside] of [[360, false], [640, false], [1100, false], [1600, true], [2800, true]] as const) {
++    await page.setViewportSize({ width, height: 900 });
++    await checkCard(beside);
++  }
++
++  // Even with a wide center pane, an open non-Workers drawer gets the compact layout.
++  await tools.click();
++  await analysis.waitFor();
++  await checkCard(false);
++  const chat = await bounds(".live-layout");
++  const drawer = await bounds("#drawer");
++  expect(chat.x + chat.width).toBeLessThanOrEqual(drawer.x + 1);
++  await running.press("Enter");
++  await team.getByText("Background command #1").waitFor();
++  expect(await analysis.evaluate(node => node === node.ownerDocument.activeElement)).toBe(true);
++  expect(await card.count()).toBe(0);
++  await analysis.press("Escape");
++  await running.waitFor();
++  await checkCard(true);
++
++  // In the narrow overlay, Chat is inert and Workers is available from the drawer selector.
++  await page.setViewportSize({ width: 410, height: 780 });
++  await running.press("Enter");
++  await team.waitFor();
++  expect(await analysis.evaluate(node => node === node.ownerDocument.activeElement)).toBe(true);
++  expect(await card.count()).toBe(0);
++  await analysis.selectOption("usage");
++  expect(await card.isVisible()).toBe(false);
++  await analysis.selectOption("workers");
++  await team.waitFor();
++  await analysis.press("Escape");
++  await running.waitFor();
++  await checkCard(false);
++
++  await Bun.write(join(box.work, "finish.txt"), "done");
++  await card.getByText("Test run completed").waitFor();
++  expect(await card.innerText()).toContain("2 passed · 0 failed");
++  await page.setViewportSize({ width: 1600, height: 900 });
++  await checkCard(true);
++  await card.getByRole("button", { name: /View details/ }).press("Enter");
++  const history = team.locator("summary", { hasText: "Activity history" });
++  await history.press("Enter");
++  await team.getByText("Completed", { exact: true }).waitFor();
++  expect(await card.count()).toBe(0);
++  await history.press("Escape");
++  await card.getByRole("button", { name: "Dismiss job update" }).press("Space");
++  await card.waitFor({ state: "detached" });
++  expect(await tools.evaluate(node => node === node.ownerDocument.activeElement)).toBe(true);
++  await tools.click();
++  await history.waitFor();
++  await analysis.press("Escape");
++  expect(await card.count()).toBe(0);
++  expect(fake.requests).toHaveLength(2);
++}, 30_000);
++
+ test("the drawer's tabs show the current session's cost, context, requests and Handoff", async () => {
+   await Bun.write(`${box.work}/notes.txt`, "first line\nsecond line\n");
+   fake.script(
+diff --git a/test/ui-queue.test.ts b/test/ui-queue.test.ts
+index 44f2b8b..d97a348 100644
+--- a/test/ui-queue.test.ts
++++ b/test/ui-queue.test.ts
+@@ -208,22 +208,13 @@ test("Queue waits but Steer reaches the model while the original shell is still
+   expect(lastUserText(1)).toContain("change course");
+   expect(lastUserText(1)).not.toContain("afterwards");
+   expect(lastUserText(2)).toContain("afterwards");
+-  const activity = page.locator(".team-strip");
+-  const expectHeaderActivity = async () => {
+-    const header = (await page.locator(".session-head").boundingBox())!;
+-    const exchange = (await page.locator(".exchange-pane").boundingBox())!;
+-    const row = (await activity.boundingBox())!;
+-    expect(row.y).toBeGreaterThanOrEqual(header.y + header.height);
+-    expect(row.y + row.height).toBeLessThanOrEqual(exchange.y);
+-    expect(await activity.count()).toBe(1);
+-  };
+-  for (const width of [640, 1100, 2200]) {
+-    await page.setViewportSize({ width, height: 900 });
+-    await expectHeaderActivity();
+-  }
++  const activity = page.getByRole("button", { name: /^Activity · 1 active/ });
++  expect(await activity.innerText()).toContain("0 workers · 1 command");
++  expect(await activity.innerText()).toContain("echo watching");
+   await activity.press("Enter");
+   await page.locator(".team-map").getByText("Background command #1").waitFor({ timeout: 3000 });
+-  await expectHeaderActivity();
++  expect(await page.locator(".activity-card").count()).toBe(0);
++  expect(fake.requests).toHaveLength(3);
+ }, 30000);
+ 
+ test("the chief responds before a delegated worker finishes and receives its report exactly once", async () => {
+@@ -239,7 +230,10 @@ test("the chief responds before a delegated worker finishes and receives its rep
+   await enter("prioritize search");
+   await page.locator("#live").getByText("I changed direction.").waitFor({ timeout: 4500 });
+   expect(lastUserText(2)).toContain("prioritize search");
+-  expect(await page.locator(".team-strip").count()).toBe(1);
++  const activity = page.getByRole("button", { name: /^Activity · 1 active/ });
++  expect(await activity.count()).toBe(1);
++  expect(await activity.innerText()).toContain("1 worker · 0 commands");
++  expect(await activity.innerText()).toContain("Review the index");
+   fake.release();
+   await page.locator("#live").getByText("I have the report.").waitFor({ timeout: 6000 });
+   expect(lastUserText(3)).toContain("index complete.");
+diff --git a/ui/components/team.tsx b/ui/components/team.tsx
+index ac9030a..a85d26f 100644
+--- a/ui/components/team.tsx
++++ b/ui/components/team.tsx
+@@ -1,5 +1,5 @@
+ import type { JobStatus } from "../../src/tools/job.ts";
+-import { useEffect, useState } from "preact/hooks";
++import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+ import { workerRows } from "../state/combined.ts";
+ import { drawerOpen, drawerTab } from "../state/drawer.ts";
+ import { listed, openListed } from "../state/session-list.ts";
+@@ -33,29 +33,66 @@ function testResult(job: JobStatus) {
+   return "Recent output: " + summary.slice(-2).map(([, count, kind]) => count + (kind === "pass" ? " passed" : " failed")).join(" \u00B7 ");
+ }
+ 
+-export function TeamStrip({ session }: { session: LiveSession }) {
++export function ActivityCard({ session }: { session: LiveSession }) {
++  const showInDrawer = drawerOpen.value && drawerTab.value === "workers";
++  const [dismissed, dismiss] = useState<number>();
++  const moveFocus = useRef(false);
++  useLayoutEffect(() => {
++    if (showInDrawer && moveFocus.current) {
++      moveFocus.current = false;
++      document.getElementById("analysis-view")?.focus();
++    }
++  }, [showInDrawer]);
++  const openDetails = () => {
++    moveFocus.current = true;
++    drawerTab.value = "workers";
++    drawerOpen.value = true;
++  };
++  // While the Workers tab is visible, its TeamMap owns activity and history.
++  // Keep the component mounted so returning to the card doesn't undo dismissal.
++  if (showInDrawer) return null;
++
+   const agents = [...session.workers.value.values()].filter(w => w.state === "running");
+   const jobs = session.backgroundJobs.value.filter(j => j.endedAt === undefined);
+   const total = agents.length + jobs.length;
+-  const latest = session.backgroundJobs.value.at(-1);
+-  const [dismissed, dismiss] = useState<number>();
+   if (!total) {
++    const latest = session.backgroundJobs.value.at(-1);
+     if (!latest || latest.id === dismissed || latest.endedAt === undefined) return null;
+-    return <div class="job-finished">
+-      <button type="button" onClick={() => { drawerTab.value = "workers"; drawerOpen.value = true; }}>
+-        <strong>{purpose(latest)} {outcome(latest)}</strong>{testResult(latest) && <> · {testResult(latest)}</>} · View details
++    const result = testResult(latest);
++    return <div class="activity-card job-finished">
++      <button type="button" onClick={openDetails}>
++        <strong class="activity-heading">Activity</strong>
++        <span class="activity-label" title={`${purpose(latest)} ${outcome(latest)}`}>{purpose(latest)} {outcome(latest)}</span>
++        {result && <small>{result}</small>}
++        <span class="activity-link">View details ›</span>
+       </button>
+-      <button type="button" aria-label="Dismiss job update" onClick={() => dismiss(latest.id)}>×</button>
++      <button type="button" aria-label="Dismiss job update" onClick={() => {
++        dismiss(latest.id);
++        document.getElementById("drawer-toggle")?.focus();
++      }}>×</button>
+     </div>;
+   }
+-  const tasks = [...agents.map(a => a.activity?.brief ? a.activity.brief + " · " + a.activity.action : a.activity?.action ?? a.model), ...jobs.map(purpose)];
+-  return <button type="button" class="team-strip" onClick={() => {
+-    drawerTab.value = "workers";
+-    drawerOpen.value = true;
+-  }}>
+-    <Beacon active /><strong>Activity · {total} active</strong>
+-    <span class="team-inline">{tasks.join(" · ")}</span>
+-    <b>Details ›</b>
++
++  const workers = agents.slice(0, 3).map(a => ({
++    key: a.workerId,
++    label: a.activity?.brief || `Worker ${a.job}`,
++    detail: a.activity?.action || a.model,
++  }));
++  const commands = jobs.slice(0, 3).map(j => ({
++    key: `job-${j.id}`,
++    label: j.purpose && j.purpose !== "Shell task" ? j.purpose : j.command.trim() || purpose(j),
++    detail: `Command #${j.id}`,
++  }));
++  // Give both kinds room in the wide card, even when one has several entries.
++  const tasks = [...workers.slice(0, 1), ...commands.slice(0, 1), ...workers.slice(1), ...commands.slice(1)].slice(0, 3);
++  return <button type="button" class="activity-card team-strip" onClick={openDetails}>
++    <span class="activity-heading"><Beacon active /><strong>Activity · {total} active</strong></span>
++    <span class="activity-counts">{agents.length} {agents.length === 1 ? "worker" : "workers"} · {jobs.length} {jobs.length === 1 ? "command" : "commands"}</span>
++    <span class="activity-tasks">{tasks.map(task => <span class="activity-task" key={task.key}>
++      <span class="activity-label" title={task.label}>{task.label}</span>
++      <small title={task.detail}>{task.detail}</small>
++    </span>)}</span>
++    <span class="activity-link">View details ›</span>
+   </button>;
+ }
+ 
+diff --git a/ui/style.css b/ui/style.css
+index 5c87b45..6103e07 100644
+--- a/ui/style.css
++++ b/ui/style.css
+@@ -254,7 +254,8 @@ pre { white-space: pre-wrap; word-break: break-word; margin: var(--s-1) 0; font-
+ .end-confirm { display: inline-flex; align-items: baseline; gap: var(--s-1); font-size: var(--text-sm); color: var(--bad); }
+ .session-actions .end-confirm button.danger { color: var(--bad); }
+ /* Log manages follow mode, so native scroll anchoring stays off. */
+-.exchange-pane { flex: 1; min-height: 0; position: relative; display: flex; }
++.live-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
++.exchange-pane { flex: 1; min-width: 0; min-height: 0; position: relative; display: flex; }
+ #live { position: relative; flex: 1; min-height: 0; overflow-y: auto; overflow-anchor: none; padding: var(--s-5) var(--s-5) 0; }
+ .exchange-content { display: flex; flex-direction: column; gap: var(--s-3); max-width: var(--column); margin-inline: auto; }
+ /* More below than shows: a short fade at the Exchange's foot, so it does not end flat mid-line (live#12). */
+@@ -1347,7 +1348,7 @@ details.largest { overflow-x: auto; }
+   .studio .library-item {padding-inline:0}
+ }
+ 
+-/* The chief, delegated work and local processes share one activity rail. */
++/* Chat activity uses a compact card; the Workers tab holds the full detail. */
+ .beacon { flex: none; color: var(--muted); vertical-align: middle; }
+ .beacon.moving, .team-status { color: var(--running); overflow-wrap: anywhere; }
+ @media (prefers-reduced-motion: no-preference) {
+@@ -1356,21 +1357,42 @@ details.largest { overflow-x: auto; }
+   .beacon.moving path:nth-child(3) { animation-delay: -.4s; }
+ }
+ @keyframes team-wave { from { transform: scaleY(.45) } to { transform: scaleY(1.8) } }
+-button.team-strip, .team-map header, .worker-now strong {
+-  display: flex; align-items: center; gap: 8px; font-size: var(--text-sm);
++.team-map header, .worker-now strong { display: flex; align-items: center; gap: 8px; font-size: var(--text-sm); }
++.activity-card {
++  box-sizing: border-box; flex: none; min-width: 0; width: min(18rem, calc(100% - 2 * var(--s-3)));
++  margin: var(--s-2) 0 0 max(var(--s-3), (100% - var(--column)) / 2);
++  padding: var(--s-2) var(--s-3); background: var(--surface); color: var(--text);
++  border: 1px solid var(--control-line); border-radius: var(--radius);
++  font-size: var(--text-sm); font-variant-numeric: tabular-nums; text-align: start;
+ }
+-button.team-strip, .job-finished {
+-  box-sizing: border-box; flex: none; width: calc(100% - 2 * var(--s-3)); max-width: var(--column);
+-  margin: var(--s-1) auto var(--s-2);
++button.activity-card, .job-finished > button:first-child { display: grid; gap: var(--s-1); }
++button.activity-card:hover, button.team-member:hover { background: var(--surface-hover); }
++.activity-heading, .activity-task { display: flex; gap: var(--s-2); align-items: baseline; }
++.activity-heading { align-items: center; }
++.activity-counts, .activity-task small, .job-finished small { color: var(--muted); font-size: var(--text-xs); }
++.activity-label, .activity-task small { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
++.activity-task { justify-content: space-between; }
++.activity-task small { flex-shrink: 0; max-width: 45%; }
++.activity-task:not(:first-child) { display: none; }
++.activity-link, .team-link { color: var(--accent); font-weight: 600; }
++/* Make room for the card in the left gutter without shifting the chat off center. */
++@container live-chat (min-width: 73rem) {
++  .live-layout:not([data-tools-open]) .live-body:has(> .activity-card) {
++    display: grid; grid-template-columns: minmax(0, 1fr) calc(var(--column) + 2 * var(--s-5)) minmax(0, 1fr);
++    grid-template-rows: minmax(0, 1fr);
++  }
++  .live-layout:not([data-tools-open]) .activity-card {
++    grid-area: 1 / 1; align-self: start; width: min(14rem, calc(100% - 2 * var(--s-3)));
++    margin: var(--s-5) var(--s-3) 0; max-height: calc(100% - var(--s-5)); overflow: auto;
++  }
++  .live-layout:not([data-tools-open]) .activity-task { display: grid; gap: 0; padding-block: var(--s-1); border-top: 1px solid var(--line); }
++  .live-layout:not([data-tools-open]) .activity-task small { max-width: none; }
++  .live-layout:not([data-tools-open]) .live-body:has(> .activity-card) > .exchange-pane { grid-area: 1 / 2; }
+ }
+-button.team-strip {
+-  min-width: 0; padding: 5px 10px;
+-  background: var(--surface); border-color: transparent; color: var(--text);
++/* At overlay widths the drawer already makes chat inert. Use its Workers selector. */
++@media (max-width: 60rem) {
++  .live-layout[data-tools-open] .activity-card { display: none; }
+ }
+-button.team-strip:hover, button.team-member:hover { background: var(--surface-hover); }
+-.team-strip .team-inline { flex: 1; min-width: 0; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: start; }
+-.team-strip > :is(.beacon, strong, b) { flex-shrink: 0; }
+-.team-strip b, .team-link { color: var(--accent); font-weight: 600; }
+ .team-map { padding: 8px 0 16px; border-bottom: 1px solid var(--line); margin-bottom: 16px; }
+ .team-map header strong { font-size: var(--text-md); }
+ .team-map header span { margin-left: auto; color: var(--muted); }
+@@ -1395,10 +1417,10 @@ button.team-strip:hover, button.team-member:hover { background: var(--surface-ho
+ .job-preview { white-space: pre-wrap; overflow-wrap: anywhere; }
+ .job-command { min-width: 0; color: var(--muted); overflow-wrap: anywhere; }
+ .job-command summary { cursor: pointer; }
+-.job-finished { display: flex; justify-content: space-between; align-items: center; gap: var(--s-2); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--s-1) var(--s-2); }
+-.job-finished button:first-child { text-align: start; min-width: 0; overflow-wrap: anywhere; }
+-.job-finished button { font-size: var(--text-sm); border: none; background: transparent; color: var(--accent); }
+-.job-finished button:hover { text-decoration: underline; }
++.job-finished { display: flex; align-items: flex-start; gap: var(--s-2); }
++.job-finished button:first-child { flex: 1; text-align: start; min-width: 0; padding: 0; overflow-wrap: anywhere; }
++.job-finished button { font-size: inherit; border: none; background: transparent; color: inherit; }
++.job-finished button:hover .activity-link, .job-finished button:last-child:hover { text-decoration: underline; }
+ 
+ .team-update { padding-block: var(--s-3); margin-block: var(--s-4); border-block: 1px solid var(--line); overflow-wrap: anywhere; }
+ .team-update > strong { color: var(--running); }
+diff --git a/ui/views/live.tsx b/ui/views/live.tsx
+index 65d16b9..c5b5a6d 100644
+--- a/ui/views/live.tsx
++++ b/ui/views/live.tsx
+@@ -8,7 +8,7 @@ import { endStatus } from "../state/session-words.ts";
+ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+ import { useSignal, type Signal } from "@preact/signals";
+ import { fail } from "../state/route.ts";
+-import { TeamStrip } from "../components/team.tsx";
++import { ActivityCard } from "../components/team.tsx";
+ import { addedAt, openSession, openSessions, type LiveEntry, type LiveSession } from "../state/sessions.ts";
+ import { ContinueOffer } from "../components/continue-offer.tsx";
+ import { WorktreeOffer } from "../components/worktree-offer.tsx";
+@@ -59,11 +59,13 @@ export function Live({ session }: { session: LiveSession }) {
+   /** Jump to latest, while the Exchange has more below than it shows (set by `Log`). A signal, so only the button redraws. */
+   const jump = useSignal<(() => void) | undefined>(undefined);
+   return (
+-    <div class="live-layout">
++    <div class="live-layout" data-tools-open={drawerOpen.value ? "" : undefined}>
+       <SessionHead session={session} ended={ended} />
+-      <TeamStrip session={session} />
+       <RunBar session={session} />
+-      <Log session={session} jump={jump} />
++      <div class="live-body">
++        <ActivityCard key={session.id} session={session} />
++        <Log session={session} jump={jump} />
++      </div>
+       <div class="live-foot">
+         <div class="foot-line">
+           {session.refreshing.value ? <span role="status" class="team-status">Continuing your conversation…</span> : session.running && <WorkingLine session={session} />}

@@ -1,0 +1,137 @@
+diff --git a/src/inspect.ts b/src/inspect.ts
+index dcb03e0..d988b38 100644
+--- a/src/inspect.ts
++++ b/src/inspect.ts
+@@ -104,7 +104,7 @@ function placements(events: readonly SessionEvent[]): Placement[] {
+       placed.push(current);
+     } else if (event.type === "request_failed") {
+       failed.add(Number(event.request));
+-    } else if (event.type === "request_retry") {
++    } else if (event.type === "request_retry" && event.waitFrom !== "renewed-token") {
+       retried.add(Number(event.request));
+     } else if (event.type === "assistant_message" && current && !current.response) {
+       current.response = event.message as Record<string, any>;
+diff --git a/src/serve/history-work.ts b/src/serve/history-work.ts
+index 641d39d..db451ac 100644
+--- a/src/serve/history-work.ts
++++ b/src/serve/history-work.ts
+@@ -1,3 +1,4 @@
++import { DamagedRecordError } from "../record.ts";
+ import { outputProfile } from "../output-profile.ts";
+ import { contextReport } from "../context-report.ts";
+ import { contextSavings } from "../context/savings.ts";
+@@ -28,12 +29,18 @@ export function executeHistory(work: HistoryWork) {
+   }
+   const { path, revision, mode } = work;
+   const { index, summary } = indexedSession(path);
+-  if (index.revision !== revision) return;
+   if (mode === "output-profile") {
+-    // Keep both the indexed scan and the legacy reader inside the report worker.
+-    if (!index.strict) return outputProfile(readSession(path).events);
+-    return project(path, index, "request-list", outputProfile);
++    // This view is not pinned to a particular request. Use the latest index when
++    // dequeued. If the file grows during projection, take one snapshot on this
++    // worker rather than waiting for a live session to become idle.
++    try {
++      return project(path, index, "request-list", outputProfile) ?? outputProfile(readSession(path).events);
++    } catch (error) {
++      if (error instanceof DamagedRecordError) return { damagedLine: error.line };
++      throw error;
++    }
+   }
++  if (index.revision !== revision) return;
+   if (!index.strict) return;
+   if (mode === "summary") return { summary, events: [] };
+   if (mode === "history" || mode === "request-list") return cachedHistory(path, revision, mode);
+diff --git a/src/serve/inspector-api.ts b/src/serve/inspector-api.ts
+index 01317d8..623ca2b 100644
+--- a/src/serve/inspector-api.ts
++++ b/src/serve/inspector-api.ts
+@@ -41,6 +41,9 @@ export function addInspectorRoutes(router: Router): void {
+   router.get("/api/sessions/:id/output-profile", async ({ params }) => {
+     const data = await report(params.id!, "output-profile");
+     if (!data) throw new ApiError(503, "Output profile unavailable for this record");
++    if (typeof data === "object" && "damagedLine" in data) {
++      throw new ApiError(422, "Damaged session record at line " + data.damagedLine, { line: data.damagedLine });
++    }
+     return json(data);
+   });
+ 
+diff --git a/test/output-profile.test.ts b/test/output-profile.test.ts
+index 342293c..ed2ce85 100644
+--- a/test/output-profile.test.ts
++++ b/test/output-profile.test.ts
+@@ -1,4 +1,5 @@
+ import { expect, test } from "bun:test";
++import { allRequests } from "../src/inspect.ts";
+ import { treeOutput } from "../src/workers/tree.ts";
+ import { outputProfile } from "../src/output-profile.ts";
+ import type { SessionEvent } from "../src/record.ts";
+@@ -83,3 +84,12 @@ test("tree output includes nested workers once, even for unpriced turns with loc
+   expect(treeOutput([session(0, 20), session(1, 30), session(2, 40, true)]))
+     .toEqual({ chief: 20, workers: 70, total: 90, localTurns: 1 });
+ });
++
++test("Inspector only labels actual retries after a credential renewal", () => {
++  const requests = allRequests(record(
++    { type: "request", index: 1 }, { type: "request_retry", request: 1, waitFrom: "renewed-token" },
++    { type: "request", index: 2 }, { type: "request_retry", request: 2, waitFrom: "backoff" },
++    { type: "request", index: 3 },
++  ));
++  expect(requests.map(r => r.retry)).toEqual([false, false, true]);
++});
+diff --git a/test/serve-inspector.test.ts b/test/serve-inspector.test.ts
+index c913c2c..fb2bfe4 100644
+--- a/test/serve-inspector.test.ts
++++ b/test/serve-inspector.test.ts
+@@ -1,3 +1,5 @@
++import { historyRead } from "../src/serve/history.ts";
++import { recordRevision } from "../src/sessions.ts";
+ import { afterEach, beforeEach, expect, test } from "bun:test";
+ import { readFileSync, writeFileSync } from "node:fs";
+ import { basename } from "node:path";
+@@ -302,3 +304,20 @@ test("a tampered record is refused: the inspector shows no parts and no bytes, a
+   // Request 1 never held the tool result, so it still verifies.
+   expect((await core.json(`/api/sessions/${id}/requests/1`)).verified).toBe(true);
+ }, 30_000);
++
++test("queued output profiles use the latest worker snapshot and preserve damaged line diagnostics", async () => {
++  fake.script({ chunks: ["Hello"], usage: { input: 200, output: 14 } });
++  const id = await session(SONNET, "go\n");
++  const path = box.recordFiles()[0]!;
++  const revision = recordRevision(path);
++  const lines = readFileSync(path, "utf8").trimEnd().split("\n");
++  writeFileSync(path, lines.slice(0, -1).join("\n") + "\n");
++  expect(await historyRead({ mode: "output-profile", path, revision })).toMatchObject({ reported: 14 });
++  box.skipRebuildCheck("Deliberately invalid middle line");
++  lines.splice(3, 0, "not JSON");
++  writeFileSync(path, lines.join("\n") + "\n");
++  core = await serve(box);
++  const response = await core.api(`/api/sessions/${id}/output-profile`);
++  expect(response.status).toBe(422);
++  expect(await response.json()).toMatchObject({ line: 4 });
++});
+diff --git a/ui/components/output-details.tsx b/ui/components/output-details.tsx
+index ee111af..817a790 100644
+--- a/ui/components/output-details.tsx
++++ b/ui/components/output-details.tsx
+@@ -1,6 +1,6 @@
+ import { useState } from "preact/hooks";
+ import type { OutputProfile } from "../../src/output-profile.ts";
+-import { api } from "../api.ts";
++import { api, ApiProblem } from "../api.ts";
+ import { count } from "../format.ts";
+ import { useLoad } from "./common.tsx";
+ 
+@@ -13,8 +13,10 @@ export function OutputDetails({ id }: { id: string }) {
+ }
+ 
+ function Profile({ id }: { id: string }) {
+-  const data = useLoad(() => api<OutputProfile>(`/api/sessions/${encodeURIComponent(id)}/output-profile`).catch(() => null));
++  const data = useLoad(() => api<OutputProfile>(`/api/sessions/${encodeURIComponent(id)}/output-profile`).catch(error =>
++    error instanceof ApiProblem && error.status === 422 ? error.message : null));
+   if (data === undefined) return <p role="status">Loading output profile…</p>;
++  if (typeof data === "string") return <p role="status">{data}</p>;
+   if (!data) return <p role="status">Output profile unavailable. Reopen to retry.</p>;
+   const { reportedTurns, repeatedLines, reported, outputWithLocalEstimates, localTurns, chars, calls, edits, retries, tokenRenewals, failedRequests } = data;
+   return <div>

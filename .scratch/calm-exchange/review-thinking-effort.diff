@@ -1,0 +1,76 @@
+diff --git a/test/ui-layout.test.ts b/test/ui-layout.test.ts
+index d8e4c82..64f7a57 100644
+--- a/test/ui-layout.test.ts
++++ b/test/ui-layout.test.ts
+@@ -742,7 +742,11 @@ test("the composer splits the model menu: a thinking level to click or arrow thr
+   await page.getByLabel("Message").fill("more");
+   await page.getByLabel("Message").press("Enter");
+   await page.locator("#live").getByText("Still going").waitFor();
++  const effort = page.getByLabel("Thinking level · High");
++  expect(await effort.isVisible()).toBe(true);
++  expect(await effort.textContent()).toBe("High");
+   expect(await thinking.count()).toBe(0);
++  expect(await page.locator(".composer-box").getAttribute("data-effort")).toBe("high");
+   fake.release();
+   await thinking.waitFor();
+   // The context once in the footer (critique live#5): the Working Line's figure, not a second meter in the composer.
+diff --git a/ui/components/composer.tsx b/ui/components/composer.tsx
+index 823ce9e..5a29455 100644
+--- a/ui/components/composer.tsx
++++ b/ui/components/composer.tsx
+@@ -242,7 +242,7 @@ export function Composer({ session }: { session: LiveSession }) {
+         </ul>
+       )}
+       {/* One box: what is written, then what it goes with and the buttons that send it. */}
+-      <div class="composer-box"
++      <div class="composer-box" data-effort={session.modelChoice.value?.thinking}
+         onDragOver={(event) => {
+           if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
+         }}
+diff --git a/ui/components/model-menu.tsx b/ui/components/model-menu.tsx
+index d5564dc..acb88bb 100644
+--- a/ui/components/model-menu.tsx
++++ b/ui/components/model-menu.tsx
+@@ -230,10 +230,14 @@ function Models({ choice, pick }: RowProps) {
+   );
+ }
+ 
+-/** The thinking level for the next message: hidden for a model that cannot reason, and while a turn runs. */
++/** Show the selected effort even when it cannot be changed. */
+ export function ThinkingControl({ session }: { session: LiveSession }) {
+   const choice = session.modelChoice.value;
+-  if (!choice || choice.thinkingLevels.length < 2 || session.busy.value) return null;
++  if (!choice) return null;
++  const label = levelName(choice.thinking);
++  if (choice.thinkingLevels.length < 2 || session.busy.value) {
++    return <output class="thinking-control thinking-fixed" aria-label={`Thinking level · ${label}`} title={`Thinking level · ${label}`}>{label}</output>;
++  }
+   return (
+     <span class="thinking-control" title={`Thinking level · ${levelName(choice.thinking)}`}>
+       <select
+diff --git a/ui/style.css b/ui/style.css
+index 9f88b51..ccef7d2 100644
+--- a/ui/style.css
++++ b/ui/style.css
+@@ -551,7 +551,12 @@ button.small { font-size: var(--text-xs); padding: 0.125rem var(--s-2); }
+ .composer-box:hover .composer-grip::after, .composer-grip:focus-visible::after { opacity: .7; }
+ .composer-grip:is(:hover,:focus-visible,:active)::after { opacity: 1; background: var(--accent); }
+ .composer-box { position: relative; border: 1px solid var(--raised-line); border-radius: 14px; background: var(--bg-raised); box-shadow: 0 8px 24px -12px light-dark(#0003, #000a); }
+-.composer-box:focus-within { border-color: color-mix(in srgb, var(--accent) 60%, var(--raised-line)); }
++.composer-box:where([data-effort]:not([data-effort="off"])) { border-color: color-mix(in srgb, var(--effort-color, var(--raised-line)) 50%, var(--raised-line)); }
++.composer-box:is([data-effort="minimal"], [data-effort="low"]) { --effort-color: light-dark(#287d68, #6abda6); }
++.composer-box[data-effort="medium"] { --effort-color: light-dark(#426eb4, #7ea9f4); }
++.composer-box[data-effort="high"] { --effort-color: light-dark(#7548a4, #b498f0); }
++.composer-box[data-effort="xhigh"] { --effort-color: light-dark(#a65e20, #efaf72); }
++.composer-box:focus-within { border-color: color-mix(in srgb, var(--effort-color, var(--accent)) 80%, var(--raised-line)); }
+ #composer textarea { field-sizing: content; min-height: min(calc(var(--composer-lines, 1) * 1lh + var(--s-3) + var(--s-1)), 28vh); max-height: min(12lh, 28vh); overflow-y: auto; width: 100%; display: block; box-sizing: border-box; border: 0; border-radius: 16px 16px 0 0; background: none; padding: var(--s-3) var(--s-4) var(--s-1); resize: none; }
+ .draft-screenshots { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--s-2); padding: var(--s-2) var(--s-4) 0; }
+ .draft-screenshots-list { display: flex; flex-wrap: wrap; gap: var(--s-2); min-width: 0; }
+@@ -710,6 +715,7 @@ details.item.thinking .markdown { margin-top: var(--s-1); color: var(--muted); f
+ .composer-row .caret { display: block; flex: none; color: var(--muted); pointer-events: none; }
+ .model-button[aria-expanded="true"] .caret { transform: rotate(180deg); }
+ .thinking-control { position: relative; display: inline-flex; flex: none; align-items: center; }
++.thinking-fixed { min-height: 2.25rem; padding-inline: var(--s-2); color: var(--muted); font-size: var(--text-sm); font-weight: 500; white-space: nowrap; }
+ .thinking-control select {
+   appearance: none; field-sizing: content; padding-inline-end: calc(var(--s-2) + 14px + 0.375rem);
+   color: var(--muted); font-weight: 500; cursor: pointer;

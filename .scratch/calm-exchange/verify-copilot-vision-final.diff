@@ -1,0 +1,402 @@
+diff --git a/src/copilot.ts b/src/copilot.ts
+index 28257eb..abe60ef 100644
+--- a/src/copilot.ts
++++ b/src/copilot.ts
+@@ -237,6 +237,8 @@ export type CopilotModel = {
+   contextWindow?: number;
+   maxPromptTokens?: number;
+   maxOutputTokens?: number;
++  /** The account's advertised vision capability; undefined when the listing omits it. */
++  acceptsImages?: boolean;
+   /** The account's policy for the model ("enabled", "disabled"); undefined when Copilot states none. A disabled model is enabled in the account's Copilot settings. */
+   policy?: string;
+   /** `supported_endpoints` as Copilot lists them (`/chat/completions`, `/v1/messages`, `/responses`, `ws:/responses`); undefined when it names none. */
+@@ -269,6 +271,7 @@ export async function listCopilotModels(): Promise<CopilotModel[]> {
+       contextWindow: limit(m.capabilities?.limits?.max_context_window_tokens),
+       maxPromptTokens: limit(m.capabilities?.limits?.max_prompt_tokens),
+       maxOutputTokens: limit(m.capabilities?.limits?.max_output_tokens),
++      acceptsImages: typeof m.capabilities?.supports?.vision === "boolean" ? m.capabilities.supports.vision : undefined,
+     }));
+ }
+ 
+diff --git a/src/gateway.ts b/src/gateway.ts
+index 7927b5b..d668f41 100644
+--- a/src/gateway.ts
++++ b/src/gateway.ts
+@@ -5,6 +5,7 @@ import { CODEX, CodexError, codexAccess, codexBaseUrl, codexSecrets, listCodexMo
+ import { getCredential } from "./credentials.ts";
+ import { routeRequests, withSessionFetch } from "./request-routing.ts";
+ import { captureRequests, type SentRequest } from "./requests.ts";
++import { downgradeImages } from "./image-downgrade.ts";
+ import { scanResponses, type ResponseScan } from "./response-scan.ts";
+ import { retryRequests, type AttemptReporter, type ProviderRetries, type Renew } from "./retry.ts";
+ 
+@@ -215,7 +216,9 @@ export function copilotModel(modelId: string, baseUrl: string, listed: CopilotMo
+           ...(WIRE_COMPAT[api] ? { compat: WIRE_COMPAT[api] } : {}),
+         };
+   // `provider: "github-copilot"` makes Pi add Copilot's per-request headers (X-Initiator, Openai-Intent).
+-  return { ...model, baseUrl, headers: { ...COPILOT_HEADERS } };
++  // The account listing is authoritative even when it explicitly disables vision.
++  const input: Model<Api>["input"] = listed.acceptsImages === undefined ? model.input : listed.acceptsImages ? ["text", "image"] : ["text"];
++  return { ...model, input, baseUrl, headers: { ...COPILOT_HEADERS } };
+ }
+ 
+ /**
+@@ -346,6 +349,15 @@ function connection(provider: ProviderName, model: Model<Api>, access: Access, c
+         if (!options?.signal?.aborted) attemptLog?.refused?.(reason);
+         return notSent(m, reason, Boolean(options?.signal?.aborted));
+       }
++      // Pi derives Copilot's vision header before its wire adapter downgrades images.
++      // Downgrade only the outgoing context, not the history saved for later turns.
++      if (provider === "copilot" && !m.input.includes("image")) {
++        context = { ...context, messages: context.messages.map(message => {
++          if (message.role === "user" && Array.isArray(message.content)) return { ...message, content: downgradeImages(message.content, message.role) };
++          if (message.role === "toolResult") return { ...message, content: downgradeImages(message.content, message.role) };
++          return message;
++        }) };
++      }
+       // The session id changes the bytes sent, so only a provider that asks for it gets it.
+       return streamSimple(m, context, { ...options, sessionId: undefined, ...access.streamOptions?.(options), apiKey: key });
+     },
+diff --git a/src/rebuild-check.ts b/src/rebuild-check.ts
+index 41635a7..d5802ee 100644
+--- a/src/rebuild-check.ts
++++ b/src/rebuild-check.ts
+@@ -1,6 +1,7 @@
+ import type { SessionEvent } from "./record.ts";
+ import { rebuildRequest, requestEvents } from "./requests.ts";
+ import { modelInEffect } from "./model-switch.ts";
++import { downgradeImages } from "./image-downgrade.ts";
+ import { masksInForce } from "./context/masking.ts";
+ import { isMessageEvent, summaryInForce } from "./context/summary.ts";
+ 
+@@ -31,8 +32,9 @@ import { isMessageEvent, summaryInForce } from "./context/summary.ts";
+  *
+  * Left out of the comparison: the system prompt and tool definitions (fixed
+  * at `session_start` and checked by the hash), images, and the model's
+- * reasoning, which a wire may carry encrypted or not at all. Reasoning sent
+- * back as plain text is matched to the recorded thinking.
++ * reasoning, which a wire may carry encrypted or not at all. For text-only
++ * Copilot requests, a recorded image explains the text notice sent instead.
++ * Reasoning sent back as plain text is matched to the recorded thinking.
+  */
+ 
+ type Json = any;
+@@ -105,7 +107,7 @@ const PI_PROVIDER: Record<string, string> = { anthropic: "anthropic", copilot: "
+ type Target = { provider: string; api: string; model: string } | undefined;
+ 
+ /** The record's message events before `seq`, as the pieces Pi sends for them to `target`. */
+-function recordPieces(events: readonly SessionEvent[], before: number, target: Target, alignTools: boolean): RecordPiece[] {
++function recordPieces(events: readonly SessionEvent[], before: number, target: Target, alignTools: boolean, textOnlyCopilot: boolean): RecordPiece[] {
+   const pieces: RecordPiece[] = [];
+   // A masked result was sent as its one-line reference (ADR-0020): the masks recorded before this request.
+   const masks = masksInForce(events, before);
+@@ -138,7 +140,7 @@ function recordPieces(events: readonly SessionEvent[], before: number, target: T
+     if (event.type === "user_message") {
+       settle();
+       const parts = typeof message.content === "string" ? [{ type: "text", text: message.content }] : message.content;
+-      for (const part of Array.isArray(parts) ? parts : []) {
++      for (const part of Array.isArray(parts) ? (textOnlyCopilot ? downgradeImages(parts, "user") : parts) : []) {
+         if (part?.type === "text" && !blank(part.text)) pieces.push({ kind: "user", text: part.text, ...at });
+       }
+     } else if (event.type === "assistant_message") {
+@@ -169,7 +171,9 @@ function recordPieces(events: readonly SessionEvent[], before: number, target: T
+     } else if (event.type === "tool_result") {
+       answered.add(String(message.toolCallId));
+       const mask = masks.get(String(message.toolCallId));
+-      pieces.push({ kind: "result", text: mask ?? textOf(message.content), ...at,
++      const content = textOnlyCopilot && mask === undefined && Array.isArray(message.content)
++        ? downgradeImages(message.content, "toolResult") : message.content;
++      pieces.push({ kind: "result", text: mask ?? textOf(content), ...at,
+         ...(alignTools && typeof message.toolCallId === "string"
+           ? { toolCallId: message.toolCallId, ...(mask !== undefined ? { masked: true } : {}) } : {}) });
+     }
+@@ -261,7 +265,11 @@ export function checkMessagesInBody(events: readonly SessionEvent[], before: num
+   // The model in effect when the request was sent (ADR-0018).
+   const inEffect = modelInEffect(events, before);
+   const target = inEffect.provider && inEffect.wire && inEffect.model ? { provider: PI_PROVIDER[inEffect.provider] ?? inEffect.provider, api: inEffect.wire, model: inEffect.model } : undefined;
+-  const recorded = recordPieces(events, before, target, alignTools);
++  // The same model may advertise different modalities on continuation. Use
++  // the capability recorded for this request, never the placeholder on the wire.
++  const request = events.find(event => event.seq === before && event.type === "request");
++  const textOnlyCopilot = inEffect.provider === "copilot" && request?.acceptsImages === false;
++  const recorded = recordPieces(events, before, target, alignTools, textOnlyCopilot);
+   const messages = sentMessages(body);
+   const sent: SentPiece[] = messages.flatMap(({ item }, message) => {
+     let slot = 0;
+diff --git a/src/requests.ts b/src/requests.ts
+index a95264a..026de60 100644
+--- a/src/requests.ts
++++ b/src/requests.ts
+@@ -171,10 +171,13 @@ export class RequestLog {
+     return this.count;
+   }
+ 
+-  /** Record one request. Must return before the request is sent. */
+-  write(request: SentRequest): void {
++  /**
++   * Record one request before it is sent. `acceptsImages` is the connected
++   * Copilot model's effective modality, not a claim from the request body.
++   */
++  write(request: SentRequest, acceptsImages?: boolean): void {
+     const { bytes, ...rest } = request;
+-    const base = { index: ++this.count, ...rest };
++    const base = { index: ++this.count, ...rest, ...(acceptsImages === undefined ? {} : { acceptsImages }) };
+     if (!bytes) {
+       this.record.append("request", { ...base, hash: null, byteLength: null, encoding: "none", body: null });
+       return;
+diff --git a/src/runner.ts b/src/runner.ts
+index b729610..828c8f1 100644
+--- a/src/runner.ts
++++ b/src/runner.ts
+@@ -1095,7 +1095,7 @@ export class Session {
+     this.watchConnection = (watched) =>
+       watched.watch(
+         (request) => {
+-          requests.write(request);
++          requests.write(request, watched.provider === "copilot" ? watched.model.input.includes("image") : undefined);
+           this.warnings.observeRequest(request);
+         },
+         this.attempts,
+diff --git a/test/copilot-session.test.ts b/test/copilot-session.test.ts
+index 327ba27..3fecefa 100644
+--- a/test/copilot-session.test.ts
++++ b/test/copilot-session.test.ts
+@@ -2,9 +2,11 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
+ import { createHash } from "node:crypto";
+ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+ import { basename, join } from "node:path";
++import { checkMessages, checkMessagesInBody } from "../src/rebuild-check.ts";
+ import { startFakeCopilot, type FakeCopilot } from "./fake-copilot.ts";
+ import { failure } from "./fake-provider.ts";
+-import { sandbox, type Sandbox } from "./harness.ts";
++import { screenshot } from "./chat-image-fixture.ts";
++import { sandbox, serve, type Sandbox } from "./harness.ts";
+ 
+ /**
+  * Copilot sessions: what differs from the Anthropic API is credentials that
+@@ -39,14 +41,14 @@ const sessionId = () => basename(box.recordFiles()[0]!, ".jsonl");
+ const sha256 = (bytes: Uint8Array | string) => "sha256:" + createHash("sha256").update(bytes).digest("hex");
+ const chatCalls = () => fake.hits("/chat/completions").concat(fake.hits("/v1/messages"));
+ 
+-/** Wait until the running session has written its first turn's usage. */
+-async function firstTurnDone() {
++/** Wait until the running session has written usage for the given number of turns. */
++async function turnDone(turns = 1) {
+   for (let i = 0; i < 500; i++) {
+     const file = box.recordFiles()[0];
+-    if (file && readFileSync(file, "utf8").includes('"type":"turn_usage"')) return;
++    if (file && (readFileSync(file, "utf8").match(/"type":"turn_usage"/g)?.length ?? 0) >= turns) return;
+     await Bun.sleep(20);
+   }
+-  throw new Error("the first turn never finished");
++  throw new Error("the turn never finished");
+ }
+ 
+ function priceGpt() {
+@@ -211,7 +213,7 @@ test("a Copilot token refused mid-session is renewed and the request sent again,
+   const stderr = new Response(child.stderr).text();
+   child.stdin.write("first\n");
+   child.stdin.flush();
+-  await firstTurnDone();
++  await turnDone();
+   const before = fake.copilotTokens.length;
+   // Copilot drops the token well before its stated expiry.
+   fake.revokeTokens();
+@@ -248,7 +250,7 @@ test("a token that renewal cannot replace ends the turn with advice to log in ag
+   const stderr = new Response(child.stderr).text();
+   child.stdin.write("first\n");
+   child.stdin.flush();
+-  await firstTurnDone();
++  await turnDone();
+   fake.revokeTokens();
+   // And GitHub no longer accepts the stored login either.
+   fake.githubToken = "gho_rotatedSoTheStoredOneIsRevoked";
+@@ -339,3 +341,97 @@ test("the listing overrides Pi's table: a model Pi sends by responses that lists
+ test("a model whose entry names no endpoints keeps Pi's choice", async () => {
+   expect(await wireFor("gpt-4.1")).toEqual({ paths: ["/chat/completions"], wire: "openai-completions" });
+ });
++
++for (const { model, vision, acceptsImages } of [
++  { model: "mai-code-2", vision: true, acceptsImages: true },
++  { model: "mai-code-2-flash", vision: true, acceptsImages: true },
++  { model: "mai-code-2", vision: false, acceptsImages: false },
++  { model: "unlisted-in-pi", vision: true, acceptsImages: true },
++  { model: "unlisted-in-pi", vision: "true", acceptsImages: false },
++  { model: "gpt-4.1", vision: "false", acceptsImages: true },
++  { model: "gpt-4.1", vision: false, acceptsImages: false },
++  { model: "gpt-4.1", vision: undefined, acceptsImages: true },
++  { model: "unlisted-in-pi", vision: undefined, acceptsImages: false },
++]) {
++  test(`Copilot image input follows the model listing for ${model} (vision ${vision})`, async () => {
++    fake.models = [{ id: model, vision, endpoints: ["/chat/completions"] }];
++    expect((await login()).code).toBe(0);
++    fake.chat.script({ chunks: ["Image received."] });
++    const core = await serve(box, fake.env);
++    try {
++      const post = (url: string, body: unknown) => core.api(url, {
++        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
++      });
++      const started = await post("/api/sessions", { provider: "copilot", model, cwd: box.work, permissionLevel: "ask" });
++      expect(started.status, await started.clone().text()).toBe(201);
++      const { id } = await started.json() as { id: string };
++      const data = screenshot.toString("base64");
++      const response = await post(`/api/sessions/${id}/messages`, { text: "What is in this image?", image: { type: "image", mimeType: "image/png", data } });
++      expect(response.status).toBe(acceptsImages ? 202 : 400);
++      if (!acceptsImages) {
++        expect(await response.text()).toContain("does not support image attachments");
++        expect(fake.chat.requests).toHaveLength(0);
++        return;
++      }
++      await turnDone();
++      expect(fake.chat.requests[0]?.headers["copilot-vision-request"]).toBe("true");
++      expect(fake.chat.requests[0]?.json.messages.at(-1).content).toContainEqual({ type: "image_url", image_url: { url: `data:image/png;base64,${data}` } });
++    } finally {
++      await core.stop();
++    }
++  }, 30_000);
++}
++
++test("Copilot continues an image conversation as text when the model listing disables vision", async () => {
++  const listing = { id: "gpt-4.1", endpoints: ["/chat/completions"] };
++  fake.models = [{ ...listing, vision: true }];
++  expect((await login()).code).toBe(0);
++  fake.chat.script({ chunks: ["Image received."] }, { chunks: ["Continued in text."] });
++  const core = await serve(box, fake.env);
++  try {
++    const post = (url: string, body?: unknown) => core.api(url, {
++      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
++    });
++    const started = await post("/api/sessions", { provider: "copilot", model: listing.id, cwd: box.work, permissionLevel: "ask" });
++    expect(started.status, await started.clone().text()).toBe(201);
++    const { id } = await started.json() as { id: string };
++    const path = `/api/sessions/${id}`;
++    const image = { type: "image", mimeType: "image/png", data: screenshot.toString("base64") };
++    expect((await post(`${path}/messages`, { text: "Look at this", image })).status).toBe(202);
++    await turnDone();
++    expect((await post(`${path}/end`)).status).toBe(200);
++
++    fake.models = [{ ...listing, vision: false }];
++    const continued = await post(`${path}/continue`);
++    expect(continued.status, await continued.clone().text()).toBe(201);
++    expect(await continued.json()).toMatchObject({ id });
++    expect((await post(`${path}/messages`, { text: "Another screenshot", image })).status).toBe(400);
++    const placeholder = "(image omitted: model does not support images)";
++    // The same text typed by the user must not be dropped or mistaken for Pi's placeholder.
++    expect((await post(`${path}/messages`, { text: placeholder })).status).toBe(202);
++    await turnDone(2);
++    expect((await post(`${path}/end`)).status).toBe(200);
++
++    expect(fake.chat.requests).toHaveLength(2);
++    const [first, second] = fake.chat.requests;
++    expect(first!.headers["copilot-vision-request"]).toBe("true");
++    const priorUser = second!.json.messages.find((m: any) => m.role === "user");
++    expect(priorUser.content).toEqual([{ type: "text", text: "Look at this" }, { type: "text", text: placeholder }]);
++    expect(second!.json.messages.at(-1).content).toEqual([{ type: "text", text: placeholder }]);
++    await expectAllVerified();
++    const record = box.records()[0]!;
++    expect(checkMessages(record, 1)).toMatchObject({ ok: true });
++    const checked = checkMessages(record, 2);
++    if (!checked.ok) throw new Error(checked.reason);
++    expect(checked.messages.filter(m => second!.json.messages[m.position].role === "user").map(m => m.events))
++      .toEqual(events("user_message").map(e => [e.seq]));
++    expect(second!.headers["copilot-vision-request"]).toBeUndefined();
++
++    const seq = events("request")[1]!.seq;
++    const withoutImage = record.map(e => e.type === "user_message" && e.seq === events("user_message")[0]!.seq
++      ? { ...e, message: { role: "user", content: [{ type: "text", text: "Look at this" }] } } : e);
++    expect(checkMessagesInBody(withoutImage, seq, second!.json)).toMatchObject({ ok: false });
++  } finally {
++    await core.stop();
++  }
++}, 30_000);
+diff --git a/test/fake-copilot.ts b/test/fake-copilot.ts
+index cca71a6..33d9059 100644
+--- a/test/fake-copilot.ts
++++ b/test/fake-copilot.ts
+@@ -19,6 +19,8 @@ export type FakeCopilotRequest = {
+ };
+ 
+ export type FakeCopilotModel = {
++  /** Raw JSON value, including malformed values for listing tests. */
++  vision?: unknown;
+   id: string;
+   /** "chat" unless stated; Copilot also lists embedding models. */
+   type?: string;
+@@ -156,6 +158,7 @@ export function startFakeCopilot(): FakeCopilot {
+             capabilities: {
+               type: m.type ?? "chat",
+               family: m.id,
++              ...(m.vision === undefined ? {} : { supports: { vision: m.vision } }),
+               limits: {
+                 max_context_window_tokens: m.contextWindow,
+                 max_prompt_tokens: m.maxPrompt,
+diff --git a/test/rebuild-check.test.ts b/test/rebuild-check.test.ts
+index 2d16df1..dce4a23 100644
+--- a/test/rebuild-check.test.ts
++++ b/test/rebuild-check.test.ts
+@@ -1,6 +1,6 @@
+ import { afterEach, beforeEach, expect, test } from "bun:test";
+ import { readFileSync, writeFileSync } from "node:fs";
+-import { checkMessages, checkRecord } from "../src/rebuild-check.ts";
++import { checkMessages, checkMessagesInBody, checkRecord } from "../src/rebuild-check.ts";
+ import type { SessionEvent } from "../src/record.ts";
+ import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
+ import { sandbox, type Sandbox } from "./harness.ts";
+@@ -108,3 +108,26 @@ test("qm request reports the rebuild check beside the hash check", async () => {
+   expect(reprinted.stderr).toContain("Verified: request 2 of 3");
+   expect(reprinted.stderr).toContain("Rebuilt: each of request 2's 3 messages follows from the record's message events, one by one.");
+ }, 30_000);
++
++test("a text-only Copilot tool result explains only notices attributable to its recorded images", () => {
++  const image = { type: "image", data: "AA==", mimeType: "image/png" };
++  const notice = "(tool image omitted: model does not support images)";
++  const history = [
++    { type: "session_start", provider: "copilot", wire: "openai-completions", model: "test" },
++    { type: "assistant_message", message: { content: [{ type: "toolCall", id: "call_1", name: "render", arguments: {} }] } },
++    { type: "tool_result", message: { toolCallId: "call_1", content: [image, image, { type: "text", text: "Rendered." }, image] } },
++  ].map((event, seq) => ({ ...event, seq, time: "" }));
++  const request = { type: "request", seq: 3, time: "", acceptsImages: false };
++  const body = (content: string) => ({ messages: [
++    { role: "assistant", tool_calls: [{ function: { name: "render", arguments: "{}" } }] },
++    { role: "tool", content },
++  ] });
++  const sent = `${notice}\nRendered.\n${notice}`;
++  expect(checkMessagesInBody([...history, request], 3, body(sent), true)).toMatchObject({
++    ok: true, messages: [{ events: [1] }, { events: [2], tools: [{ seq: 2, toolCallId: "call_1" }] }],
++  });
++  expect(checkMessagesInBody([...history, request], 3, body(`${sent}\n${notice}`))).toMatchObject({ ok: false });
++  for (const acceptsImages of [undefined, true, "false"]) {
++    expect(checkMessagesInBody([...history, { ...request, acceptsImages }], 3, body(sent))).toMatchObject({ ok: false });
++  }
++});
+diff --git a/src/image-downgrade.ts b/src/image-downgrade.ts
+new file mode 100644
+index 0000000..1d35b44
+--- /dev/null
++++ b/src/image-downgrade.ts
+@@ -0,0 +1,24 @@
++import type { ImageContent, TextContent } from "@mariozechner/pi-ai";
++
++/**
++ * Match Pi's transformMessages for text-only models: one notice per run of
++ * images, unless the preceding text block already says the same thing.
++ * Copilot needs this before Pi builds its vision header from the context.
++ * The rebuild check applies it to the original, unmodified record instead.
++ */
++export function downgradeImages(content: (TextContent | ImageContent)[], role: "user" | "toolResult"): (TextContent | ImageContent)[] {
++  if (!content.some(part => part?.type === "image")) return content;
++  const placeholder = role === "user" ? "(image omitted: model does not support images)" : "(tool image omitted: model does not support images)";
++  const result: (TextContent | ImageContent)[] = [];
++  let previousWasPlaceholder = false;
++  for (const part of content) {
++    if (part?.type === "image") {
++      if (!previousWasPlaceholder) result.push({ type: "text", text: placeholder });
++      previousWasPlaceholder = true;
++    } else {
++      result.push(part);
++      previousWasPlaceholder = part?.type === "text" && part.text === placeholder;
++    }
++  }
++  return result;
++}

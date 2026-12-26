@@ -1,0 +1,135 @@
+diff --git a/test/ui-queue.test.ts b/test/ui-queue.test.ts
+index 18808da..44f2b8b 100644
+--- a/test/ui-queue.test.ts
++++ b/test/ui-queue.test.ts
+@@ -209,43 +209,21 @@ test("Queue waits but Steer reaches the model while the original shell is still
+   expect(lastUserText(1)).not.toContain("afterwards");
+   expect(lastUserText(2)).toContain("afterwards");
+   const activity = page.locator(".team-strip");
+-  await page.setViewportSize({ width: 1100, height: 800 });
+-  expect((await activity.boundingBox())!.x).toBeCloseTo((await page.locator("#composer").boundingBox())!.x, 0);
+-  const expectStripGap = async () => {
++  const expectHeaderActivity = async () => {
++    const header = (await page.locator(".session-head").boundingBox())!;
+     const exchange = (await page.locator(".exchange-pane").boundingBox())!;
+-    const strip = (await activity.boundingBox())!;
+-    expect(strip.y - (exchange.y + exchange.height)).toBeGreaterThanOrEqual(8);
++    const row = (await activity.boundingBox())!;
++    expect(row.y).toBeGreaterThanOrEqual(header.y + header.height);
++    expect(row.y + row.height).toBeLessThanOrEqual(exchange.y);
++    expect(await activity.count()).toBe(1);
+   };
+-  await expectStripGap();
+-  await page.setViewportSize({ width: 1800, height: 900 });
+-  const leftOfComposer = async () => {
+-    await activity.locator(".team-card-tasks").waitFor();
+-    const card = (await activity.boundingBox())!;
+-    const layout = (await page.locator(".live-layout").boundingBox())!;
+-    const composerBox = (await page.locator("#composer").boundingBox())!;
+-    expect(card.x).toBeGreaterThanOrEqual(layout.x);
+-    expect(card.x + card.width).toBeLessThan(composerBox.x);
+-  };
+-  await leftOfComposer();
+-  await page.locator(".sidebar-toggle").click();
+-  await leftOfComposer();
+-  const layout = page.locator(".live-layout");
+-  const breakpoint = await layout.evaluate(el => 82 * parseFloat(el.ownerDocument.defaultView!.getComputedStyle(el.ownerDocument.documentElement).fontSize));
+-  const frame = 1800 - (await layout.boundingBox())!.width;
+-  await page.setViewportSize({ width: Math.round(breakpoint + frame - 1), height: 900 });
+-  await activity.locator(".team-card-tasks").waitFor({ state: "hidden" });
+-  await expectStripGap();
+-  await page.setViewportSize({ width: Math.ceil(breakpoint + frame), height: 900 });
+-  await leftOfComposer();
+-  await page.setViewportSize({ width: 2200, height: 900 });
++  for (const width of [640, 1100, 2200]) {
++    await page.setViewportSize({ width, height: 900 });
++    await expectHeaderActivity();
++  }
+   await activity.press("Enter");
+   await page.locator(".team-map").getByText("Background command #1").waitFor({ timeout: 3000 });
+-  await activity.locator(".team-card-tasks").waitFor({ state: "hidden" });
+-  expect((await layout.boundingBox())!.width).toBeGreaterThanOrEqual(breakpoint);
+-  expect((await activity.boundingBox())!.x).toBeCloseTo((await page.locator("#composer").boundingBox())!.x, 0);
+-  expect(await layout.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+-  await page.getByRole("button", { name: "Close tools" }).click();
+-  await leftOfComposer();
++  await expectHeaderActivity();
+ }, 30000);
+ 
+ test("the chief responds before a delegated worker finishes and receives its report exactly once", async () => {
+diff --git a/ui/components/team.tsx b/ui/components/team.tsx
+index 7f54d34..ac9030a 100644
+--- a/ui/components/team.tsx
++++ b/ui/components/team.tsx
+@@ -53,13 +53,9 @@ export function TeamStrip({ session }: { session: LiveSession }) {
+     drawerTab.value = "workers";
+     drawerOpen.value = true;
+   }}>
+-    <Beacon active /><strong>{total} active</strong>
++    <Beacon active /><strong>Activity · {total} active</strong>
+     <span class="team-inline">{tasks.join(" · ")}</span>
+-    <span class="team-card-tasks">
+-      {tasks.slice(0, 3).map((task, i) => <span key={i} title={task}>{task}</span>)}
+-      {tasks.length > 3 && <small>{tasks.length - 3} more</small>}
+-    </span>
+-    <b>Combined view ›</b>
++    <b>Details ›</b>
+   </button>;
+ }
+ 
+diff --git a/ui/style.css b/ui/style.css
+index 4dcbecf..565f509 100644
+--- a/ui/style.css
++++ b/ui/style.css
+@@ -1351,27 +1351,17 @@ details.largest { overflow-x: auto; }
+ button.team-strip, .team-map header, .worker-now strong {
+   display: flex; align-items: center; gap: 8px; font-size: var(--text-sm);
+ }
++button.team-strip, .job-finished {
++  box-sizing: border-box; flex: none; width: calc(100% - 2 * var(--s-3)); max-width: var(--column);
++  margin: var(--s-1) auto var(--s-2);
++}
+ button.team-strip {
+-  width: 100%; min-width: 0; padding: 5px 10px; margin: var(--s-2) auto 4px;
++  min-width: 0; padding: 5px 10px;
+   background: var(--surface); border-color: transparent; color: var(--text);
+ }
+ button.team-strip:hover, button.team-member:hover { background: var(--surface-hover); }
+ .team-strip .team-inline { flex: 1; min-width: 0; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: start; }
+ .team-strip > :is(.beacon, strong, b) { flex-shrink: 0; }
+-.team-strip .team-card-tasks { display: none; }
+-@container live-chat (min-width: 82rem) {
+-  .live-layout:not(.details-open) button.team-strip {
+-    position: absolute; z-index: 1; inset-block-end: var(--s-4);
+-    inset-inline-end: calc(50% + var(--column) / 2 + var(--s-3));
+-    width: 16rem; margin: 0; padding: var(--s-3);
+-    display: grid; grid-template-columns: auto minmax(0, 1fr); text-align: start;
+-    border-color: var(--line); border-radius: var(--radius);
+-  }
+-  .live-layout:not(.details-open) .team-strip .team-inline { display: none; }
+-  .live-layout:not(.details-open) .team-strip :is(.team-card-tasks, b) { grid-column: 1 / -1; }
+-  .live-layout:not(.details-open) .team-strip .team-card-tasks { display: grid; gap: var(--s-1); color: var(--muted); }
+-  .team-card-tasks > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+-}
+ .team-strip b, .team-link { color: var(--accent); font-weight: 600; }
+ .team-map { padding: 8px 0 16px; border-bottom: 1px solid var(--line); margin-bottom: 16px; }
+ .team-map header strong { font-size: var(--text-md); }
+diff --git a/ui/views/live.tsx b/ui/views/live.tsx
+index c888b81..1e8bdf3 100644
+--- a/ui/views/live.tsx
++++ b/ui/views/live.tsx
+@@ -59,12 +59,12 @@ export function Live({ session }: { session: LiveSession }) {
+   /** Jump to latest, while the Exchange has more below than it shows (set by `Log`). A signal, so only the button redraws. */
+   const jump = useSignal<(() => void) | undefined>(undefined);
+   return (
+-    <div class={`live-layout${drawerOpen.value ? " details-open" : ""}`}>
++    <div class="live-layout">
+       <SessionHead session={session} ended={ended} />
++      <TeamStrip session={session} />
+       <RunBar session={session} />
+       <Log session={session} jump={jump} />
+       <div class="live-foot">
+-        <TeamStrip session={session} />
+         <div class="foot-line">
+           {session.refreshing.value ? <span role="status" class="team-status">Continuing your conversation…</span> : session.running && <WorkingLine session={session} />}
+           <VerificationFoot view={session.verdict.value} session={session} />

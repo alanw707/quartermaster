@@ -1,0 +1,346 @@
+$ bun scripts/test-affected.ts
+test/auto-model.test.ts
+test/budgets.test.ts
+test/chains.test.ts
+test/checkpoint-gc.test.ts
+test/checkpoints-isolation.test.ts
+test/checkpoints.test.ts
+test/checks-auto.test.ts
+test/checks-config.test.ts
+test/checks-serve.test.ts
+test/code-eval.test.ts
+test/code-tools.test.ts
+test/codex-images.test.ts
+test/codex.test.ts
+test/combined.test.ts
+test/concurrent-sessions.test.ts
+test/continue.test.ts
+test/copilot-session.test.ts
+test/copilot.test.ts
+test/cost.test.ts
+test/delegate-write.test.ts
+test/delegate.test.ts
+test/delete.test.ts
+test/desktop-run.test.ts
+test/dialogs.test.ts
+test/efficiency.test.ts
+test/eval-compare.test.ts
+test/eval-run.test.ts
+test/extension-events.test.ts
+test/extensions.test.ts
+test/fallback.test.ts
+test/handoff-auto-continue.test.ts
+test/handoff-failures.test.ts
+test/handoff-start.test.ts
+test/handoff-trigger.test.ts
+test/handoff.test.ts
+test/history-eval.test.ts
+test/history-summary.test.ts
+test/interface-eval.test.ts
+test/interrupt.test.ts
+test/job-scan.test.ts
+test/jobs.test.ts
+test/live-auto-continue.test.ts
+test/lookup-session.test.ts
+test/masking.test.ts
+test/mcp-session.test.ts
+test/memory-index.test.ts
+test/memory-integrity.test.ts
+test/memory-provenance.test.ts
+test/memory-stale.test.ts
+test/memory.test.ts
+test/model-roles.test.ts
+test/model-switch.test.ts
+test/network-log.test.ts
+test/output-store.test.ts
+test/permission-rules.test.ts
+test/permissions.test.ts
+test/prompts.test.ts
+test/providers.test.ts
+test/read-range.test.ts
+test/rebuild-check.test.ts
+test/recover-changes.test.ts
+test/recover.test.ts
+test/replay.test.ts
+test/requests.test.ts
+test/restore-cli.test.ts
+test/result-search.test.ts
+test/retro.test.ts
+test/retry.test.ts
+test/runner-events.test.ts
+test/search-tools.test.ts
+test/serve-changes.test.ts
+test/serve-composer.test.ts
+test/serve-context.test.ts
+test/serve-continue.test.ts
+test/serve-eval-runs.test.ts
+test/serve-extensible-settings.test.ts
+test/serve-handoff.test.ts
+test/serve-inspector-wires.test.ts
+test/serve-inspector.test.ts
+test/serve-live.test.ts
+test/serve-logins.test.ts
+test/serve-model-switch.test.ts
+test/serve-proposals.test.ts
+test/serve-providers.test.ts
+test/serve-queue.test.ts
+test/serve-reprice.test.ts
+test/serve-session-events.test.ts
+test/serve-sessions.test.ts
+test/serve-settings.test.ts
+test/serve-suggestions.test.ts
+test/serve-worktree.test.ts
+test/serve.test.ts
+test/session-index.test.ts
+test/session.test.ts
+test/sessions.test.ts
+test/settings.test.ts
+test/shell-scan.test.ts
+test/skills-session.test.ts
+test/steering-cli.test.ts
+test/steering.test.ts
+test/summarisers.test.ts
+test/tasks.test.ts
+test/thinking.test.ts
+test/token-efficiency-eval.test.ts
+test/tool-budget.test.ts
+test/tool-interface.test.ts
+test/tool-result-costs.test.ts
+test/tools.test.ts
+test/tree-cost.test.ts
+test/ui-budget.test.ts
+test/ui-calm-exchange.test.ts
+test/ui-changes.test.ts
+test/ui-checks.test.ts
+test/ui-combined.test.ts
+test/ui-composer.test.ts
+test/ui-dialogs.test.ts
+test/ui-eval-runs.test.ts
+test/ui-layout.test.ts
+test/ui-live-scroll.test.ts
+test/ui-memory-provenance.test.ts
+test/ui-performance.test.ts
+test/ui-project.test.ts
+test/ui-proposals.test.ts
+test/ui-providers.test.ts
+test/ui-queue.test.ts
+test/ui-rendering.test.ts
+test/ui-settings-extensible.test.ts
+test/ui-settings.test.ts
+test/ui-sidebar.test.ts
+test/ui-tasks.test.ts
+test/ui-tree.test.ts
+test/ui-update.test.ts
+test/ui-verify.test.ts
+test/ui-workers.test.ts
+test/ui-workflow-gate.test.ts
+test/ui-worktree.test.ts
+test/ui.test.ts
+test/update-restart.test.ts
+test/update.test.ts
+test/ux-enhancements.test.ts
+test/verdict-serve.test.ts
+test/verification.test.ts
+test/verify-cli.test.ts
+test/version.test.ts
+test/visual-check.test.ts
+test/warnings.test.ts
+test/workers.test.ts
+test/workflow-files.test.ts
+test/workflow-gates.test.ts
+test/workflows.test.ts
+test/write-previous.test.ts
+bun test v1.4.5 (a7733435c)
+
+test\auto-model.test.ts:
+(pass) the three objectives use comparable verified work, latency and the cost of failed attempts [2.13ms]
+(pass) reject non-comparable runs, stale destinations, missing login, mismatched plans and insufficient capacity [1.52ms]
+(pass) CLI Auto is explicit, records why before dispatch, rechecks each draft and can be turned off [965.28ms]
+(pass) neither a project file nor an active pin can enable automatic switching [1707.10ms]
+(pass) the desktop chooses locally by keyboard, preserves a draft and lets a manual pick override Auto [2916.21ms]
+(pass) Auto rechecks the next message and switches away from a model without verified work [899.69ms]
+(pass) Auto cannot use an unapproved fallback or one authorised only by a project [1923.97ms]
+(pass) the three manual context profiles never invoke Auto even with an approved list [2725.19ms]
+
+test\budgets.test.ts:
+(pass) budgetState: each scope counts its own events in its unit, raises lift the limit, and reached is spent at or past it [380.19ms]
+(pass) budgetState: notional never adds to billed, credits count in USD through alsoIn, unknown prices count apart in tokens [355.86ms]
+(pass) budgetState: a day budget counts only today's turns and raises [340.76ms]
+(pass) the answer and the setting: a positive amount raises, anything else stops; a budget is checked as a setting [349.45ms]
+(pass) a session over its budget pauses before its next request and asks; a raise goes on [847.45ms]
+(pass) stop ends the turn with no request sent and no failure; the next message asks again [890.67ms]
+(pass) a chief whose tree reaches its budget pauses its workers too: asked once, a stop ends every turn of the tree [1122.81ms]
+(pass) calendar month excludes earlier months and counts each recorded request exactly once [375.52ms]
+(pass) one request stops the next dispatch in a multi-step turn [961.10ms]
+(pass) two workers cannot reserve the last request together [550.29ms]
+(pass) ceiling reserves cache writes, supports credits and never guesses a missing or notional price [368.68ms]
+(pass) two workers share the final token or monetary reservation before either request finishes [382.25ms]
+(pass) a hard ceiling stops before the first dispatch, with the reason and separate actual spend [840.23ms]
+(pass) an unknown price or ceiling stops without asking for an ineffective raise [892.46ms]
+(pass) a metered reply releases the reserve without double counting after turn_usage [880.10ms]
+(pass) a rate-limit retry cannot consume an unapproved second request [894.47ms]
+(pass) independent CLI trees cannot spend a shared daily request twice [911.79ms]
+(pass) a monthly hold is visible in another CLI process and becomes measured usage after the response [1837.12ms]
+(pass) a missing usage report keeps the ceiling, and empty input never increases a hard limit [885.24ms]
+(pass) a rejected attempt releases its monetary hold before a permitted retry [881.01ms]
+(pass) concurrent chief and worker continuations share the final tree request [1793.13ms]
+(pass) concurrent chief and worker continuations share the final day request [1554.59ms]
+(pass) concurrent chief and worker continuations share the final month request [2059.70ms]
+(pass) a live chief refreshes an ended worker after another process spends the last tree request [1790.42ms]
+
+test\chains.test.ts:
+(pass) qm cost --chain > prints every session's turns in chain order, with per-session subtotals and one total per provider and unit [403.35ms]
+(pass) qm cost --chain > a session started from a missing record begins the chain, with a notice [352.38ms]
+(pass) qm sessions > shows the session each one was started from, and marks a Handoff not started [349.20ms]
+(pass) the serve API > GET /api/sessions/:id/chain gives the chain in order, the links either side, and the same figures as qm cost --chain [732.50ms]
+
+test\checkpoint-gc.test.ts:
+(pass) a record refers to its file_changed before and after, its workspace dirty files and its restored files; nothing else [0.69ms]
+(pass) unreferenced blobs are those no given record names, past the grace period; removing takes only them [24.25ms]
+(pass) qm sessions delete removes the project's blobs no live or trashed record refers to, and keeps the trashed session's [2684.46ms]
+(pass) only outstanding shell scans pin their index and dirty files, reviews keep both sides [17.72ms]
+
+test\checkpoints-isolation.test.ts:
+(pass) two sessions, a developer's overlapping change and a restart: a restore keeps everyone else's work, or stops at a conflict with nothing written [3868.07ms]
+
+test\checkpoints.test.ts:
+(pass) write and edit record file_changed before their tool_result, with both contents stored [212.54ms]
+(pass) outside git the workspace event names the folder alone, right after session_start [102.09ms]
+(pass) in git the workspace event has HEAD, the branch and every dirty file, stored [711.07ms]
+(pass) a continued session records its workspace again after session_resumed [203.14ms]
+(pass) an edit is refused when the file changed on disk between the read and the edit [141.27ms]
+(pass) write over an existing file the session never read is refused; a new file is written; read first, it is replaced [186.95ms]
+(pass) a continued session remembers what it read, from its record [241.40ms]
+(pass) HEAD moved between turns is recorded and sent before the developer's message, by Quartermaster [1101.58ms]
+(pass) a commit made while the session was ended is told at the continued session's first turn [1255.73ms]
+
+test\checks-auto.test.ts:
+(pass) a turn that changes files is followed by the checks; the verdict is sent at the next turn, by Quartermaster [3106.88ms]
+(pass) a turn that changes no files runs no checks, and nothing is told [123.95ms]
+(pass) with tellModel off the checks still run after the change, and the model is told nothing [651.21ms]
+(pass) when every check passes the notice is one line; /verify's results are told too [536.42ms]
+(pass) results the model was never told are told at a continued session's first turn; the notice is rebuilt after [1438.14ms]
+(pass) the notice: failing tests by class, the output's end otherwise, and a word about failures already there [10.33ms]
+(pass) a check with a format records its tests, and the verdict and the notice name the failing ones, new apart from old [1126.55ms]
+(pass) automatic checks reuse independent passes, but explicit Verify and stage checks still run [2480.70ms]
+(pass) untracked shell edits followed by an excluded write still rerun the check [1305.78ms]
+(pass) adaptive thinking raises only the correction turn and retains the chosen baseline [920.03ms]
+(pass) an unrelated passing subset does not repeat a boost for an earlier failure [2190.56ms]
+(pass) continuation keeps initial optimization opt-in: true [1053.68ms]
+(pass) continuation keeps initial optimization opt-in: false [1080.55ms]
+
+test\checks-config.test.ts:
+(pass) with no config there are no checks, the baseline and telling the model are on, and nothing is accepted in words [2.43ms]
+(pass) checks given as a list fill in their defaults; acceptance is criteria in words [8.34ms]
+(pass) checks given as a section set the list and the other check settings [8.91ms]
+(pass) a user's checks run in every project; a project's check of the same name replaces it in its place, and its own are added [8.75ms]
+(pass) a bad check is a clear error naming the file and the check [62.15ms]
+(pass) the pure helpers: a right list has no problem, and merging keeps order [2.39ms]
+(pass) automatic exclusions accept only relative paths and recursive extension patterns [2.07ms]
+
+test\checks-serve.test.ts:
+(pass) /verify runs every check, records each as check_run with its file state and output, and the verdict reads them [6897.69ms]
+(pass) a check the rules would ask about asks, as a shell call does: denied, it is skipped; allowed, it runs [2195.26ms]
+(pass) the baseline runs the required checks on the starting state before the first turn; a later edit makes their results stale [3713.78ms]
+
+test\code-eval.test.ts:
+(pass) the suite loads: four cross-file tasks, each at a pinned revision, each proved by tsc, the tests and its own check [26.57ms]
+(pass) the repository is made with the pinned revisions, on any machine, and again changes nothing [6570.94ms]
+(pass) --set takes a setting and a value it accepts, and refuses the rest [0.33ms]
+(pass) the rename task with the code tools and without them: both verified, each run.json saying which, and the comparison renders [12440.53ms]
+
+test\code-tools.test.ts:
+(pass) in a TypeScript folder the four code tools are sent right before delegate; definition and references are answered, a new caller included [403.78ms]
+(pass) diagnostics list errors with their positions and count the hints [440.20ms]
+(pass) diagnostics stay under the output cap, errors first [10.75ms]
+(pass) a rename asks once with a diff per file, is applied through checkpoints, and the fixture then passes tsc [615.55ms]
+(pass) a refused rename writes nothing [299.38ms]
+(pass) the allow-edits level lets a rename through; one with nothing to rename is decided as read-only and changes nothing [326.01ms]
+(pass) a folder without TypeScript gets no code tools [94.12ms]
+(pass) a continued session keeps its recorded tool set: the code tools with its tsconfig gone, none when it recorded none [373.30ms]
+(pass) a language server that cannot start gives an error naming grep and read [18.86ms]
+(pass) a file changed while the rename was asked about stops it whole; a file read before a rename may be edited after it [372.02ms]
+(pass) references and rename follow immediate external moves, additions and removals without a tool notification [178.05ms]
+(pass) a new caller during permission invalidates the entire rename preview [116.22ms]
+(pass) an external write while the server answers a rename invalidates the result before the prompt [115.32ms]
+(pass) a nested checkout and tagged cache changing do not cancel the outer project's rename [125.42ms]
+
+test\codex-images.test.ts:
+(pass) desktop follows Codex image modalities on Sol, Astra and a text-only switch [1027.56ms]
+
+test\codex.test.ts:
+(pass) login prints the sign-in address, finishes when the browser returns to the local callback, and stores the login [365.17ms]
+(pass) when the browser cannot reach the callback, pasting the address it ended on completes the login [362.68ms]
+(pass) pasting the code alone completes the login too [365.17ms]
+(pass) a pasted address from another sign-in is refused and nothing is stored [359.01ms]
+(pass) a sign-in cancelled in the browser fails with OpenAI's reason [359.88ms]
+(pass) logout codex removes the login, and says so when there is none [1029.26ms]
+(pass) models codex reads the backend's listing for the account, leaves out hidden models, and gives each context limit [719.97ms]
+(pass) models codex before logging in says how to log in and contacts nothing [345.29ms]
+(pass) a session takes the model's context limit from the listing, and the listing call stays out of the record [850.31ms]
+(pass) a model the listing does not have is still passed through, with its limit unknown to the listing [838.27ms]
+(pass) help names the Codex commands [378.61ms]
+(pass) a session refuses to start before logging in to Codex, and says how [361.64ms]
+(pass) each turn is costed in notional dollars, labelled notional, and the record says so [846.51ms]
+(pass) notional cost is never added to real cost in qm sessions, and stays labelled in qm cost [2395.72ms]
+(pass) the prompt cache key is the qm session id, the same for every request of the session [839.89ms]
+(pass) the account id header goes over the wire but not into the record; every request is plain HTTP and verifies [1179.04ms]
+(pass) an access token near its expiry is renewed with the refresh token before the request [840.37ms]
+(pass) an access token refused mid-session is renewed once and the request sent again, not counted as a retry [858.31ms]
+(pass) a login OpenAI no longer accepts ends the turn with advice, and Pi does not send it again [845.51ms]
+(pass) Pi's retries stand in for qm's: at most four attempts, each recorded, none sent twice by both layers [7859.24ms]
+(pass) a rejected request is neither retried by qm nor by Pi [834.01ms]
+(pass) a rejected turn shows no usage rather than a zero notional cost, and its sentence ends once [1191.87ms]
+(pass) a failure Pi gives up on by itself (a named usage limit) is recorded as final, with no retry announced [824.73ms]
+(pass) a request that fails before it is sent says so, not that the reply was cut off [810.45ms]
+(pass) a request that fails before it is sent, on the step after a tool call, says it was not sent [2378.14ms]
+
+test\combined.test.ts:
+(pass) pure: conflicts between workers are the same file's overlapping hunks; other cases are told apart [389.61ms]
+(pass) accepting two workers whose changes do not conflict patches both into the chief's folder, records them restorable, and runs the chief's checks after [5025.07ms]
+(pass) conflicts: two workers changing the same lines are highlighted; an accept onto a chief's file changed in the same lines writes nothing for that file [2701.58ms]
+(pass) discard removes the worker's worktree and its branch, changes and all [2233.01ms]
+(pass) worker acceptance leaves an ambiguous duplicate alone and accepts a unique shifted block [536.63ms]
+(pass) accept respects the chief checkout's line endings, and still rejects an overlapping edit [797.07ms]
+(pass) a job that never got a session still appears with its failure reason [364.19ms]
+(pass) worker files keep the right base for staged additions, recreated deletions and loose files [646.38ms]
+
+test\concurrent-sessions.test.ts:
+(pass) two sessions on one provider with overlapping turns each record only their own requests and retries [573.30ms]
+(pass) response usage and a credential renewal are reported to the session that made the request, and requests outside a turn to none [939.00ms]
+
+test\continue.test.ts:
+(pass) anthropic: end, then qm run --continue; the continued request has the prefix of the last one before the end, byte for byte, and every request verifies [3019.10ms]
+(pass) copilot chat completions: end, then qm run --continue; the continued request has the prefix of the last one before the end, byte for byte, and every request verifies [3136.41ms]
+(pass) codex responses: end, then qm run --continue; the continued request has the prefix of the last one before the end, byte for byte, and every request verifies [3162.86ms]
+(pass) a session continued twice keeps one record, numbers its requests on, and lists as continued [2224.30ms]
+(pass) a session ended by a Handoff refuses, naming its Handoff; the record is untouched [2001.36ms]
+(pass) an unknown session, a running one, and settings given with --continue are refused clearly [2413.70ms]
+(pass) two continues at once, in two processes: only one wins, the other finds the session running [1753.62ms]
+
+test\copilot-session.test.ts:
+(pass) a session refuses to start before logging in to Copilot, and says how [346.30ms]
+(pass) a model Copilot does not offer this account is refused before the session starts [866.31ms]
+(pass) each turn is costed in credits and in dollars from Copilot's table, labelled with provider and unit [1682.97ms]
+(pass) a turn Copilot rejected shows no usage rather than a zero cost in credits, and is not a priced session anywhere [1686.41ms]
+(pass) the context share is measured against the limit in Copilot's model listing, not the native model's [1484.45ms]
+(pass) a response with no cached-token count is marked, and no cache notice nags about it [1390.69ms]
+(pass) a response that reports zero cached tokens still gets the no-cache notice [1013.10ms]
+(pass) a Copilot token refused mid-session is renewed and the request sent again, recorded, not counted as a retry [2152.83ms]
+(pass) a token that renewal cannot replace ends the turn with advice to log in again [1034.22ms]
+(pass) a token near its expiry is renewed before the request, not after a refusal [1045.08ms]
+(pass) a turn over the credits threshold is warned about [1013.52ms]
+(pass) a dollar threshold applies to a Copilot turn's dollar figure [1030.83ms]
+(pass) a model that lists only /responses (and a WebSocket form) is sent by the responses wire, over plain HTTP [1063.47ms]
+(pass) a model listing Anthropic messages goes by messages, whichever order the listing gives [1049.97ms]
+(pass) a model listing completions and responses goes by completions [1030.03ms]
+(pass) the listing overrides Pi's table: a model Pi sends by responses that lists only completions goes by completions [1002.60ms]
+(pass) a model whose entry names no endpoints keeps Pi's choice [1110.32ms]
+(pass) Copilot image input follows the model listing for mai-code-2 (vision true) [1026.93ms]
+(pass) Copilot image input follows the model listing for mai-code-2-flash (vision true) [1016.88ms]
+(pass) Copilot image input follows the model listing for mai-code-2 (vision false) [1004.29ms]
+(pass) Copilot image input follows the model listing for mai-code-2-flash (vision false) [985.03ms]
+(pass) Copilot image input follows the model listing for unlisted-in-pi (vision true) [1010.02ms]
+(pass) Copilot image input follows the model listing for unlisted-in-pi (vision true) [978.94ms]
+(pass) Copilot image input follows the model listing for gpt-4.1 (vision false) [1014.25ms]
+(pass) Copilot image input follows the model listing for gpt-4.1 (vision false) [992.61ms]

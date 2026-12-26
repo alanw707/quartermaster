@@ -1,0 +1,105 @@
+bun test v1.4.5 (a7733435c)
+
+test\checks-auto.test.ts:
+320 |   await s.turn("now?");
+321 |   s.end("user_exit");
+322 |   const reports = record().filter(e => e.type === "checks_reported");
+323 |   expect(reports).toHaveLength(2);
+324 |   expect(reports[0]!.verdict).toHaveProperty("boost");
+325 |   expect(reports[1]!.verdict).not.toHaveProperty("boost");
+                                        ^
+error: expect(received).not.toHaveProperty(path)
+
+Expected path: not "boost"
+
+Received value: {
+  from: "low",
+  to: "medium",
+}
+
+      at <anonymous> (C:\Users\alanw\.quartermaster\worktrees\quartermaster-473450\.scratch\calm-exchange\efficiency\test\checks-auto.test.ts:325:35)
+(fail) an unrelated passing subset does not repeat a boost for an earlier failure [2938.69ms]
+334 |   s.end("user_exit");
+335 |   configure(!enabled);
+336 |   const continued = await continueSession(s.record.sessionId, { onEvent: () => {} });
+337 |   await continued.turn("back");
+338 |   continued.end("user_exit");
+339 |   expect(continued.settings.settings.tools.interface).toBe(enabled ? "compact" : "default");
+                                                            ^
+error: expect(received).toBe(expected)
+
+Expected: "compact"
+Received: "default"
+
+      at <anonymous> (C:\Users\alanw\.quartermaster\worktrees\quartermaster-473450\.scratch\calm-exchange\efficiency\test\checks-auto.test.ts:339:55)
+(fail) continuation keeps initial optimization opt-in: true [1009.21ms]
+334 |   s.end("user_exit");
+335 |   configure(!enabled);
+336 |   const continued = await continueSession(s.record.sessionId, { onEvent: () => {} });
+337 |   await continued.turn("back");
+338 |   continued.end("user_exit");
+339 |   expect(continued.settings.settings.tools.interface).toBe(enabled ? "compact" : "default");
+                                                            ^
+error: expect(received).toBe(expected)
+
+Expected: "default"
+Received: "compact"
+
+      at <anonymous> (C:\Users\alanw\.quartermaster\worktrees\quartermaster-473450\.scratch\calm-exchange\efficiency\test\checks-auto.test.ts:339:55)
+(fail) continuation keeps initial optimization opt-in: false [1023.32ms]
+
+test\efficiency.test.ts:
+71 | 
+72 | test("an efficiency trial must identify an independent session with complete prices", () => {
+73 |   const a = fixture("a", 100), b = fixture("b", 30);
+74 |   const duplicate = structuredClone(b);
+75 |   duplicate.trials[1] = { ...duplicate.trials[0]!, trial: 2 };
+76 |   expect(() => compareEfficiency(a, duplicate)).toThrow("session");
+                                                     ^
+error: expect(received).toThrow(expected)
+
+Expected substring: "session"
+
+Received function did not throw
+Received value: {
+  currency: "test/credits",
+  paid: false,
+  baseline: {
+    verified: 2,
+    attempts: 3,
+    workers: 3,
+    retries: 0,
+    durationMs: 300,
+    input: 93,
+    cached: 60,
+    output: 300,
+    spend: 303,
+    outputPerVerified: 150,
+    costPerVerified: 151.5,
+  },
+  candidate: {
+    verified: 2,
+    attempts: 3,
+    workers: 3,
+    retries: 0,
+    durationMs: 300,
+    input: 93,
+    cached: 60,
+    output: 90,
+    spend: 93,
+    outputPerVerified: 45,
+    costPerVerified: 46.5,
+  },
+  outputReduction: 0.7,
+  regressions: [],
+  pass: true,
+}
+
+      at <anonymous> (C:\Users\alanw\.quartermaster\worktrees\quartermaster-473450\.scratch\calm-exchange\efficiency\test\efficiency.test.ts:76:49)
+(fail) an efficiency trial must identify an independent session with complete prices [1.39ms]
+
+ 0 pass
+ 14 filtered out
+ 4 fail
+ 6 expect() calls
+Ran 4 tests across 2 files. [5.31s]

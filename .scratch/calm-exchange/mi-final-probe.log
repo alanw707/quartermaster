@@ -1,0 +1,35 @@
+bun test v1.4.5 (a7733435c)
+
+test\handoff-failures.test.ts:
+(pass) anthropic (Anthropic messages) > a drafting request that fails at the context limit gets a Handoff built by fixed rules, marked rule-built [959.88ms]
+(pass) copilot gpt-4.1 (chat completions) > a drafting request that fails at the context limit gets a Handoff built by fixed rules, marked rule-built [1080.52ms]
+(pass) codex gpt-5.4 (Codex responses) > a drafting request that fails at the context limit gets a Handoff built by fixed rules, marked rule-built [954.33ms]
+(pass) ruleBuiltHandoff > takes the first user message, the files written or edited, and the last reply outside drafting turns [1.03ms]
+(pass) ruleBuiltHandoff > in a session started from a Handoff, Goal is that Handoff's Goal, not the whole Handoff [0.22ms]
+(pass) ruleBuiltHandoff > keeps a developer workflow request, not a preceding recall, as the goal [0.08ms]
+(pass) ruleBuiltHandoff > keeps evidence labels without inventing results for an empty record [0.06ms]
+
+test\memory-integrity.test.ts:
+(pass) forged verification, stale review and same-size edits cannot authorize automatic use [118.66ms]
+(pass) expired, stale, missing, changed and conflicting evidence withholds even verified pins [117.62ms]
+(pass) the project workflow requires developer gates and uses configured checks [11.20ms]
+(pass) new incoming conflicts apply before the next recall; expired ones no longer block it [61.86ms]
+
+test\memory.test.ts:
+(pass) memory.recallCount caps a note, and memory.recall false turns recall off [1612.15ms]
+(pass) a project cannot turn off Memory Integrity to inject unreviewed pins or recalls [922.87ms]
+
+test\retro.test.ts:
+(pass) Memory Integrity keeps proposals pending and omits automatic retrospective memory lists [878.52ms]
+
+test\serve-handoff.test.ts:
+(pass) a Handoff requested in a running session is drafted as its last turn, labelled, then ready, and the session ends with reason handoff [934.66ms]
+
+test\ui-memory-provenance.test.ts:
+(pass) Memory Integrity requires local review of the displayed revision and allows explicit expiry [1535.53ms]
+
+ 16 pass
+ 39 filtered out
+ 0 fail
+ 83 expect() calls
+Ran 16 tests across 6 files. [10.75s]

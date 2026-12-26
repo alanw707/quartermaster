@@ -1,0 +1,607 @@
+diff --git a/src/serve/combined-api.ts b/src/serve/combined-api.ts
+index a7058c1..ddf0889 100644
+--- a/src/serve/combined-api.ts
++++ b/src/serve/combined-api.ts
+@@ -1,3 +1,4 @@
++import { briefText } from "../workers/jobs.ts";
+ import { randomBytes } from "node:crypto";
+ import { existsSync } from "node:fs";
+ import { sha256 } from "../checkpoints/store.ts";
+@@ -5,6 +6,7 @@ import { sessionStore } from "../checkpoints/session-store.ts";
+ import type { RestoredFile } from "../checkpoints/restore.ts";
+ import { verdictView, type VerdictView } from "../checks/view.ts";
+ import { appendAllToIdleRecord, readEvents, RecordBusy, type NewEvent, type SessionEvent } from "../record.ts";
++import { textOf } from "../message-text.ts";
+ import { findRecord } from "../reprint.ts";
+ import { costReport, summariseFile } from "../sessions.ts";
+ import { GitFailed, isInside, removeWorktree } from "../workspace.ts";
+@@ -55,6 +57,8 @@ export type CombinedWorker = {
+   provider: string;
+   model: string;
+   access: "read" | "write";
++  brief?: string;
++  report?: string;
+   state: "reported" | "stopped" | "cancelled" | "failed";
+   worktree?: { path: string; branch: string; startHead: string; exists: boolean };
+   files: CombinedFile[];
+@@ -69,12 +73,31 @@ export type CombinedWorker = {
+   discarded?: boolean;
+ };
+ 
+-type Unstarted = { job: number; problem: string; worktree?: string };
+-export type CombinedView = { unstarted?: Unstarted[]; toolCallId: string; pending: boolean; workers: CombinedWorker[]; conflicts: WorkerConflict[] };
++type Unstarted = { job: number; problem: string; worktree?: string; brief?: string };
++type PendingAssignment = { job: number; brief?: string; state: CombinedWorker["state"] | "running" | "waiting"; report?: string };
++export type CombinedView = { assignments?: PendingAssignment[]; problem?: string; unstarted?: Unstarted[]; toolCallId: string; pending: boolean; workers: CombinedWorker[]; conflicts: WorkerConflict[] };
+ 
+ export type AcceptPlanView = { planToken: string; workerId: string; job: number; files: AcceptFile[] };
+ 
+-export type DelegateCall = { toolCallId: string; workers: number; writing: number };
++export type DelegateCall = { progress?: string; toolCallId: string; workers: number; writing: number; title?: string; reported: number };
++
++function assignmentBriefs(events: readonly SessionEvent[]) {
++  const briefs = new Map<string, (string | undefined)[]>();
++  for (const event of events) {
++    if (event.type !== "desktop_assignment" && !(event.type === "tool_call" && (event.inner ?? event.name) === "delegate")) continue;
++    const outer = event.arguments as { jobs?: unknown; arguments?: { jobs?: unknown } } | undefined;
++    const args = event.inner === "delegate" ? outer?.arguments : outer;
++    const jobs = event.type === "desktop_assignment" ? event.jobs : args?.jobs;
++    if (typeof event.toolCallId !== "string" || !Array.isArray(jobs)) continue;
++    briefs.set(event.toolCallId, jobs.map(job => {
++      const brief = typeof job?.brief === "string" ? job.brief.trim() : "";
++      if (!brief) return undefined;
++      const files = Array.isArray(job.files) ? job.files.filter((file: unknown): file is string => typeof file === "string") : [];
++      return briefText({ brief, files });
++    }));
++  }
++  return briefs;
++}
+ 
+ type DetailsWorker = {
+   job: number;
+@@ -104,11 +127,15 @@ export function delegateWorkers(events: readonly SessionEvent[], toolCallId: str
+ 
+ /** The session's `delegate` calls that have a result, in order. */
+ export function delegateCalls(events: readonly SessionEvent[]): DelegateCall[] {
++  const assignments = assignmentBriefs(events);
+   return events
+     .filter((event) => !(event.message as any)?.details?.pending && (event.type === "tool_result" || event.type === "desktop_workers") && (event.message as any)?.toolName === "delegate")
+     .map((event) => {
+       const workers = ((event.message as any)?.details?.workers ?? []) as DetailsWorker[];
+-      return { toolCallId: String((event.message as any).toolCallId), workers: workers.length, writing: workers.filter((w) => w.worktree).length };
++      const toolCallId = String((event.message as any).toolCallId);
++      const title = assignments.get(toolCallId)?.find(Boolean)?.replace(/\s+/g, " ");
++      return { toolCallId, workers: workers.length, writing: workers.filter(w => w.worktree).length,
++        reported: workers.filter(w => stateOf(w) === "reported").length, ...(title ? { title: title.length > 88 ? title.slice(0, 87) + "…" : title } : {}) };
+     });
+ }
+ 
+@@ -120,12 +147,19 @@ const text = (bytes: Uint8Array | null) => (bytes === null ? null : Buffer.from(
+ export async function combinedView(events: readonly SessionEvent[], toolCallId: string): Promise<CombinedView> {
+   const listed = delegateWorkers(events, toolCallId);
+   if (!listed) return { toolCallId, pending: true, workers: [], conflicts: [] };
++  const briefs = assignmentBriefs(events).get(toolCallId);
++  if (!listed.length) {
++    const failed = events.find(event => event.type === "tool_result" && (event.message as { toolCallId?: string; isError?: boolean } | undefined)?.toolCallId === toolCallId && (event.message as { isError?: boolean }).isError);
++    const problem = textOf((failed?.message as { content?: unknown } | undefined)?.content).trim();
++    if (problem) return { toolCallId, pending: false, workers: [], conflicts: [], problem };
++  }
+   const filesOf = new Map<string, WorkerFile[]>();
+   const workers: CombinedWorker[] = [];
+   const unstarted: Unstarted[] = [];
+   for (const w of listed) {
++    const brief = briefs?.[w.job - 1];
+     if (!w.sessionId) {
+-      unstarted.push({ job: w.job, problem: w.problem || "The worker did not start.", worktree: w.worktree?.path });
++      unstarted.push({ job: w.job, problem: w.problem || "The worker did not start.", worktree: w.worktree?.path, ...(brief ? { brief } : {}) });
+       continue;
+     }
+     const id = w.sessionId;
+@@ -141,6 +175,8 @@ export async function combinedView(events: readonly SessionEvent[], toolCallId:
+     const accepts = events.filter((event) => event.type === "worker_accepted" && event.workerId === id);
+     const discarded = events.some((event) => event.type === "worker_discarded" && event.workerId === id);
+     const exists = w.worktree && !discarded ? existsSync(w.worktree.path) : false;
++    const recorded = workerEvents.find(event => event.type === "worker_report" && event.toolCallId === toolCallId && event.job === w.job);
++    const report = typeof recorded?.text === "string" ? recorded.text : w.problem?.trim();
+     const worker: CombinedWorker = {
+       workerId: id,
+       job: w.job,
+@@ -148,6 +184,8 @@ export async function combinedView(events: readonly SessionEvent[], toolCallId:
+       model: w.model,
+       access: w.access ?? (w.worktree ? "write" : "read"),
+       state: stateOf(w),
++      ...(brief ? { brief } : {}),
++      ...(report ? { report } : {}),
+       ...(w.worktree ? { worktree: { ...w.worktree, exists } } : {}),
+       files: [],
+       ...(workerEvents.length > 0 ? { verdict: verdictView(workerEvents) } : {}),
+@@ -268,12 +306,43 @@ export function addCombinedRoutes(router: Router, live: LiveSessions): void {
+ 
+   router.get("/api/sessions/:id/combined", async ({ params }) => {
+     const record = await openRecord(params.id!, live);
+-    return json({ calls: delegateCalls(record.events) });
++    const calls = delegateCalls(record.events);
++    const progress = live.get(params.id!)?.workerProgress;
++    if (progress?.size) {
++      const briefs = assignmentBriefs(record.events);
++      for (const call of calls) progress.delete(call.toolCallId);
++      for (const [toolCallId, group] of progress) {
++        const jobs = briefs.get(toolCallId);
++        const rows = [...group.values()];
++        const title = jobs?.find(Boolean)?.replace(/\s+/g, " ").slice(0, 88);
++        calls.push({ toolCallId, title, workers: jobs?.length || group.size, writing: 0,
++          reported: rows.filter(row => row.type === "worker_ended" && row.outcome === "reported").length,
++          progress: rows.map(row => row.job + row.type).join(",") });
++      }
++    }
++    return json({ calls });
+   });
+ 
+   router.get("/api/sessions/:id/combined/:callId", async ({ params }) => {
+     const record = await openRecord(params.id!, live);
+-    return json((await combinedView(record.events, params.callId!)) satisfies CombinedView);
++    const view = await combinedView(record.events, params.callId!);
++    const group = live.get(params.id!)?.workerProgress.get(params.callId!);
++    if (view.pending && group) {
++      const briefs = assignmentBriefs(record.events).get(params.callId!) ?? [];
++      view.assignments = Array.from({ length: Math.max(briefs.length, ...group.keys()) }, (_, i): PendingAssignment => {
++        const job = i + 1;
++        const row = group.get(job);
++        const brief = briefs[i];
++        if (!row || row.type === "worker_started") return { job, brief, state: row ? "running" : "waiting" };
++        let report: string | undefined;
++        try {
++          const event = readEvents(findRecord(row.workerId)).find(e => e.type === "worker_report" && e.toolCallId === row.toolCallId && e.job === job);
++          if (typeof event?.text === "string") report = event.text;
++        } catch { /* The combined result can still provide a failure reason later. */ }
++        return { job, brief, state: row.outcome, report };
++      });
++    }
++    return json(view);
+   });
+ 
+   router.post("/api/sessions/:id/combined/:callId/accept/plan", async ({ params, request }) => {
+diff --git a/src/serve/live-sessions.ts b/src/serve/live-sessions.ts
+index 342ed90..bc1ec06 100644
+--- a/src/serve/live-sessions.ts
++++ b/src/serve/live-sessions.ts
+@@ -213,6 +213,8 @@ type Hooks = {
+ type Made = { session: Session; provider: ProviderName; model: string; cwd: string; permissionLevel: PermissionLevel; firstTurn?: Promise<unknown> };
+ 
+ export class LiveSession {
++  /** Keep terminal outcomes for reconnects until the combined record supersedes them. */
++  readonly workerProgress = new Map<string, Map<number, Extract<RunnerEvent, { type: "worker_started" | "worker_ended" }>>>();
+   readonly id: string;
+   readonly record: string;
+   readonly cwd: string;
+@@ -322,6 +324,11 @@ export class LiveSession {
+           this.budgetAsk = asked;
+         }
+         if (event.type === "budget_decided") this.budgetAsk = undefined;
++        if (event.type === "worker_started" || event.type === "worker_ended") {
++          let group = this.workerProgress.get(event.toolCallId);
++          if (!group) this.workerProgress.set(event.toolCallId, group = new Map());
++          group.set(event.job, event);
++        }
+         if (event.type === "worker_ended") this.owner.workersReported?.(this.id, event.workerId);
+         this.broadcast(event);
+         if (["permission_asked", "permission_decided", "dialog_asked", "dialog_answered", "budget_asked", "budget_decided", "workflow_stage", "workflow_gate"].includes(event.type)) this.owner.changed(this);
+diff --git a/test/ui-combined.test.ts b/test/ui-combined.test.ts
+index 8c53ab3..087f1db 100644
+--- a/test/ui-combined.test.ts
++++ b/test/ui-combined.test.ts
+@@ -106,8 +106,14 @@ test("the Combined view shows both workers' diffs, verdicts and costs with their
+   await drawer.locator("#analysis-view:has(option[value=workers]:checked)").waitFor();
+   const jobs = drawer.locator(".combined-worker");
+   await jobs.nth(1).waitFor();
+-  expect(await jobs.locator("h3").allTextContents()).toEqual(["Job 1", "Job 2"]);
+-  expect(await drawer.locator(".combined-summary").textContent()).toBe("2 of 2 reported · 3 files · 1 in conflict");
++  expect(await jobs.locator("h3").allTextContents()).toEqual(["CV-ONE: edit one.", "CV-TWO: edit one too."]);
++  expect(await drawer.getByLabel("Worker groups").locator("option:checked").textContent()).toContain("CV-ONE: edit one. · 2/2 reported");
++  expect(await jobs.first().locator(".state").textContent()).toBe("Report ready");
++  await jobs.first().getByText("Assignment brief", { exact: true }).click();
++  await jobs.first().locator(".worker-detail-text", { hasText: "CV-ONE: edit one." }).waitFor();
++  await jobs.first().getByText("Read report").click();
++  await jobs.first().getByText("Done one.").waitFor();
++  expect(await drawer.locator(".combined-summary").textContent()).toBe("2 of 2 workers reported · 3 files · 1 in conflict");
+   for (const width of [410, 768, 1400]) {
+     await page.setViewportSize({ width, height: 900 });
+     await jobs.first().waitFor();
+@@ -116,7 +122,7 @@ test("the Combined view shows both workers' diffs, verdicts and costs with their
+   }
+   // The conflict: app.txt, both changed line 1; marked on both workers' files.
+   await drawer.locator(".combined-conflicts li", { hasText: "app.txt" }).waitFor();
+-  expect(await drawer.locator(".combined-conflicts li").textContent()).toContain("Job 1 and Job 2 both changed the same lines");
++  expect(await drawer.locator(".combined-conflicts li").textContent()).toContain("Worker 1 and Worker 2 both changed the same lines");
+   expect(await drawer.locator('.combined-file.conflict[data-path="app.txt"]').count()).toBe(2);
+   expect(await drawer.locator('.combined-file.conflict[data-path="a.txt"]').count()).toBe(0);
+   // Each worker's diff, verdict and cost.
+@@ -151,7 +157,7 @@ test("the Combined view shows both workers' diffs, verdicts and costs with their
+   ]);
+   expect(existsSync(join(box.work, "a.txt"))).toBe(false);
+   await preview.getByRole("button", { name: "Accept 2 files" }).click();
+-  await drawer.locator(".combined-told", { hasText: "Job 1: Accepted: 2 files applied." }).waitFor();
++  await drawer.locator(".combined-told", { hasText: "Worker 1: Accepted: 2 files applied." }).waitFor();
+   expect(readFileSync(join(box.work, "app.txt"), "utf8")).toBe(BASE.replace("one", "ONE"));
+   expect(readFileSync(join(box.work, "a.txt"), "utf8")).toBe("updated by hand\n");
+   await drawer.locator(".combined-chief-verdict", { hasText: "The chief's files: Verified" }).waitFor();
+@@ -166,7 +172,7 @@ test("the Combined view shows both workers' diffs, verdicts and costs with their
+   await preview.locator('.changes-file[data-path="app.txt"][data-result="conflict"]').waitFor();
+   expect(await preview.locator('.changes-file[data-path="app.txt"] .conflict-hunk .diff').textContent()).toContain("uno");
+   await preview.getByRole("button", { name: "Accept 1 file" }).click();
+-  await drawer.locator(".combined-told", { hasText: "Job 2: Accepted: 1 file applied, 1 left in conflict." }).waitFor();
++  await drawer.locator(".combined-told", { hasText: "Worker 2: Accepted: 1 file applied, 1 left in conflict." }).waitFor();
+   expect(readFileSync(join(box.work, "app.txt"), "utf8")).toBe(BASE.replace("one", "ONE"));
+   expect(readFileSync(join(box.work, "b.txt"), "utf8")).toBe("from two\n");
+ 
+@@ -174,7 +180,7 @@ test("the Combined view shows both workers' diffs, verdicts and costs with their
+   await drawer.locator(".combined-chief-verdict.verified").waitFor();
+   const after = box.records().find(events => events[0]!.sessionId === id)!;
+   expect(after.findLastIndex(e => e.type === "check_run")).toBeGreaterThan(after.findLastIndex(e => e.type === "worker_accepted"));
+-  // Discard job 2: asked first; No keeps it, Yes removes its worktree and branch.
++  // Discard worker 2: asked first; No keeps it, Yes removes its worktree and branch.
+   const two = jobs.nth(1);
+   const worktree = (await two.locator(".combined-where code").textContent())!;
+   const branch = (await two.locator(".combined-where").textContent())!.match(/Branch (\S+) in/)![1]!;
+@@ -188,11 +194,11 @@ test("the Combined view shows both workers' diffs, verdicts and costs with their
+   expect(existsSync(worktree)).toBe(true);
+   await two.getByRole("button", { name: "Discard" }).click();
+   await two.getByRole("button", { name: "Yes, discard" }).click();
+-  await drawer.locator(".combined-told", { hasText: "Discarded job 2" }).waitFor();
++  await drawer.locator(".combined-told", { hasText: "Discarded worker 2" }).waitFor();
+   expect(existsSync(worktree)).toBe(false);
+   expect(git("branch", "--list", branch)).toBe("");
+   await jobs.nth(1).locator(".combined-note", { hasText: "Discarded" }).waitFor();
+-  expect(await drawer.locator(".combined-summary").textContent()).toBe("2 of 2 reported · 2 files");
++  expect(await drawer.locator(".combined-summary").textContent()).toBe("2 of 2 workers reported · 2 files");
+ 
+   // The chief's record: the accepts and the discard, the applied files as file_changed by "worker", checks after.
+   const chief = box.records().find((events) => events[0]!.sessionId === id)!;
+@@ -204,3 +210,31 @@ test("the Combined view shows both workers' diffs, verdicts and costs with their
+   expect(chief.filter((e) => e.type === "file_changed" && e.by === "worker").map((e) => e.path)).toEqual(["a.txt", "app.txt", "b.txt"]);
+   expect(chief.findIndex((e) => e.type === "check_run" && !e.baseline)).toBeGreaterThan(chief.findIndex((e) => e.type === "worker_accepted"));
+ }, 90_000);
++
++test("reload while a worker runs retains its sibling report and the selected group through completion", async () => {
++  fake.script(
++    { chunks: [], toolUse: { id: "progress", name: "delegate", input: { jobs: [{ brief: "Standards review" }, { brief: "Spec review" }] } } },
++    { chunks: ["Standards checked."], match: "Standards review" },
++    { chunks: ["Checking ", "scope."], match: "Spec review", holdLast: true },
++    { chunks: ["Both reviews done."] },
++  );
++  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
++  await page.goto(core.open);
++  const id = (await (await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "yolo" })).json() as { id: string }).id;
++  await page.locator(`#sidebar [data-session="${id}"] a`).first().click();
++  await post(`/api/sessions/${id}/messages`, { text: "review" });
++  const activity = page.locator(".team-strip");
++  await activity.filter({ hasText: /1 active.*Spec review/ }).waitFor({ timeout: 7000 });
++  await page.goto(core.open);
++  await page.locator(`#sidebar [data-session="${id}"] a`).first().click();
++  await activity.click();
++  const picker = page.locator(".worker-group-picker select");
++  await picker.waitFor();
++  expect(await picker.textContent()).toContain("1/2 reported");
++  await page.getByText("Read report", { exact: true }).click({ timeout: 3500 });
++  await page.locator(".worker-detail-text", { hasText: "Standards checked." }).waitFor();
++  expect(await page.locator(".combined").getByRole("button", { name: "Accept" }).count()).toBe(0);
++  fake.release();
++  await page.locator(".combined-summary", { hasText: "2 of 2 workers reported" }).waitFor({ timeout: 6000 });
++  expect(await picker.inputValue()).toBe("progress");
++}, 30000);
+diff --git a/test/worker-review.test.ts b/test/worker-review.test.ts
+index cbf81b6..c080787 100644
+--- a/test/worker-review.test.ts
++++ b/test/worker-review.test.ts
+@@ -5,17 +5,17 @@ test("count conflicting paths once across multiple jobs on Windows", () => {
+   const workers = ["app.ts", "APP.ts", "app.ts"].map((path) => ({
+     state: "reported", files: [{ path, conflict: true }],
+   }));
+-  expect(reviewSummary({ workers })).toBe("3 of 3 reported · 1 file · 1 in conflict");
++  expect(reviewSummary({ workers })).toBe("3 of 3 workers reported · 1 file · 1 in conflict");
+   workers[0]!.files.push({ path: "ui/app.ts", conflict: false });
+-  expect(reviewSummary({ workers })).toBe("3 of 3 reported · 2 files · 1 in conflict");
++  expect(reviewSummary({ workers })).toBe("3 of 3 workers reported · 2 files · 1 in conflict");
+ });
+ 
+ test("partial work, startup failures and missing changes stay visible", () => {
+   const workers = ["reported", "failed", "cancelled", "stopped"].map((state) => ({ state, files: [] }));
+-  expect(reviewSummary({ workers, unstarted: [{}] })).toBe("1 of 5 reported · 0 files");
++  expect(reviewSummary({ workers, unstarted: [{}] })).toBe("1 of 5 workers reported · 0 files");
+   const missing = { state: "reported", files: [], worktree: { exists: false } };
+-  expect(reviewSummary({ workers: [missing] })).toBe("1 of 1 reported · 0 visible files · Some changes unavailable");
+-  expect(reviewSummary({ workers: [{ ...missing, discarded: true }] })).toBe("1 of 1 reported · 0 files");
++  expect(reviewSummary({ workers: [missing] })).toBe("1 of 1 workers reported · 0 visible files · Some changes unavailable");
++  expect(reviewSummary({ workers: [{ ...missing, discarded: true }] })).toBe("1 of 1 workers reported · 0 files");
+ });
+ 
+ test("an accept that wrote nothing does not claim success", () => {
+diff --git a/test/workers.test.ts b/test/workers.test.ts
+index 9083b30..0e3d000 100644
+--- a/test/workers.test.ts
++++ b/test/workers.test.ts
+@@ -228,7 +228,7 @@ test("three workers at once: two finish independent parts and are accepted into
+ 
+   // ---------------------------------------------------------------- 2. the Combined view and the tree's cost
+ 
+-  expect(await core.json(`/api/sessions/${id}/combined`)).toEqual({ calls: [{ toolCallId: "call_w", workers: 3, writing: 3 }] });
++  expect(await core.json(`/api/sessions/${id}/combined`)).toEqual({ calls: [{ toolCallId: "call_w", workers: 3, writing: 3, reported: 2, title: expect.stringContaining("JOB-ALPHA:") }] });
+   const view = await core.json(`/api/sessions/${id}/combined/call_w`);
+   expect(view.pending).toBe(false);
+   expect(view.workers.map((w: any) => [w.job, w.workerId, w.state, w.access, w.worktree.exists, w.files.map((f: any) => f.path)])).toEqual([
+diff --git a/ui/components/combined.tsx b/ui/components/combined.tsx
+index a434b55..8ab1d83 100644
+--- a/ui/components/combined.tsx
++++ b/ui/components/combined.tsx
+@@ -11,7 +11,7 @@ import { listed } from "../state/session-list.ts";
+ import { TeamMap } from "./team.tsx";
+ import { api, post } from "../api.ts";
+ import { messageOf } from "../format.ts";
+-import { acceptedWords, reviewSummary } from "../state/worker-review.ts";
++import { acceptedWords, assignmentLabel, reviewSummary } from "../state/worker-review.ts";
+ import { hunkRows } from "../state/changes.ts";
+ import {
+   combinedCall,
+@@ -39,6 +39,8 @@ export function CombinedPanel({ id }: { id: string }) {
+ function Changes({ id }: { id: string }) {
+   const session = openSessions.value.get(id);
+   const reports = session?.reports.value;
++  // Refresh only on lifecycle changes, never on streamed output.
++  const lifecycle = [...session?.workers.value.values() ?? []].map(w => w.workerId + w.state).join(",");
+   const [calls, setCalls] = useState<DelegateCall[]>();
+   const [problem, setProblem] = useState<string>();
+   useEffect(() => {
+@@ -50,7 +52,7 @@ function Changes({ id }: { id: string }) {
+     return () => {
+       current = false;
+     };
+-  }, [id, reports]);
++  }, [id, reports, lifecycle]);
+   if (problem)
+     return (
+       <p class="error" role="alert">
+@@ -58,21 +60,23 @@ function Changes({ id }: { id: string }) {
+       </p>
+     );
+   if (!calls) return null;
+-  if (!calls.length && (session?.workers.value.size || session?.backgroundJobs.value.length)) return null;
+-  if (calls.length === 0) return <p class="muted">No worker activity yet. Use Run → Delegate to assign a task.</p>;
+-  const picked = combinedCall.value?.chief === id && calls.some((call) => call.toolCallId === combinedCall.value!.toolCallId) ? combinedCall.value.toolCallId : calls.at(-1)!.toolCallId;
++  const groups = calls;
++  if (!groups.length && (session?.workers.value.size || session?.backgroundJobs.value.length)) return null;
++  if (groups.length === 0) return <p class="muted">No worker activity yet. Use Run → Delegate to assign a task.</p>;
++  const picked = combinedCall.value?.chief === id && groups.some((call) => call.toolCallId === combinedCall.value!.toolCallId) ? combinedCall.value.toolCallId : groups.at(-1)!.toolCallId;
+   return (
+     <div class="combined">
+-      {calls.length > 1 && (
+-        <div class="combined-calls" role="group" aria-label="Delegate calls">
+-          {calls.map((call, n) => (
+-            <button type="button" class={call.toolCallId === picked ? "current" : undefined} aria-pressed={call.toolCallId === picked} onClick={() => (combinedCall.value = { chief: id, toolCallId: call.toolCallId })}>
+-              {`Call ${n + 1} (${call.workers} ${call.workers === 1 ? "worker" : "workers"})`}
+-            </button>
+-          ))}
+-        </div>
+-      )}
+-      <CombinedCall key={picked + ":" + reports} id={id} callId={picked} />
++      <label class="worker-group-picker">
++        <span>Worker groups</span>
++        <select value={picked} onChange={event => (combinedCall.value = { chief: id, toolCallId: event.currentTarget.value })}>
++          {groups.map((call, n) => (
++            <option key={call.toolCallId} value={call.toolCallId}>
++              {call.title ?? ("Assignment " + (n + 1))} · {call.progress ? "Running · " : ""}{call.workers ? call.reported + "/" + call.workers + " reported" : "No reports"}
++            </option>
++          )).reverse()}
++        </select>
++      </label>
++      <CombinedCall key={picked} id={id} callId={picked} progress={groups.find(g => g.toolCallId === picked)?.progress} />
+     </div>
+   );
+ }
+@@ -117,7 +121,7 @@ function ChiefVerdict({ id, loads }: { id: string; loads: number }) {
+   );
+ }
+ 
+-function CombinedCall({ id, callId }: { id: string; callId: string }) {
++function CombinedCall({ id, callId, progress }: { id: string; callId: string; progress?: string }) {
+   const [view, setView] = useState<CombinedView>();
+   const [loads, setLoads] = useState(0);
+   const [problem, setProblem] = useState<string>();
+@@ -144,7 +148,7 @@ function CombinedCall({ id, callId }: { id: string; callId: string }) {
+     return () => {
+       current = false;
+     };
+-  }, [id, callId, loads]);
++  }, [id, callId, loads, progress]);
+   const reload = () => setLoads((n) => n + 1);
+   const reviewFailed = (error: unknown) => {
+     setPreview(undefined);
+@@ -169,7 +173,7 @@ function CombinedCall({ id, callId }: { id: string; callId: string }) {
+     setPending(true);
+     try {
+       const done = (await post(path(id, `combined/${encodeURIComponent(callId)}/discard`), { workerId: worker.workerId, revision: worker.revision })) as { branchRemoved: boolean };
+-      setTold(`Discarded job ${worker.job}. Removed the worktree and ${done.branchRemoved ? "deleted" : "kept"} branch ${worker.worktree?.branch}.`);
++      setTold(`Discarded worker ${worker.job}. Removed the worktree and ${done.branchRemoved ? "deleted" : "kept"} branch ${worker.worktree?.branch}.`);
+       reload();
+     } catch (error) {
+       reviewFailed(error);
+@@ -178,7 +182,16 @@ function CombinedCall({ id, callId }: { id: string; callId: string }) {
+     }
+   };
+   if (!view) return problem ? <p class="error" role="alert">{problem}</p> : null;
+-  if (view.pending) return <p class="muted">Workers are still running. Changes will appear here when they finish.</p>;
++  if (view.pending) return <>
++    <p class="muted">Changes can be reviewed when the group finishes.</p>
++    {view.assignments?.map(a => <section class="combined-worker" key={a.job}>
++      <div class="combined-worker-head"><h3>{assignmentLabel(a.brief, a.job)}</h3>
++        <span class="state">{a.state === "running" ? "Running" : a.state === "waiting" ? "Waiting" : STATE_WORDS[a.state]}</span>
++      </div>
++      {a.brief && <details class="worker-disclosure"><summary>Assignment brief</summary><p class="worker-detail-text">{a.brief}</p></details>}
++      {a.report && <details class="worker-disclosure"><summary>Read report</summary><p class="worker-detail-text">{a.report}</p></details>}
++    </section>)}
++  </>;
+   if (preview)
+     return (
+       <AcceptPreview
+@@ -209,13 +222,14 @@ function CombinedCall({ id, callId }: { id: string; callId: string }) {
+         </p>
+       )}
+       {view.unstarted?.map((job) => (
+-        <p class="error combined-note" role="alert" key={job.job}>
+-          <strong>{`Job ${job.job} did not start. `}</strong>
++        <div class="error combined-note" key={job.job}>
++          <strong>{assignmentLabel(job.brief, job.job)} · Did not start</strong>{" "}
+           {job.problem}
++          {job.brief && <details class="worker-disclosure"><summary>Assignment brief</summary><span class="worker-detail-text">{job.brief}</span></details>}
+           {job.worktree && <> Check the remaining worktree at <code>{job.worktree}</code>.</>}
+-        </p>
++        </div>
+       ))}
+-      {!view.workers.length && !view.unstarted?.length && <p class="muted">No worker reports. Check the delegate result for details.</p>}
++      {!view.workers.length && !view.unstarted?.length && <p class="muted">{view.problem ?? "No worker reports. Check the delegate result for details."}</p>}
+       {view.conflicts.length > 0 && <Conflicts conflicts={view.conflicts} workers={view.workers} />}
+       {view.workers.map((worker) => (
+         <WorkerSection key={worker.workerId + (worker.revision ?? "")} pending={pending} worker={worker} accept={() => void accept(worker)} discard={() => void discard(worker)} />
+@@ -224,7 +238,7 @@ function CombinedCall({ id, callId }: { id: string; callId: string }) {
+   );
+ }
+ 
+-const jobOf = (workers: readonly CombinedWorker[], id: string) => `Job ${workers.find((w) => w.workerId === id)?.job ?? "?"}`;
++const workerNumber = (workers: readonly CombinedWorker[], id: string) => `Worker ${workers.find((w) => w.workerId === id)?.job ?? "?"}`;
+ 
+ function Conflicts({ conflicts, workers }: { conflicts: WorkerConflict[]; workers: CombinedWorker[] }) {
+   return (
+@@ -234,7 +248,7 @@ function Conflicts({ conflicts, workers }: { conflicts: WorkerConflict[]; worker
+         {conflicts.map((conflict) => (
+           <li data-path={conflict.path}>
+             <code>{conflict.path}</code>
+-            {`: ${jobOf(workers, conflict.workers[0])} and ${jobOf(workers, conflict.workers[1])} ${conflict.reason}`}
++            {`: ${workerNumber(workers, conflict.workers[0])} and ${workerNumber(workers, conflict.workers[1])} ${conflict.reason}`}
+             {conflict.lines && ` (${conflict.lines.map(({ a, b }) => range(a) === range(b) ? `${a[0] === a[1] ? "line" : "lines"} ${range(a)}` : `lines ${range(a)} and ${range(b)}`).join("; ")})`}
+           </li>
+         ))}
+@@ -258,17 +272,25 @@ function WorkerSection({ worker, accept, discard, pending }: { pending: boolean;
+   }, [asking]);
+   const line = worker.verdict && verificationLine(worker.verdict);
+   const open = worker.worktree?.exists === true && !!worker.revision;
+-  const brief = listed.value.find(e => e.id === worker.workerId)?.title;
++  const brief = worker.brief ?? listed.value.find(e => e.id === worker.workerId)?.title;
++  const label = assignmentLabel(brief, worker.job);
+   const files = [...worker.files].sort((a,b) => Number(b.conflict) - Number(a.conflict));
+   return (
+-    <section class={`combined-worker ${worker.state}`} data-worker={worker.workerId} aria-label={`Job ${worker.job}`}>
++    <section class={`combined-worker ${worker.state}`} data-worker={worker.workerId} aria-label={label}>
+       <div class="combined-worker-head">
+-        <h3>{`Job ${worker.job}`}</h3>
++        <h3>{label}</h3>
+         <span class="muted state">{STATE_WORDS[worker.state]}</span>
+         {files.length > 0 && <span class="muted">{files.length} {files.length === 1 ? "file" : "files"}</span>}
+       </div>
+-      {brief && <p class="review-brief">{brief}</p>}
+-      <p class={`combined-verdict ${line?.state ?? "none"}`}>{worker.access === "read" ? "Read-only: no changes." : !worker.verdict ? "Checks unavailable" : line ? `Its checks: ${line.words}` : "Its checks: none configured"}</p>
++      {brief && <details class="worker-disclosure">
++        <summary>Assignment brief</summary>
++        <p class="worker-detail-text">{brief}</p>
++      </details>}
++      <p class={`combined-verdict ${line?.state ?? "none"}`}>{worker.access === "read" ? "Read-only assignment" : !worker.verdict ? "Checks unavailable" : line ? `Its checks: ${line.words}` : "Its checks: none configured"}</p>
++      {worker.report && <details class="worker-disclosure">
++        <summary>{worker.state === "reported" ? "Read report" : "What happened"}</summary>
++        <p class="worker-detail-text">{worker.report}</p>
++      </details>}
+       <details class="review-details">
+         <summary>Model, cost{worker.worktree ? " and branch" : ""}</summary>
+         <code class="model">{worker.model}</code> <span class="muted cost">{worker.cost}</span>
+@@ -313,8 +335,8 @@ function WorkerSection({ worker, accept, discard, pending }: { pending: boolean;
+             event.preventDefault();
+             setAsking(false);
+           }
+-        }} aria-label={`Discard job ${worker.job}?`}>
+-          <p>{`Discard job ${worker.job}? This removes branch ${worker.worktree!.branch} and its worktree, including ignored files. This cannot be undone.`}</p>
++        }} aria-label={`Discard worker ${worker.job}?`}>
++          <p>{`Discard worker ${worker.job}? This removes branch ${worker.worktree!.branch} and its worktree, including ignored files. This cannot be undone.`}</p>
+           <button
+             type="button"
+             class="danger"
+@@ -356,14 +378,14 @@ function AcceptPreview({ id, callId, plan, cancel, done, failed }: { failed: (er
+     try {
+       const result = await post(path(id, `combined/${encodeURIComponent(callId)}/accept`), { planToken: plan.planToken });
+       const checks = result.checks === "started" ? " The chief's checks are running." : result.checks === "not run" ? " The chief's checks did not run. Verify the combined files before continuing." : "";
+-      done(`Job ${plan.job}: ${acceptedWords(countFiles(result.files))}.${checks}`);
++      done(`Worker ${plan.job}: ${acceptedWords(countFiles(result.files))}.${checks}`);
+     } catch (error) {
+       failed(error);
+     }
+   };
+   return (
+     <section class="accept-preview" aria-label="Accept preview">
+-      <h3 ref={heading} tabIndex={-1}>{`Accept job ${plan.job}`}</h3>
++      <h3 ref={heading} tabIndex={-1}>{`Accept changes from worker ${plan.job}`}</h3>
+       <p class="muted">{applying} of {plan.files.length} files ready to apply. Nothing is written until you confirm. Files in conflict are left as they are.</p>
+       {plan.files.map((file) => (
+         <div class={`changes-file planned ${file.result}`} data-path={file.path} data-result={file.result}>
+diff --git a/ui/state/combined.ts b/ui/state/combined.ts
+index 853c6df..682fbc0 100644
+--- a/ui/state/combined.ts
++++ b/ui/state/combined.ts
+@@ -76,7 +76,7 @@ export function countFiles(files: readonly RestoredFile[]): { applied: number; c
+ 
+ /** A worker's state as the Workers tab says it. */
+ export const STATE_WORDS: Record<"reported" | "stopped" | "cancelled" | "failed", string> = {
+-  reported: "reported",
++  reported: "Report ready",
+   stopped: "stopped at a limit",
+   cancelled: "cancelled",
+   failed: "ended without a full report",
+diff --git a/ui/state/worker-review.ts b/ui/state/worker-review.ts
+index aeeaf9f..d0e3ed7 100644
+--- a/ui/state/worker-review.ts
++++ b/ui/state/worker-review.ts
+@@ -23,7 +23,7 @@ export function reviewSummary({ workers, unstarted = [] }: Review): string {
+       if (file.conflict) conflicts.add(key);
+     }
+   }
+-  const parts = [`${reported} of ${jobs} reported`, `${paths.size} ${unavailable ? "visible " : ""}file${paths.size === 1 ? "" : "s"}`];
++  const parts = [`${reported} of ${jobs} workers reported`, `${paths.size} ${unavailable ? "visible " : ""}file${paths.size === 1 ? "" : "s"}`];
+   if (conflicts.size) parts.push(`${conflicts.size} in conflict`);
+   if (unavailable) parts.push("Some changes unavailable");
+   return parts.join(" · ");
+@@ -40,3 +40,13 @@ export function acceptedWords(counts: { applied: number; conflict: number; skipp
+   if (counts.applied) return `Accepted: ${parts.join(", ")}`;
+   return parts.length === 1 ? "Nothing to apply" : `Nothing applied. ${parts.slice(1).join(", ")}`;
+ }
++
++/** Use the assignment's own words, without asking another model to invent a title. */
++export function assignmentLabel(brief: string | undefined, number: number): string {
++  const first = brief?.trim().split(/\r?\n/, 1)[0]?.replace(/^#{1,6}\s+/, "").replace(/\s+/g, " ");
++  if (!first) return "Worker " + number;
++  if (first.length <= 100) return first;
++  const prefix = first.slice(0, 99);
++  const space = prefix.lastIndexOf(" ");
++  return (space >= 70 ? prefix.slice(0, space) : prefix) + "…";
++}
+diff --git a/ui/style.css b/ui/style.css
+index 3e15a95..cbc967c 100644
+--- a/ui/style.css
++++ b/ui/style.css
+@@ -1019,8 +1019,11 @@ p.not-verified button.link:hover { text-decoration: underline; background: none;
+ .delegate-workers .worker .worker-status { color: var(--muted); }
+ .delegate-workers .worker.running .worker-status { color: var(--accent); }
+ .delegate-workers .worker.cancelled .worker-status, .delegate-workers .worker.failed .worker-status { color: var(--warn, var(--muted)); }
+-.combined-calls { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-bottom: var(--s-3); }
+-.combined-calls button.current { font-weight: 600; }
++.worker-group-picker { display: grid; gap: var(--s-1); margin-bottom: var(--s-3); font-size: var(--text-sm); }
++.worker-group-picker > span { font-weight: 600; }
++.worker-group-picker select { min-width: 0; max-width: 100%; width: 100%; }
++.worker-disclosure { margin-block: var(--s-2); overflow-wrap: anywhere; }
++.worker-disclosure .worker-detail-text { white-space: pre-wrap; }
+ .combined-summary { font-size: var(--text-sm); font-weight: 600; margin: 0 0 var(--s-1); font-variant-numeric: tabular-nums; }
+ .combined-chief-verdict { margin: 0 0 var(--s-3); font-size: var(--text-sm); }
+ .combined-chief-verdict.verified, .combined-verdict.verified { color: var(--ok, var(--accent)); }
+@@ -1581,7 +1584,7 @@ button:is(.welcome-action,.changed-value):hover:not(:disabled) { color: var(--ac
+ .activity-history summary, .review-details { font-size: var(--text-sm); }
+ .combined-worker { border-color: var(--line); padding-top: var(--s-4); }
+ .combined-worker-head .state { color: var(--text); }
+-.review-brief { margin: var(--s-2) 0; line-height: 1.45; }
++.worker-detail-text { margin: var(--s-2) 0; line-height: 1.45; }
+ .review-details { margin-block-end: var(--s-2); }
+ .combined .combined-file { margin-block: var(--s-1); border: 0; }
+ .combined-file > summary { min-height: 2.2rem; padding: .25rem .5rem; align-items: center; flex-wrap: wrap; gap: .45rem; border-radius: var(--radius); }

@@ -1,0 +1,101 @@
+$ bun scripts/test-affected.ts
+test/context-size.test.ts
+test/copilot.test.ts
+test/cost-total.test.ts
+test/cost.test.ts
+test/model-switch.test.ts
+test/prompts.test.ts
+test/tool-budget.test.ts
+test/tool-result-costs.test.ts
+test/unknown-prices.test.ts
+bun test v1.4.5 (a7733435c)
+
+test\context-size.test.ts:
+(pass) screenshot encoding length cannot trigger context pressure [0.75ms]
+(pass) local tool metadata does not inflate context or hide the tool result [0.11ms]
+(pass) opaque reasoning and signatures are preserved on the wire but do not inflate local counts [0.40ms]
+(pass) image blocks on all three wires are weighted separately from text [0.22ms]
+(pass) protocol-shaped arguments, outputs and schemas stay literal [0.31ms]
+(pass) cache decisions recognise recorded wire providers and reset on model changes [8.06ms]
+
+test\copilot.test.ts:
+(pass) login shows the device code and address, waits for approval and confirms [875.38ms]
+(pass) the login is kept in the same credential store as the API key [1275.86ms]
+(pass) a second run lists models without logging in again [1407.44ms]
+(pass) models lists each chat model with the limits Copilot reports [1839.66ms]
+(pass) models lists what the picker hides, with each model's policy [1490.67ms]
+(pass) an expired short-lived token is renewed without asking the developer [2070.93ms]
+(pass) logout removes the Copilot credentials and leaves other providers alone [3068.80ms]
+(pass) logout when not logged in says so and succeeds [740.57ms]
+(pass) a denied login fails clearly and stores nothing [970.88ms]
+(pass) an account without Copilot fails at login and stores nothing [818.57ms]
+(pass) a login GitHub no longer accepts says to log in again [2108.64ms]
+
+test\cost-total.test.ts:
+(pass) a session on one provider still totals to one cost, with no other field [0.70ms]
+(pass) a session that switched provider totals each provider's costs apart instead of going unknown [3.69ms]
+(pass) a turn whose price is unknown keeps the total unknown, but the known part is still shown [0.33ms]
+(pass) totals across sessions take each part of a switched session into its own provider's total [0.75ms]
+(pass) a turn with no price names the provider and model it has no price for, so a view can say why [7.60ms]
+(pass) mai-code-2 uses GitHub's published rates on either side of the promotion cutoff [1.06ms]
+(pass) mai-code-2-flash uses GitHub's published rates on either side of the promotion cutoff [0.12ms]
+(pass) Copilot's included gpt-4.1 is priced at nothing, not unknown [0.17ms]
+
+test\cost.test.ts:
+(pass) each turn prints its tokens, its cost in dollars, the session total and the context share [2120.44ms]
+(pass) usage is written to the session record with the price applied, so cost can be recomputed from it [1961.61ms]
+(pass) a price changed in the Quartermaster home folder changes the printed cost [1698.72ms]
+(pass) a model missing from the price table prints its tokens and says the price is unknown [1346.94ms]
+(pass) a response with no usage is counted locally and every figure from it is marked [1305.36ms]
+(pass) a turn whose request failed prints no made-up tokens and adds nothing to the session total [1439.15ms]
+
+test\model-switch.test.ts:
+(pass) a switch to another provider's model sends the next request there, on its wire, and the record explains every request [417.53ms]
+(pass) a Copilot long-context switch sends the catalog tier header through Pi [150.09ms]
+(pass) a switch on the same provider changes the model and the thinking level, and back again [119.57ms]
+(pass) a switch is refused while a turn runs, and for a thinking level or context window the model does not offer; nothing is recorded [130.68ms]
+(pass) the context windows offered come from the model's own data, never past what the provider enforces [12.10ms]
+(pass) a Copilot model's own listing decides images and reasoning, over Pi's table [11.58ms]
+
+test\prompts.test.ts:
+(pass) with no prompt files, the first request is as before apart from the environment facts [1525.45ms]
+(pass) a user prompt file replaces the built-in, a project one replaces the user's, and each source is recorded [1397.35ms]
+(pass) a project SYSTEM.md replaces the user's [1314.20ms]
+(pass) APPEND_SYSTEM.md, the user's and then the project's, is added to the end of the system prompt [1342.33ms]
+(pass) placeholders are filled, the git branch is read from the repository, and an unknown one is left and warned about [1828.28ms]
+(pass) outside a repository the git branch is empty, and a line whose placeholders are all empty is left out [1409.81ms]
+(pass) AGENTS.md files go into the prompt in order, user first then root-most folder down, each headed by its path; CLAUDE.md only where there is no AGENTS.md [1406.40ms]
+(pass) editing prompt files during a running session changes none of its requests, its Handoff included [1416.59ms]
+(pass) a continued session sends its recorded system fragments and tool descriptions, whatever the prompt files say now [2528.65ms]
+(pass) a rule-built Handoff follows HANDOFF-RULES.md, and records the template it was built from [1262.43ms]
+(pass) a record from before prompt files still reads: its Handoff names the instruction's version, and its requests verify [1990.68ms]
+
+test\tool-budget.test.ts:
+(pass) the default Resident Tools' definitions stay within their budget [46.21ms]
+(pass) in a TypeScript folder the Resident Tools, the code tools with them, stay within their budget [47.06ms]
+(pass) the default tool interface's definitions measure 5,500 characters [51.38ms]
+(pass) the short tool interface's definitions measure 4,893 characters [42.08ms]
+(pass) the file tool interface's definitions measure 5,295 characters [46.53ms]
+(pass) built-in desktop prompt stays under 100 o200k tokens with project rules and searchable memory [51.48ms]
+
+test\tool-result-costs.test.ts:
+(pass) each tool result's cost is what the requests after it carried: its text, then its mask line once a batch masked it [1602.89ms]
+(pass) a failed request and its retry each count as carrying the results before them [1415.01ms]
+(pass) a call through the lookup is named by the tool it used, and tools are ranked by their summed cost [443.70ms]
+(pass) the API lists every request with uncached input, cache reads and writes as reported, null for none, and serves the tool result costs [2110.93ms]
+(pass) the profiler distinguishes identical reads from changed files and different slices [1317.56ms]
+
+test\unknown-prices.test.ts:
+(pass) the words: unknown turns counted, a total with what it leaves out, nothing known is 'unknown' [0.23ms]
+(pass) qm run: an unknown turn reads 'unknown', and the session total says what it leaves out [0.35ms]
+(pass) qm cost and qm sessions: each turn's cell and the session's total [0.56ms]
+(pass) totals over sessions say beside them which turns they leave out [0.24ms]
+(pass) the Session Tree's totals (qm cost --tree, the Usage tab) count a worker's unknown turns [1.05ms]
+(pass) the reprice view: the session's own cost of an unknown turn is unknown [0.38ms]
+(pass) eval: a trial's and a run's cost say what they leave out [0.31ms]
+(pass) the app: an Exchange's and the live view's usage line, a session's head and the Usage tab's total [0.88ms]
+
+ 67 pass
+ 0 fail
+ 430 expect() calls
+Ran 67 tests across 9 files. [53.21s]

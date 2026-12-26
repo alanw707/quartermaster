@@ -1,0 +1,67 @@
+$ bun scripts/test-affected.ts
+test/eval-run.test.ts
+test/prompts.test.ts
+test/result-search.test.ts
+test/tool-budget.test.ts
+test/ui-sidebar.test.ts
+test/version.test.ts
+bun test v1.4.5 (a7733435c)
+
+test\eval-run.test.ts:
+(pass) a two-task suite: the fixed file is completed, the claimed-but-failing one a false claim; run.json says it all [6817.33ms]
+(pass) a check passing at the revision that fails after the session is a regression; --keep keeps the worktree; trials repeat [5422.29ms]
+(pass) a session past its time limit is a timeout; a revision not in the repository is an error, and the run goes on [5083.23ms]
+(pass) a paid run prints an estimate from earlier runs and asks: no runs nothing, --yes does not ask [8525.83ms]
+(pass) only a provider on this machine is free [393.77ms]
+(pass) qm eval run from the command line: the suite runs, each trial's line is printed, run.json is written [6679.85ms]
+
+test\prompts.test.ts:
+(pass) with no prompt files, the first request is as before apart from the environment facts [1165.76ms]
+(pass) a user prompt file replaces the built-in, a project one replaces the user's, and each source is recorded [1343.87ms]
+(pass) a project SYSTEM.md replaces the user's [1141.45ms]
+(pass) APPEND_SYSTEM.md, the user's and then the project's, is added to the end of the system prompt [1123.19ms]
+(pass) placeholders are filled, the git branch is read from the repository, and an unknown one is left and warned about [1478.63ms]
+(pass) outside a repository the git branch is empty, and a line whose placeholders are all empty is left out [1140.86ms]
+(pass) AGENTS.md files go into the prompt in order, user first then root-most folder down, each headed by its path; CLAUDE.md only where there is no AGENTS.md [1138.01ms]
+(pass) editing prompt files during a running session changes none of its requests, its Handoff included [1085.82ms]
+(pass) a continued session sends its recorded system prompt and tool descriptions, whatever the prompt files say now [1699.16ms]
+(pass) a rule-built Handoff follows HANDOFF-RULES.md, and records the template it was built from [1401.20ms]
+(pass) a record from before prompt files still reads: its Handoff names the instruction's version, and its requests verify [1950.13ms]
+
+test\result-search.test.ts:
+(pass) found by its full hash, a prefix of 8 or more, or the path it was stored at, upper case and slashes as given [22.66ms]
+(pass) neither pattern nor lines: what the output is, and its first lines [9.03ms]
+(pass) a pattern: the matching lines, numbered, at most MAX_MATCHES, and a count of the rest [11.55ms]
+(pass) a line range: those lines numbered; past the end, the rest; under the cap, where it stopped [12.64ms]
+(pass) refused, saying what to do: an unknown hash, a short one, an ambiguous prefix, a bad regex, a bad range [14.25ms]
+(pass) scoped to the session's own outputs: a path elsewhere is refused, another session's hash is not found [14.72ms]
+(pass) a result_search result, stored in its turn, can itself be searched [17.41ms]
+(pass) each stored result is a row: its call, its tool, its hash, characters and lines; text put without a call is not indexed [13.89ms]
+(pass) a deleted index is rebuilt from the record and the folder [15.95ms]
+(pass) a damaged index does not stop the store or the tool: it is rebuilt, and without one the files serve [30.49ms]
+(pass) a real session with tools.result_search on: a shortened read is searched by its hash, unasked; it is kept when continued, and deleted with the session [2285.58ms]
+(pass) a session started with result_search off does not get it when continued with it on [1674.57ms]
+(pass) a store that is never closed leaves its folder free to remove: the index is open only while it is used [8.51ms]
+
+test\tool-budget.test.ts:
+(pass) the default Resident Tools' definitions stay within their budget [38.18ms]
+(pass) in a TypeScript folder the Resident Tools, the code tools with them, stay within their budget [33.62ms]
+(pass) the default tool interface's definitions measure 5,500 characters [35.96ms]
+(pass) the short tool interface's definitions measure 4,893 characters [33.02ms]
+(pass) the file tool interface's definitions measure 5,295 characters [44.16ms]
+(pass) built-in desktop prompt stays under 100 o200k tokens with project rules and searchable memory [46.12ms]
+
+test\ui-sidebar.test.ts:
+(pass) with many sessions only they scroll: the update banner, Settings and the version stay in view [2777.91ms]
+(pass) a collapsed folder stays collapsed when a newer session moves its group to the top [3865.89ms]
+(pass) waiting to restart, the banner and its Cancel stay even when a later check cannot reach the new version's tarball [1810.20ms]
+(pass) an ended session is deleted from its item: Delete, then Delete? Yes; No keeps it; a live session stops and moves to Trash after confirmation [5965.84ms]
+(pass) a session's row is titled by its first message, with its model and its start in local time; until then, by its model [3282.34ms]
+
+test\version.test.ts:
+(pass) qm --version prints the version and the commit it was built from [495.92ms]
+
+ 42 pass
+ 0 fail
+ 276 expect() calls
+Ran 42 tests across 6 files. [71.74s]

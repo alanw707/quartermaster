@@ -1,0 +1,14 @@
+bun test v1.4.5 (a7733435c)
+
+test\eval-run.test.ts:
+(pass) an explicit recovery prompt gets one correction turn after a required regression [5854.21ms]
+
+test\tool-interface.test.ts:
+(pass) tools.interface takes default, short, file or compact, and refuses anything else [1222.63ms]
+(pass) compact selectors require normal edit approval, with actual old text in the question [1651.38ms]
+
+ 3 pass
+ 15 filtered out
+ 0 fail
+ 10 expect() calls
+Ran 3 tests across 2 files. [9.26s]

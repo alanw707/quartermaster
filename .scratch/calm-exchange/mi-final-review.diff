@@ -1,0 +1,871 @@
+diff --git a/.quartermaster/workflows/memory-integrity.md b/.quartermaster/workflows/memory-integrity.md
+new file mode 100644
+index 0000000..8b182a7
+--- /dev/null
++++ b/.quartermaster/workflows/memory-integrity.md
+@@ -0,0 +1,20 @@
++---
++description: Plan, implement and challenge changes to memory and Handoff integrity
++---
++Use disposable homes and project fixtures. Keep personal memories and existing session records untouched.
++
++## plan
++gate: approval
++
++Read docs/memory-integrity.md. Trace the proposed change from its writer to the next session's actual prompt. Record the trust boundary, compatibility impact and a falsifiable test for every new behavior. Submit the plan for review.
++
++## implement
++checks: typecheck
++
++Implement the approved change. Cover automatic injection and explicit inspection separately. Exercise both model and rule-built Handoffs when changing carry-over. Show a regression test that distinguishes old from new behavior.
++
++## challenge
++checks: typecheck
++gate: approval
++
++Try to bypass the policy with stale files, conflicting notes, copied metadata and replay. Run bun run test:affected and the targeted integration tests. Report results, unresolved risks and rollback instructions. Keep hypotheses separate from verified results in the Handoff.
+diff --git a/docs/adr/0015-memory-is-files-the-index-is-derived-retrieval-is-recorded.md b/docs/adr/0015-memory-is-files-the-index-is-derived-retrieval-is-recorded.md
+index c284df8..032b310 100644
+--- a/docs/adr/0015-memory-is-files-the-index-is-derived-retrieval-is-recorded.md
++++ b/docs/adr/0015-memory-is-files-the-index-is-derived-retrieval-is-recorded.md
+@@ -38,3 +38,7 @@ Handoffs are searchable but never recalled automatically.
+ ## Amendment (2026-12-11, milestone thirteen)
+ 
+ Memory gains provenance; see ADR-0027. The frontmatter adds `source` (session ids; an older `fromSession` is read as one), `approved`, `verified`, `files` (path to hash), `conflict` and `retired`. A retired memory leaves the index, recall and search as a superseded one does, and stays on disk. The `{{memory}}` lines and recall notes mark a memory "unapproved", "may be stale" or "in conflict", and the recorded refs carry the marks (`marks`). Recall is still deterministic for the same files, message and day: a mark depends also on the day and on the hashes of the files a memory names, both of which the record shows through the marks.
++
++## Optional local verification
++
++[Memory Integrity](../memory-integrity.md) is a personal policy. Only the user's setting can enable or disable it. When enabled, local verification receipts under the Quartermaster home restrict automatic injection; the receipt stores a hash, not the memory text. Losing the receipt requires another Verify. An earlier approval, agent-supplied dates or high retrieval strength cannot replace it. Explicit inspection remains available with warnings, and retrospective proposals stay pending. The recorded prompt and retrieval events, not today's receipt, remain the source for replay.
+diff --git a/docs/memory-integrity.md b/docs/memory-integrity.md
+new file mode 100644
+index 0000000..eb2122a
+--- /dev/null
++++ b/docs/memory-integrity.md
+@@ -0,0 +1,20 @@
++# Memory Integrity: feature plan and operating guide
++
++A remembered conclusion is a lead, not authority. A developer can confirm a useful note; that does not make it true forever. Current files, check results and explicit instructions take precedence.
++
++## Using it
++
++In General settings search **Memory Integrity** and enable it in your user file (`memory.integrity`). It is off by default for compatibility. Open Memory, inspect the source and referenced files, then use **Verify** on notes you want eligible for automatic use. **Approve** alone is not verification. Edit the expiry date for temporary advice. Start a fresh session to rebuild its system prompt. Disable the setting to return to warning-only recall. No migration is needed.
++
++Run `/workflow memory-integrity` in a new session in this repository to plan a change, implement it and challenge it. The project workflow uses the configured typecheck and developer gates; the affected suite is an explicit review step.
++
++## Design and acceptance criteria
++
++1. **Control writes.** [Retrospectives](../extensions/retro/index.ts) can submit [proposals](../src/proposals.ts). With integrity enabled, leave auto-apply proposals for review. A local Verify action binds the exact saved file to its path in the user's Quartermaster home. A copied `verified` date, a pin or an accepted proposal alone cannot grant this status. Verify rejects changes since the displayed version. No note body is copied into the receipt.
++2. **Control automatic reads.** [Memory files](../src/memory/files.ts) remain authoritative; [the index](../src/memory/index.ts) already scopes user and project entries and excludes expired, retired and superseded files. Apply the same policy to startup descriptions, pinned bodies and [message recall](../src/memory/session.ts). Require a matching local receipt, current file bytes, approval, verification, no unresolved conflict and no [staleness](../src/memory/provenance.ts) (over 30 days or changed evidence). Unavailable checks withhold the note. Manual search and get retain warnings; the Memory view explains exclusions. Never delete files because of age.
++3. **Preserve uncertainty across sessions.** [Model drafting and rule fallback](../src/handoff.ts) share the six-section contract. Ask for evidence and unresolved hypotheses separately. The fallback must not take a recall note as the goal or certify the assistant's reply. Keep original and developer-edited starts distinct, preserve prompt overrides and treat retrieved Handoffs as historical context, not verification.
++4. **Challenge the result.** Use synthetic records and fake-provider requests. Try forged dates, pinning, same-size edits, expired and conflicting memories, changed source files, custom templates and context overflow. Check that record replay still reproduces prior requests.
++
++## Boundaries
++
++This is a local review policy, not authentication. Someone able to write the user home can also change the setting or receipts. Existing prompts, prior conversation and edited Handoffs are not retroactively scrubbed. A review cannot prove an assertion or detect all semantic contradictions. Branch-specific scope, inferred confidence scores, automatic category-specific expiry and full revision history are follow-ups; use project notes, explicit expiry, source links and supersession today.
+diff --git a/extensions/retro/index.ts b/extensions/retro/index.ts
+index 037c11d..d1435a5 100644
+--- a/extensions/retro/index.ts
++++ b/extensions/retro/index.ts
+@@ -65,7 +65,11 @@ export default function retro(qm: ExtensionApi): void {
+   };
+ 
+   /** The message of nearest memories, sent before the retrospective's instruction. */
+-  const sendNearest = () => qm.sendMessage(nearestMemories(cwd, qm.record.events()), { deliverAs: "nextTurn" });
++  const sendNearest = () => {
++    // This list includes even expired removal candidates. Never bypass the
++    // automatic recall policy; explicit tool reads still include warnings.
++    if (!qm.settings.memory.integrity) qm.sendMessage(nearestMemories(cwd, qm.record.events()), { deliverAs: "nextTurn" });
++  };
+ 
+   qm.registerCommand("retro", {
+     description: "Look back on the session: propose what to remember and what to change",
+diff --git a/prompts/HANDOFF-RULES.md b/prompts/HANDOFF-RULES.md
+index 2d47c76..fed8775 100644
+--- a/prompts/HANDOFF-RULES.md
++++ b/prompts/HANDOFF-RULES.md
+@@ -2,11 +2,13 @@
+ {{goal}}
+ 
+ ## Done so far
++Last assistant report (unverified; recheck before relying on it):
+ {{doneSoFar}}
+ 
+ ## Decisions made
+ 
+ ## Files involved
++Successful write or edit calls (not proof of correctness):
+ {{files}}
+ 
+ ## Next steps
+diff --git a/prompts/HANDOFF.md b/prompts/HANDOFF.md
+index aca7b69..b9a5439 100644
+--- a/prompts/HANDOFF.md
++++ b/prompts/HANDOFF.md
+@@ -8,10 +8,10 @@ Use exactly these sections, in this order, each as a level-two Markdown heading:
+ What the work is for and what done looks like.
+ 
+ ## Done so far
+-What has been done and found, with enough detail not to redo it.
++Separate observed results from reports. Cite the check, file or artifact for consequential claims. A memory or earlier Handoff is a lead, not verification. Prefer current evidence and put untested explanations under Open questions.
+ 
+ ## Decisions made
+-Each decision taken and why, so it is not reopened.
++Distinguish developer decisions from suggestions. Record why and what new evidence would change them.
+ 
+ ## Files involved
+ Each file read, written or edited that matters, with a word on its part in the work.
+@@ -20,6 +20,6 @@ Each file read, written or edited that matters, with a word on its part in the w
+ What to do next, in order.
+ 
+ ## Open questions
+-What is still unknown or waiting on the developer.
++Label hypotheses, contradictions and outstanding approvals. Give the next check that could disprove each hypothesis.
+ 
+ Write "None." under a section with nothing in it. Link to existing specs, diffs, issues and artifacts instead of copying them. Flag facts that may have changed (such as branch, PR, and check status) and say what to recheck. Name a relevant skill under Next steps only when it clearly helps. Omit secrets and sensitive personal information. Be concise: the Handoff is the whole of what the next session starts from.
+diff --git a/prompts/tools/memory_get.md b/prompts/tools/memory_get.md
+index 34d5820..188a0e1 100644
+--- a/prompts/tools/memory_get.md
++++ b/prompts/tools/memory_get.md
+@@ -1 +1,2 @@
+ Read one memory whole, or a Handoff found with memory_search, by its id as the memory index, a recall note or memory_search gives it.
++Treat earlier reports as leads, not proof. Prefer current evidence.
+diff --git a/prompts/tools/memory_search.md b/prompts/tools/memory_search.md
+index bae3b0a..7f12fbe 100644
+--- a/prompts/tools/memory_search.md
++++ b/prompts/tools/memory_search.md
+@@ -1 +1,2 @@
+ Search memory: lasting facts kept from earlier sessions, the user's and the project's. Returns the best matches, one line each: id, type, description and score. With kind "handoff", searches the Handoffs of earlier sessions in this folder instead. Read a match whole with memory_get.
++Treat earlier reports as leads, not proof. Prefer current evidence.
+diff --git a/prompts/tools/short/memory_get.md b/prompts/tools/short/memory_get.md
+index 6043ab7..65fa032 100644
+--- a/prompts/tools/short/memory_get.md
++++ b/prompts/tools/short/memory_get.md
+@@ -1 +1,2 @@
+ Read one memory or Handoff whole, by its id.
++Treat earlier reports as leads, not proof. Prefer current evidence.
+diff --git a/prompts/tools/short/memory_search.md b/prompts/tools/short/memory_search.md
+index 134a7f2..9376174 100644
+--- a/prompts/tools/short/memory_search.md
++++ b/prompts/tools/short/memory_search.md
+@@ -1 +1,2 @@
+ Search memory (facts kept from earlier sessions), or with kind "handoff" earlier Handoffs. Read a match with memory_get.
++Treat earlier reports as leads, not proof. Prefer current evidence.
+diff --git a/src/handoff.ts b/src/handoff.ts
+index 13f83e8..83d1e37 100644
+--- a/src/handoff.ts
++++ b/src/handoff.ts
+@@ -205,8 +205,8 @@ export function ruleBuiltHandoff(events: readonly SessionEvent[], template = nor
+   for (const event of events) {
+     if (event.type === "user_message") {
+       drafting = isHandoffRequest(event);
+-      if (!drafting && goal === undefined) {
+-        const text = contentText(event.message);
++      if (!drafting && goal === undefined && event.by !== "memory" && (event.by !== "quartermaster" || event.notice === "workflow")) {
++        const text = event.notice === "workflow" && typeof event.typed === "string" ? event.typed : contentText(event.message);
+         // A session started from a Handoff: its first message is that Handoff, whose Goal carries on.
+         goal = startedFrom && text === String(startedFrom.text).trim() ? (sectionOf(text, "Goal") ?? text) : text;
+       }
+diff --git a/src/memory/edit.ts b/src/memory/edit.ts
+index a2987c0..6380d9b 100644
+--- a/src/memory/edit.ts
++++ b/src/memory/edit.ts
+@@ -3,6 +3,8 @@ import { basename, dirname, join } from "node:path";
+ import { qmHome } from "../paths.ts";
+ import { filesField, localDay, memoryFilesIn, memoryId, MEMORY_TYPES, parseMemory, projectMemoryDir, userMemoryDir, type Memory, type MemoryLayer, type MemoryType } from "./files.ts";
+ import { MemoryIndex, type Match, type MemoryUse } from "./index.ts";
++import { recordVerification } from "./integrity.ts";
++import { sha256 } from "../requests.ts";
+ import { rehashed } from "./provenance.ts";
+ 
+ /**
+@@ -124,9 +126,11 @@ export function approveMemory(layer: MemoryLayer, id: string, cwd: string | unde
+ }
+ 
+ /** The developer confirms a memory still holds: approved, verified today, its files' hashes as they are now, and any conflict cleared. */
+-export function verifyMemory(layer: MemoryLayer, id: string, cwd: string | undefined, now = new Date()): Memory {
++export function verifyMemory(layer: MemoryLayer, id: string, cwd: string | undefined, now = new Date(), expectedHash?: string): Memory {
+   const memory = readMemory(layer, id, cwd);
+-  writeMemoryFile(memory.path, confirmed(memory, localDay(now)), rawFields(memory.path));
++  if (expectedHash !== undefined && expectedHash !== memory.hash) throw new MemoryEditError("Memory changed. Reload and review it before verifying.", 409);
++  const hash = writeMemoryFile(memory.path, confirmed(memory, localDay(now)), rawFields(memory.path));
++  if (expectedHash !== undefined) recordVerification(memory.path, hash);
+   return refreshed(layer, id, cwd);
+ }
+ 
+@@ -235,11 +239,13 @@ export function memoryFileText(memory: Omit<Memory, "id" | "path" | "layer" | "h
+ }
+ 
+ /** Through a temporary file and a rename, so the index never reads half a file. */
+-function writeMemoryFile(path: string, memory: Omit<Memory, "id" | "path" | "layer" | "hash">, extra: Record<string, unknown>): void {
++function writeMemoryFile(path: string, memory: Omit<Memory, "id" | "path" | "layer" | "hash">, extra: Record<string, unknown>): string {
+   mkdirSync(dirname(path), { recursive: true });
+   const temporary = `${path}.${process.pid}.tmp`;
+-  writeFileSync(temporary, memoryFileText(memory, extra));
++  const text = memoryFileText(memory, extra);
++  writeFileSync(temporary, text);
+   renameSync(temporary, path);
++  return sha256(text);
+ }
+ 
+ /** Bring the index up to date with the files, then read the memory back. */
+diff --git a/src/memory/integrity.ts b/src/memory/integrity.ts
+new file mode 100644
+index 0000000..6f986f2
+--- /dev/null
++++ b/src/memory/integrity.ts
+@@ -0,0 +1,38 @@
++import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
++import { dirname, join } from "node:path";
++import { qmHome } from "../paths.ts";
++import { sha256 } from "../requests.ts";
++import { localDay, type Memory } from "./files.ts";
++import { fileKey, marksOf, type MemoryFlags } from "./provenance.ts";
++
++// Project Markdown cannot attest to its own verification. One local receipt per
++// path; never persist a second copy of the note or its referenced files.
++function receipt(path: string, home: string) {
++  return join(home, "memory-integrity", sha256(fileKey(path)).slice("sha256:".length) + ".sha256");
++}
++
++export function recordVerification(path: string, hash: string, home = qmHome()) {
++  const target = receipt(path, home);
++  mkdirSync(dirname(target), { recursive: true });
++  const tmp = `${target}.${process.pid}.tmp`;
++  writeFileSync(tmp, hash + "\n");
++  renameSync(tmp, target);
++}
++
++type Note = Pick<Memory, "path" | "hash" | "verified" | "files" | "expires" | "supersededBy" | "retired">;
++
++/** Reasons to withhold this revision from automatic use. Explicit reads remain possible. */
++export function integrityIssues(note: Note, flags: MemoryFlags | undefined, now: Date, home = qmHome()): string[] {
++  if (!flags) return ["provenance unavailable"];
++  const issues = marksOf(flags);
++  if (note.retired) issues.push("retired");
++  if (note.supersededBy) issues.push("superseded");
++  if (note.expires && note.expires < localDay(now)) issues.push("expired");
++  if (note.files.some(f => !f.hash)) issues.push("missing file evidence");
++  let verified = false;
++  try {
++    verified = !!note.verified && note.verified <= localDay(now) && readFileSync(receipt(note.path, home), "utf8").trim() === note.hash;
++  } catch { /* Missing or unreadable evidence never grants trust. */ }
++  if (!verified) issues.push("needs local verification");
++  return issues;
++}
+diff --git a/src/memory/session.ts b/src/memory/session.ts
+index 0f005ad..88f7424 100644
+--- a/src/memory/session.ts
++++ b/src/memory/session.ts
+@@ -3,7 +3,8 @@ import { sha256 } from "../requests.ts";
+ import type { SessionEvent } from "../record.ts";
+ import { qmHome } from "../paths.ts";
+ import { MemoryIndex, type IndexedDoc, type Match, type MemoryKind } from "./index.ts";
+-import { hashFiles, marksOf, memoryFlags, type MemoryFlags } from "./provenance.ts";
++import { integrityIssues } from "./integrity.ts";
++import { hashFiles, marksOf, memoryFlags, staleReasons, type MemoryFlags } from "./provenance.ts";
+ 
+ /**
+  * What a session knows of memory (ADR-0015), every piece recorded:
+@@ -106,9 +107,8 @@ export function recallText(matches: readonly Match[], flags?: FlagsByPath): stri
+   return `Memories that may bear on the next message (read one whole with memory_get):\n${lines.join("\n")}`;
+ }
+ 
+-// Recall is on the message path. Check only the selected descriptions against
+-// their source bytes. Explicit search refreshes the folders for new decisions.
+-function stillCurrent(match: Match): boolean {
++// Compare the bytes of a selected note even if the file metadata is unchanged.
++function stillCurrent(match: IndexedDoc): boolean {
+   try {
+     return sha256(readFileSync(match.path, "utf8")) === match.hash;
+   } catch {
+@@ -121,6 +121,7 @@ export type SessionMemoryOptions = {
+   /** The Quartermaster home holding the memory folder, the sessions and the index. Defaults to `qmHome()`. */
+   home?: string;
+   /** `memory.recall` and `memory.recallCount`. */
++  integrity?: boolean;
+   recall: boolean;
+   recallCount: number;
+   /** A continued session's record: what it has seen is read from it. */
+@@ -142,12 +143,14 @@ export class SessionMemory {
+   /** Warning lines (unreadable memory files, an index that could not be opened), for a client to show once. */
+   readonly notices: string[] = [];
+ 
++  private readonly integrity: boolean;
+   private readonly recallEnabled: boolean;
+   private readonly recallCount: number;
+ 
+   constructor(options: SessionMemoryOptions) {
+     // `earlier` is scanned once to reconstruct seen memory IDs. Do not retain the
+     // full session record: restored records can be hundreds of megabytes.
++    this.integrity = options.integrity === true;
+     this.recallEnabled = options.recall;
+     this.recallCount = options.recallCount;
+     this.cwd = options.cwd;
+@@ -178,8 +181,32 @@ export class SessionMemory {
+   /** Select startup memory without marking anything seen; the system prompt may omit it. */
+   selectStartup(now?: Date, pinsOnly = false): { text: string; recorded: StartMemory } {
+     if (!this.usable) return memoryPromptText([]);
+-    const docs = this.withIndex((index) => index.listed(this.cwd, now));
+-    return memoryPromptText(pinsOnly ? docs.filter(doc => doc.pinned) : docs, this.flags(docs, now));
++    return this.withIndex(index => {
++      const docs = index.listed(this.cwd, now);
++      const candidates = pinsOnly ? docs.filter(doc => doc.pinned) : docs;
++      if (this.integrity) return memoryPromptText(this.trusted(candidates, index, now));
++      return memoryPromptText(candidates, this.flags(docs, now));
++    });
++  }
++
++  private trusted<T extends IndexedDoc>(docs: T[], index: MemoryIndex, now = new Date(), limit = Infinity): T[] {
++    if (!docs.length) return [];
++    const accepted: T[] = [];
++    // Reject unreviewed notes before doing any I/O on the files they name.
++    const sources = index.conflictSources(this.cwd, now);
++    const memories = docs.filter((doc): doc is T & { layer: "user" | "project" } => doc.kind === "memory" && !!doc.layer);
++    const flags = memoryFlags(memories, new Map(), now, sources);
++    for (const doc of memories) {
++      if (integrityIssues(doc, flags.get(doc.path), now, this.home).length || !stillCurrent(doc)) continue;
++      if (doc.files.length && staleReasons(doc, hashFiles([doc]), now).length) continue;
++      accepted.push(doc);
++      if (accepted.length === limit) break;
++    }
++    return accepted;
++  }
++
++  private warnings(doc: IndexedDoc, flags: MemoryFlags | undefined, now: Date): string[] {
++    return this.integrity ? integrityIssues(doc, flags, now, this.home) : marksOf(flags);
+   }
+ 
+   /** Only bodies included in the recorded system prompt count as seen at startup. */
+@@ -204,13 +231,15 @@ export class SessionMemory {
+   recall(text: string, now?: Date): Recall | undefined {
+     if (!this.usable || !this.recallEnabled || this.recallCount < 1) return undefined;
+     return this.withIndex((index) => {
+-      const matches = index.search(text, { cwd: this.cwd, kind: "memory", limit: 50, now })
+-        // Eligibility is relevance alone; strength only orders what is eligible.
+-        .filter((match) => match.relevance >= RECALL_THRESHOLD && !this.seen.has(match.id))
+-        .slice(0, this.recallCount)
+-        .filter(stillCurrent);
++      if (this.integrity) index.refresh(this.cwd, { filesOnly: true });
++      const candidates = index.search(text, { cwd: this.cwd, kind: "memory", limit: this.integrity ? 100 : 50, now })
++        .filter((match) => match.relevance >= RECALL_THRESHOLD && !this.seen.has(match.id));
++      if (!candidates.length) return undefined;
++      // Apply policy before the result limit: a strong but rejected note must not
++      // displace a lower-ranked verified one. Keep default-mode work bounded.
++      const matches = this.integrity ? this.trusted(candidates, index, now, this.recallCount) : candidates.slice(0, this.recallCount).filter(stillCurrent);
++      const flags = this.integrity ? undefined : this.flags(matches, now, index);
+       if (!matches.length) return undefined;
+-      const flags = this.flags(matches, now, index);
+       for (const match of matches) this.seen.add(match.id);
+       return { text: recallText(matches, flags), memories: matches.map((match) => ref(match, flags)) };
+     });
+@@ -233,8 +262,11 @@ export class SessionMemory {
+       const now = new Date();
+       const matches = index.search(query, { cwd: this.cwd, kind, limit: 10, now });
+       if (kind === "handoff" || !matches.length) return matches;
+-      const flags = flagsOf(matches, now, index.conflictSources(this.cwd, now));
+-      return matches.map((match) => ({ ...match, ...ref(match, flags) }));
++      const flags = this.flags(matches, now, index);
++      return matches.map(match => {
++        const marks = this.warnings(match, flags?.get(match.path), now);
++        return marks.length ? { ...match, marks } : match;
++      });
+     });
+   }
+ 
+@@ -246,8 +278,8 @@ export class SessionMemory {
+       const now = new Date();
+       const found = index.get(id, this.cwd, now);
+       if (!found || "gone" in found || found.doc.kind === "handoff") return found;
+-      const flags = flagsOf([found.doc], now, index.conflictSources(this.cwd, now));
+-      const marks = marksOf(flags.get(found.doc.path));
++      const flags = this.flags([found.doc], now, index);
++      const marks = this.warnings(found.doc, flags?.get(found.doc.path), now);
+       this.seen.add(found.doc.id);
+       return marks.length ? { ...found, marks } : found;
+     });
+diff --git a/src/runner.ts b/src/runner.ts
+index 57ab385..153e20e 100644
+--- a/src/runner.ts
++++ b/src/runner.ts
+@@ -2021,7 +2021,7 @@ export class Session {
+ 
+   /**
+    * Record an extension's Improvement Proposals (ticket 10), each as an `improvement_proposal`
+-   * `by` it, numbered `p1`, `p2`, ... in the session. With `retro.autoApply`, each is accepted at
++   * `by` it, numbered `p1`, `p2`, ... in the session. With `retro.autoApply` and integrity off, each is accepted at
+    * once: its file written and a `proposal_decision` `by: "autoApply"` recorded; one that cannot be
+    * applied is left waiting, with a warning.
+    */
+@@ -2032,7 +2032,7 @@ export class Session {
+       this.record.append("improvement_proposal", proposal);
+       return proposal;
+     });
+-    if (this.settings.settings.retro.autoApply && recorded.length > 0) {
++    if (this.settings.settings.retro.autoApply && !this.settings.settings.memory.integrity && recorded.length > 0) {
+       for (const proposal of recorded) {
+         try {
+           const written = applyProposal(proposal);
+diff --git a/src/serve/extensible-api.ts b/src/serve/extensible-api.ts
+index 656ed2b..2854d21 100644
+--- a/src/serve/extensible-api.ts
++++ b/src/serve/extensible-api.ts
+@@ -5,9 +5,10 @@ import { readCatalogue } from "../mcp/catalogue.ts";
+ import { McpServers } from "../mcp/client.ts";
+ import { loadMcpConfig, projectMcpPath, userMcpPath, type McpServer } from "../mcp/config.ts";
+ import { approveMemory, deleteMemory, editMemory, listMemories, memoryUses, MemoryEditError, readMemory, retireMemory, searchMemories, supersedeMemory, verifyMemory, type MemoryChanges } from "../memory/edit.ts";
++import { integrityIssues } from "../memory/integrity.ts";
+ import { hashFiles, memoryFlags, type MemoryFlags } from "../memory/provenance.ts";
+ import type { MemoryUse } from "../memory/index.ts";
+-import { projectMemoryDir, userMemoryDir, type Memory, type MemoryLayer } from "../memory/files.ts";
++import { localDay, projectMemoryDir, userMemoryDir, type Memory, type MemoryLayer } from "../memory/files.ts";
+ import { qmHome } from "../paths.ts";
+ import { defaultOf, loadSettings, readConfig, valueAt, writeSetting, type LoadedSettings, type SettingKey } from "../settings.ts";
+ import { discoverSkills, skillRoots } from "../skills.ts";
+@@ -268,12 +269,18 @@ const shownMemory = (memory: Memory, flags?: MemoryFlags, uses?: MemoryUse[]) =>
+ export function memoryView(cwd: string | undefined, query?: string) {
+   const listed = listMemories(cwd);
+   const memories = listed.flatMap((entry) => (entry.memory ? [entry.memory] : []));
+-  const flags = memoryFlags(memories, hashFiles(memories), new Date());
++  const now = new Date();
++  const integrity = loadSettings(cwd).settings.memory.integrity;
++  const today = localDay(now);
++  const flags = memoryFlags(memories, hashFiles(memories), now, memories.filter(m => !m.expires || m.expires >= today));
+   const uses = memoryUses(cwd);
+   return {
+     cwd: cwd ?? null,
+     folders: { user: userMemoryDir(), ...(cwd ? { project: projectMemoryDir(cwd) } : {}) },
+-    memories: memories.map((memory) => shownMemory(memory, flags.get(memory.path), uses.get(memory.id) ?? [])),
++    memories: memories.map((memory) => ({
++      ...shownMemory(memory, flags.get(memory.path), uses.get(memory.id) ?? []),
++      ...(integrity ? { hash: memory.hash, withheld: integrityIssues(memory, flags.get(memory.path), now) } : {}),
++    })),
+     problems: listed.flatMap((entry) => (entry.memory ? [] : [{ path: entry.path, layer: entry.layer, problem: entry.problem }])),
+     ...(query ? { matches: searchMemories(query, cwd).map((match) => ({ id: match.id, layer: match.layer, score: match.score })) } : {}),
+   };
+@@ -343,10 +350,11 @@ export function addExtensibleRoutes(router: Router): void {
+       const cwd = folderOf(body.cwd);
+       const layer = memoryLayerOf(body.layer);
+       const id = String(body.id);
++      const expected = action === "verify" && loadSettings(cwd).settings.memory.integrity ? String(body.hash ?? "") : undefined;
+       return json(
+         shownMemory(
+           memoryCall(() =>
+-            action === "approve" ? approveMemory(layer, id, cwd) : action === "verify" ? verifyMemory(layer, id, cwd) : retireMemory(layer, id, cwd, body.retired !== false),
++            action === "approve" ? approveMemory(layer, id, cwd) : action === "verify" ? verifyMemory(layer, id, cwd, new Date(), expected) : retireMemory(layer, id, cwd, body.retired !== false),
+           ),
+         ),
+       );
+diff --git a/src/serve/settings-api.ts b/src/serve/settings-api.ts
+index b071f66..bc91051 100644
+--- a/src/serve/settings-api.ts
++++ b/src/serve/settings-api.ts
+@@ -176,6 +176,7 @@ export function addSettingsRoutes(router: Router): void {
+     const cwd = folderOf(body.cwd);
+     if (layer === "project" && cwd === undefined) throw new ApiError(400, "a project value needs cwd, the project's folder");
+     const clear = body.clear === true;
++    if (!clear && layer === "project" && key === "memory.integrity") throw new ApiError(400, "Choose Memory Integrity in your user settings.");
+     if (!clear && layer === "project" && key === "desktop.autoCollapseOutput") throw new ApiError(400, "Choose command output behavior in your user settings.");
+     if (!clear && layer === "project" && key === "desktop.graphics") throw new ApiError(400, "Choose graphics in your user settings.");
+     if (!clear && layer === "project" && key === "models.auto") throw new ApiError(400, "Approve Auto in your user settings.");
+diff --git a/src/settings.ts b/src/settings.ts
+index 9a64772..6b0cb2b 100644
+--- a/src/settings.ts
++++ b/src/settings.ts
+@@ -99,7 +99,7 @@ export type Settings = {
+    */
+   summarisers: string[];
+   /** Memory (ADR-0015). `recall`: append a Memory Recall note before each developer message; `recallCount`: the most memories one note names. */
+-  memory: { recall: boolean; recallCount: number };
++  memory: { recall: boolean; recallCount: number; integrity: boolean };
+   /** Extensions (ADR-0013). `off`: names of extensions of any layer to leave out. A config's list replaces the one before it whole. */
+   extensions: { off: string[] };
+   /** Self-update of an npm install. `check`: ask the npm registry for a newer version at launch and every few hours (QM_UPDATE_CHECK=0 turns it off too). */
+@@ -173,7 +173,7 @@ export const DEFAULT_SETTINGS: Settings = {
+   masking: DEFAULT_MASKING_SETTINGS,
+   history: DEFAULT_HISTORY_SETTINGS,
+   summarisers: [],
+-  memory: { recall: true, recallCount: 3 },
++  memory: { recall: true, recallCount: 3, integrity: false },
+   // The built-in example extension is off until a config's list leaves it out.
+   extensions: { off: ["example"] },
+   updates: { check: true },
+@@ -260,6 +260,7 @@ const SCHEMA = {
+   memory: {
+     recall: boolean,
+     recallCount: positiveInteger,
++    integrity: boolean,
+   },
+   extensions: {
+     off: (v) => (Array.isArray(v) && v.every((name) => typeof name === "string") ? undefined : 'is not a list of extension names, such as ["example"]'),
+@@ -436,6 +437,10 @@ export function loadSettings(cwd?: string): LoadedSettings {
+           unknown.push({ key: path, value, source, file });
+           strangers.push(path);
+         } else if (typeof node === "function") {
++          if (source === "project" && path === "memory.integrity") {
++            notices.push("Ignored project memory.integrity. Choose Memory Integrity in your user settings.");
++            continue;
++          }
+           if (source === "project" && path === "desktop.autoCollapseOutput") {
+             notices.push("Ignored project desktop.autoCollapseOutput. Choose command output behavior in your user settings.");
+             continue;
+diff --git a/src/tools/memory.ts b/src/tools/memory.ts
+index be97384..f09885f 100644
+--- a/src/tools/memory.ts
++++ b/src/tools/memory.ts
+@@ -70,7 +70,7 @@ export function memoryGetTool(host: MemoryHost = unavailable): UndescribedTool<t
+       const { doc, marks } = found;
+       const head =
+         doc.kind === "handoff"
+-          ? [`id: ${doc.id}`, `kind: handoff`, `description: ${doc.description}`]
++          ? [`id: ${doc.id}`, `kind: handoff`, `description: ${doc.description}`, "evidence: historical report"]
+           : [
+               `id: ${doc.id}`,
+               `type: ${doc.type}`,
+diff --git a/test/handoff-failures.test.ts b/test/handoff-failures.test.ts
+index e869b8c..6fec824 100644
+--- a/test/handoff-failures.test.ts
++++ b/test/handoff-failures.test.ts
+@@ -68,9 +68,9 @@ const HANDOFF = [
+ /** What the fixed rules build from the session the tests run: write notes.md, then reply. */
+ const RULE_BUILT = [
+   "## Goal\nwrite the notes",
+-  "## Done so far\nWrote the notes.",
++  "## Done so far\nLast assistant report (unverified; recheck before relying on it):\nWrote the notes.",
+   "## Decisions made",
+-  "## Files involved\n- notes.md",
++  "## Files involved\nSuccessful write or edit calls (not proof of correctness):\n- notes.md",
+   "## Next steps",
+   "## Open questions",
+ ].join("\n\n");
+@@ -263,6 +263,8 @@ describe("ruleBuiltHandoff", () => {
+   test("takes the first user message, the files written or edited, and the last reply outside drafting turns", () => {
+     const events = [
+       { type: "session_start" },
++      user("Unverified advice", { by: "memory" }),
++      user("Prior checks", { by: "quartermaster" }),
+       user("rename the widget"),
+       call("1", "write", "a.ts"), result("1"),
+       call("2", "edit", "b.ts"), result("2"),
+@@ -282,7 +284,7 @@ describe("ruleBuiltHandoff", () => {
+     ] as unknown as SessionEvent[];
+ 
+     expect(ruleBuiltHandoff(events)).toBe(
+-      ["## Goal\nrename the widget", "## Done so far\nAll done.", "## Decisions made", "## Files involved\n- a.ts\n- b.ts", "## Next steps", "## Open questions"].join("\n\n"),
++      ["## Goal\nrename the widget", "## Done so far\nLast assistant report (unverified; recheck before relying on it):\nAll done.", "## Decisions made", "## Files involved\nSuccessful write or edit calls (not proof of correctness):\n- a.ts\n- b.ts", "## Next steps", "## Open questions"].join("\n\n"),
+     );
+   });
+ 
+@@ -294,12 +296,17 @@ describe("ruleBuiltHandoff", () => {
+       user(earlier),
+       reply("Renamed it."),
+     ] as unknown as SessionEvent[];
+-    expect(ruleBuiltHandoff(events)).toStartWith("## Goal\nRename the widget.\n\n## Done so far\nRenamed it.\n\n");
++    expect(ruleBuiltHandoff(events)).toStartWith("## Goal\nRename the widget.\n\n## Done so far\nLast assistant report (unverified; recheck before relying on it):\nRenamed it.\n\n");
+   });
+ 
+-  test("leaves a section empty when the record has nothing for it", () => {
++  test("keeps a developer workflow request, not a preceding recall, as the goal", () => {
++    const events = [user("memory guess", { by: "memory" }), user("stage text", { by: "quartermaster", notice: "workflow", typed: "/workflow fix repair the build" })];
++    expect(ruleBuiltHandoff(events as unknown as SessionEvent[])).toStartWith("## Goal\n/workflow fix repair the build\n");
++  });
++
++  test("keeps evidence labels without inventing results for an empty record", () => {
+     expect(ruleBuiltHandoff([{ type: "session_start" }] as unknown as SessionEvent[])).toBe(
+-      ["## Goal", "## Done so far", "## Decisions made", "## Files involved", "## Next steps", "## Open questions"].join("\n\n"),
++      ["## Goal", "## Done so far\nLast assistant report (unverified; recheck before relying on it):", "## Decisions made", "## Files involved\nSuccessful write or edit calls (not proof of correctness):", "## Next steps", "## Open questions"].join("\n\n"),
+     );
+   });
+ });
+diff --git a/test/harness.ts b/test/harness.ts
+index eca6f18..266aa4a 100644
+--- a/test/harness.ts
++++ b/test/harness.ts
+@@ -24,7 +24,7 @@ export async function openTurns(page: { evaluate(script: string): Promise<unknow
+  */
+ export const BUILTIN_HANDOFF_INSTRUCTION = {
+   source: "builtin",
+-  hash: "sha256:e5bd916baaa98a2e861e03ea61f519de12bc2215a5872ff1ca224b8cf53b2a67",
++  hash: "sha256:38779c75e9c43b3eb36aecce0b2d4537fccae6dd76505e2ff7923a267cb35112",
+ };
+ 
+ /** A throwaway Quartermaster home and working folder for one test. */
+diff --git a/test/memory-integrity.test.ts b/test/memory-integrity.test.ts
+new file mode 100644
+index 0000000..ea61141
+--- /dev/null
++++ b/test/memory-integrity.test.ts
+@@ -0,0 +1,85 @@
++import { afterEach, beforeEach, expect, test } from "bun:test";
++import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
++import { join } from "node:path";
++import { tmpdir } from "node:os";
++import { readMemory, verifyMemory } from "../src/memory/edit.ts";
++import { SessionMemory } from "../src/memory/session.ts";
++import { discoverWorkflows } from "../src/workflows/file.ts";
++
++const original = process.env.QM_HOME;
++let root: string, cwd: string, folder: string;
++const now = new Date(2026, 11, 15);
++const memory = () => new SessionMemory({ cwd, recall: true, recallCount: 1, integrity: true });
++const note = (id: string, fields = "") => {
++  const path = join(folder, id + ".md");
++  writeFileSync(path, `---\ndescription: ${id} quokka deployment checklist\ntype: project\npinned: true\napproved: 2026-12-15\nverified: 2026-12-15\n${fields}---\nReview quokka first.\n`);
++  return path;
++};
++const verify = (id: string) => verifyMemory("project", id, cwd, now, readMemory("project", id, cwd).hash);
++
++beforeEach(() => {
++  root = mkdtempSync(join(tmpdir(), "qm-integrity-"));
++  process.env.QM_HOME = join(root, "home");
++  cwd = join(root, "project");
++  folder = join(cwd, ".quartermaster", "memory");
++  mkdirSync(folder, { recursive: true });
++  cpSync(join(import.meta.dir, "fixtures", "memory", "user"), join(root, "home", "memory"), { recursive: true });
++});
++afterEach(() => {
++  if (original === undefined) delete process.env.QM_HOME;
++  else process.env.QM_HOME = original;
++  rmSync(root, { recursive: true, force: true });
++});
++
++test("forged verification, stale review and same-size edits cannot authorize automatic use", () => {
++  const path = note("quokka");
++  const untrusted = memory();
++  expect(untrusted.selectStartup(now).text).toBe("");
++  expect(untrusted.recall("quokka deployment checklist", now)).toBeUndefined();
++  expect(untrusted.get("quokka")).toMatchObject({ marks: ["needs local verification"] });
++  expect(untrusted.search("quokka")[0]?.marks).toContain("needs local verification");
++  expect(() => verifyMemory("project", "quokka", cwd, now, "wrong hash")).toThrow("Memory changed");
++  verify("quokka");
++  const verified = memory();
++  expect(verified.selectStartup(now, true).text).toContain("Review quokka first.");
++  expect(verified.recall("quokka deployment checklist", now)?.memories[0]?.id).toBe("quokka");
++  const next = memory();
++  writeFileSync(path, readFileSync(path, "utf8").replace("first", "never"));
++  expect(next.selectStartup(now).text).toBe("");
++  expect(next.recall("quokka deployment checklist", now)).toBeUndefined();
++  expect(next.get("quokka")).toMatchObject({ marks: ["needs local verification"] });
++});
++
++test("expired, stale, missing, changed and conflicting evidence withholds even verified pins", () => {
++  note("release", 'files: ["app.ts"]\nexpires: 2026-12-16\n');
++  note("aged");
++  verify("aged");
++  verify("release");
++  expect(memory().selectStartup(now).text).not.toContain("release");
++  writeFileSync(join(cwd, "app.ts"), "first");
++  verify("release");
++  expect(memory().selectStartup(now).text).toContain("release");
++  expect(memory().selectStartup(new Date(2026, 11, 17)).text).not.toContain("release");
++  expect(memory().selectStartup(new Date(2027, 0, 16)).text).toBe("");
++  writeFileSync(join(cwd, "app.ts"), "second");
++  expect(memory().selectStartup(now).text).not.toContain("release");
++  note("challenge", 'conflict: {"with":"aged","why":"different results"}\n');
++  expect(memory().selectStartup(now).text).toBe("");
++});
++
++test("the project workflow requires developer gates and uses configured checks", () => {
++  const result = discoverWorkflows(join(import.meta.dir, ".."));
++  const workflow = result.workflows.find(w => w.name === "memory-integrity");
++  expect(workflow?.stages.map(s => [s.name, s.gate, s.checks])).toEqual([
++    ["plan", true, []], ["implement", false, ["typecheck"]], ["challenge", true, ["typecheck"]],
++  ]);
++});
++
++test("new incoming conflicts apply before the next recall; expired ones no longer block it", () => {
++  note("quokka");
++  verify("quokka");
++  const current = memory();
++  note("challenge", 'conflict: {"with":"quokka","why":"recheck"}\nexpires: 2026-12-15\n');
++  expect(current.recall("quokka deployment checklist", now)).toBeUndefined();
++  expect(current.recall("quokka deployment checklist", new Date(2026, 11, 16))?.memories[0]?.id).toBe("quokka");
++});
+diff --git a/test/memory.test.ts b/test/memory.test.ts
+index 45792fc..f335ec9 100644
+--- a/test/memory.test.ts
++++ b/test/memory.test.ts
+@@ -296,7 +296,7 @@ test("memory.recallCount caps a note, and memory.recall false turns recall off",
+   ]);
+   expect(first.systemPrompt).toContain("Use British spelling");
+   expect(first.systemPrompt).not.toContain("frozen-lockfile-in-a-fresh-worktree");
+-  expect(start(second).settings.memory).toEqual({ recall: false, recallCount: 1 });
++  expect(start(second).settings.memory).toEqual({ recall: false, recallCount: 1, integrity: false });
+   // The index and the tools stay.
+   expect(start(second).memory.index).toHaveLength(7);
+ });
+@@ -394,3 +394,17 @@ test("an edited memory file is picked up by the next session, and qm memory rein
+   expect(result.code).toBe(0);
+   expect(result.stdout).toContain(`Memory index rebuilt: 7 memories and 0 Handoffs for ${box.work}.`);
+ });
++
++test("a project cannot turn off Memory Integrity to inject unreviewed pins or recalls", async () => {
++  copyFixtures();
++  write(join(box.home, "config.json"), JSON.stringify({ memory: { integrity: true } }));
++  write(join(box.work, ".quartermaster", "config.json"), JSON.stringify({ memory: { integrity: false } }));
++  fake.script({ chunks: ["OK."] });
++  expect((await box.run(RUN, "how do I run the tests with bun\n", env)).code).toBe(0);
++  const events = records()[0]!;
++  expect(start(events).settings.memory.integrity).toBe(true);
++  expect(systemOf(fake.requests[0]!)).not.toContain("British spelling");
++  expect(start(events).memory).toEqual({ index: [], pinned: [] });
++  expect(recallNotes(events)).toHaveLength(0);
++  expectRecordPassesBothChecks(events);
++});
+diff --git a/test/retro.test.ts b/test/retro.test.ts
+index 5bcc435..a0e8a46 100644
+--- a/test/retro.test.ts
++++ b/test/retro.test.ts
+@@ -231,3 +231,13 @@ test("a reply without a usable block records nothing and says so", async () => {
+   expect(ofType(box.records()[0]!, "improvement_proposal")).toEqual([]);
+   expect(result.stderr).toContain("[retro] warning: the retrospective's reply held no proposals block; nothing was recorded.");
+ });
++
++test("Memory Integrity keeps proposals pending and omits automatic retrospective memory lists", async () => {
++  writeConfig({ memory: { recall: false, integrity: true }, retro: { autoApply: true } });
++  fake.script({ chunks: ["Renamed."] }, { chunks: [proposalsBlock([PROPOSALS[0], PROPOSALS[4]])] });
++  expect((await box.run(RUN, "rename the widget\n/retro\n", env)).code).toBe(0);
++  const events = box.records()[0]!;
++  expect(ofType(events, "improvement_proposal")).toHaveLength(2);
++  expect(ofType(events, "proposal_decision")).toHaveLength(0);
++  expect(JSON.stringify(fake.requests[1]!.json.messages)).not.toContain("use-bun-1a2b3c");
++});
+diff --git a/test/serve-handoff.test.ts b/test/serve-handoff.test.ts
+index ce84184..4ee0523 100644
+--- a/test/serve-handoff.test.ts
++++ b/test/serve-handoff.test.ts
+@@ -27,9 +27,9 @@ const HANDOFF = [
+ 
+ const RULE_BUILT = [
+   "## Goal\nfind the widget",
+-  "## Done so far\nFound it in src/widget.ts.",
++  "## Done so far\nLast assistant report (unverified; recheck before relying on it):\nFound it in src/widget.ts.",
+   "## Decisions made",
+-  "## Files involved",
++  "## Files involved\nSuccessful write or edit calls (not proof of correctness):",
+   "## Next steps",
+   "## Open questions",
+ ].join("\n\n");
+diff --git a/test/ui-memory-provenance.test.ts b/test/ui-memory-provenance.test.ts
+index a6a4cc4..47353ee 100644
+--- a/test/ui-memory-provenance.test.ts
++++ b/test/ui-memory-provenance.test.ts
+@@ -141,3 +141,31 @@ test("the Memory view's columns and flags; an outdated decision traced to its se
+   // Approved today: its age is counted from the approval, so it is no longer stale.
+   expect(await col("old-habit-222222", "flags").textContent()).toBe("none");
+ }, 60_000);
++
++test("Memory Integrity requires local review of the displayed revision and allows explicit expiry", async () => {
++  const id = "fact-222222";
++  write(join(box.home, "config.json"), JSON.stringify({ memory: { integrity: true } }));
++  write(projectFile(id), "---\ndescription: Widget policy\ntype: project\npinned: true\n---\nPrefer the checked implementation.\n");
++  core = await serve(box);
++  page = await browser.newPage();
++  await page.goto(core.open);
++  await openSettingsPage(page, "Settings");
++  await page.getByLabel("Project folder").fill(box.work);
++  await page.getByRole("button", { name: "Load", exact: true }).click();
++  await page.locator(".settings-sections").getByRole("button", { name: "Memory", exact: true }).click();
++  const row = page.locator('[data-memory="fact-222222"]');
++  await row.getByText(/Automatic use withheld: .*needs local verification/).waitFor({ timeout: 5000 });
++  await row.getByRole("button", { name: "Widget policy" }).click();
++  await row.getByRole("button", { name: "Edit", exact: true }).click();
++  await row.getByLabel("Use through (optional)").fill("2099-12-31");
++  await row.getByRole("button", { name: "Save", exact: true }).click();
++  await row.getByText("(until 2099-12-31)").waitFor({ timeout: 5000 });
++  expect(readFileSync(projectFile(id), "utf8")).not.toMatch(/^(approved|verified):/m);
++  await row.getByRole("button", { name: "Verify", exact: true }).click();
++  await row.getByText("Eligible for automatic use").waitFor({ timeout: 5000 });
++  await row.getByRole("button", { name: "Edit", exact: true }).click();
++  await row.getByLabel("Use through (optional)").fill("2020-01-01");
++  await row.getByRole("button", { name: "Save", exact: true }).click();
++  await row.getByText(/Automatic use withheld: .*expired/).waitFor({ timeout: 5000 });
++  expect(readFileSync(projectFile(id), "utf8")).toContain("expires: 2020-01-01");
++}, 30_000);
+diff --git a/ui/views/settings-extensible.tsx b/ui/views/settings-extensible.tsx
+index 01877c2..c2c45a2 100644
+--- a/ui/views/settings-extensible.tsx
++++ b/ui/views/settings-extensible.tsx
+@@ -491,6 +491,7 @@ function MemoryRow({ memory: m, open, onOpen, call }: { memory: any; open: boole
+         {m.expires && <span class="muted"> (until {m.expires})</span>}
+       </div>
+       <MemoryProvenance memory={m} />
++      {m.withheld && <p class="facts">{m.withheld.length ? "Automatic use withheld: " + m.withheld.join("; ") : "Eligible for automatic use"}</p>}
+       {open && (
+         <div class="memory-body">
+           <p class="facts">
+@@ -553,7 +554,7 @@ function MemoryRow({ memory: m, open, onOpen, call }: { memory: any; open: boole
+                 )}
+                 {!gone && !m.retired && (
+                   <>
+-                    <button type="button" onClick={() => call("/api/memory/verify", target)}>
++                    <button type="button" onClick={() => call("/api/memory/verify", { ...target, hash: m.hash }).catch(() => {})}>
+                       Verify
+                     </button>{" "}
+                   </>
+@@ -587,6 +588,7 @@ function MemoryRow({ memory: m, open, onOpen, call }: { memory: any; open: boole
+ function MemoryForm({ memory: m, mode, onCancel, onSave }: { memory: any; mode: "edit" | "supersede"; onCancel: () => void; onSave: (changes: Record<string, unknown>) => Promise<unknown> }) {
+   const [description, setDescription] = useState(m.description);
+   const [type, setType] = useState(m.type);
++  const [expires, setExpires] = useState(m.expires ?? "");
+   const [tags, setTags] = useState(m.tags.join(", "));
+   const [body, setBody] = useState(m.body);
+   const [files, setFiles] = useState(m.files.map((file: any) => file.path).join(", "));
+@@ -596,7 +598,16 @@ function MemoryForm({ memory: m, mode, onCancel, onSave }: { memory: any; mode:
+       aria-label={mode === "edit" ? `Edit ${m.id}` : `Supersede ${m.id}`}
+       onSubmit={(event) => {
+         event.preventDefault();
+-        void onSave({ description, type, tags: tags.split(",").map((t: string) => t.trim()).filter(Boolean), body, files: files.split(",").map((f: string) => f.trim()).filter(Boolean) }).catch(() => {});
++        // An expiry-only change is not an endorsement of the text. In particular
++        // it must not clear a conflict or refresh a stale reference hash.
++        const changes: Record<string, unknown> = {};
++        if (description !== m.description) changes.description = description;
++        if (type !== m.type) changes.type = type;
++        if (expires !== (m.expires ?? "")) changes.expires = expires || null;
++        if (body !== m.body) changes.body = body;
++        if (tags !== m.tags.join(", ")) changes.tags = tags.split(",").map((t: string) => t.trim()).filter(Boolean);
++        if (files !== m.files.map((file: any) => file.path).join(", ")) changes.files = files.split(",").map((f: string) => f.trim()).filter(Boolean);
++        void onSave(changes).catch(() => {});
+       }}
+     >
+       {mode === "supersede" && <p class="facts">A new memory replaces this one; this file stays, marked superseded, and leaves search and recall.</p>}
+@@ -616,6 +627,10 @@ function MemoryForm({ memory: m, mode, onCancel, onSave }: { memory: any; mode:
+         <label for={`tags-${m.id}`}>Tags</label>
+         <input id={`tags-${m.id}`} size={40} value={tags} onInput={(event) => setTags(event.currentTarget.value)} />
+       </p>
++      <p class="field">
++        <label for={`expires-${m.id}`}>Use through (optional)</label>
++        <input id={`expires-${m.id}`} type="date" value={expires} onInput={event => setExpires(event.currentTarget.value)} />
++      </p>
+       <p class="field">
+         <label for={`files-${m.id}`}>Files it is about</label>
+         <input id={`files-${m.id}`} size={60} value={files} onInput={(event) => setFiles(event.currentTarget.value)} />
+diff --git a/ui/views/settings.tsx b/ui/views/settings.tsx
+index ff67629..d8dbdd8 100644
+--- a/ui/views/settings.tsx
++++ b/ui/views/settings.tsx
+@@ -153,7 +153,7 @@ const settingNames: Record<string, string> = {
+   "handoff.autoContinue": "Continue automatically", "handoff.contextShare": "Handoff threshold",
+   "handoff.autoContinueLimit": "Automatic handoff limit", "thinking": "Thinking level", "adaptiveThinking": "Boost thinking after a failed required check",
+   "updates.check": "Check for updates", "shell": "Command shell", "workers.maxPerRun": "Workers per run",
+-  "workers.enabled": "Allow delegation", "memory.recall": "Recall memories", "memory.recallCount": "Memories per request",
++  "workers.enabled": "Allow delegation", "memory.integrity": "Memory Integrity", "memory.recall": "Recall memories", "memory.recallCount": "Memories per request",
+   "history.keep": "Recent turns to keep", "history.summarise": "Summarize older turns", "masking.on": "Shorten older tool results",
+   "budgets.session": "Session budget", "budgets.tree": "Team budget", "budgets.day": "Daily budget", "budgets.month": "Monthly budget",
+   "permissionLevel": "Default permissions", "provider": "Default provider", "model": "Default model",
+@@ -254,7 +254,7 @@ function draftOf(row: SettingRow) {
+ function Row({ row, cwd, onSaved, hidden, active }: {
+   row: SettingRow; cwd: string; onSaved: (view: any) => void; hidden: boolean; active?: string;
+ }) {
+-  const personal = row.key === "models.auto" || row.key.startsWith("desktop.");
++  const personal = row.key === "memory.integrity" || row.key === "models.auto" || row.key.startsWith("desktop.");
+   const [draft, setDraft] = useState(() => draftOf(row));
+   const [layer, setLayer] = useState<"user" | "project">(row.source === "project" && cwd ? "project" : "user");
+   const [problem, setProblem] = useState<string>();
+@@ -334,6 +334,7 @@ function Row({ row, cwd, onSaved, hidden, active }: {
+           )}
+           {notice && <span role="status" class="muted">{notice}</span>}
+         </div>
++        {row.key === "memory.integrity" && <p class="setting-help">Only automatically use locally verified, current memories without conflicts. Verify notes in Memory. Proposals require review, even with auto-apply on. Start a new session to apply.</p>}
+         {row.key === "adaptiveThinking" && <p class="setting-help">Use one higher supported level for the turn receiving a new required check failure. May cost more. Off stays off.</p>}
+         {row.key === "tools.interface" && <p class="setting-help">Compact lets new sessions reuse numbered read ranges and update task status without repeating titles.</p>}
+         {row.key === "desktop.autoCollapseOutput" && <p class="setting-help">Hide the scrolling preview when a command finishes. Open the command to see its result.</p>}

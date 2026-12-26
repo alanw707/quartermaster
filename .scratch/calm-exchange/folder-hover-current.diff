@@ -1,0 +1,42 @@
+diff --git a/test/ui-project.test.ts b/test/ui-project.test.ts
+index 4b2e603..b93ea7f 100644
+--- a/test/ui-project.test.ts
++++ b/test/ui-project.test.ts
+@@ -89,6 +89,23 @@ test("a folder's heading shows its branch, a worktree's says whose worktree it i
+   await expect(tree.locator(".folder-branch").textContent()).resolves.toBe(`qm/${inTree.id.split("-").at(-1)}`);
+   expect(await tree.locator(".folder-worktree").textContent()).toBe(`worktree of ${basename(box.work)}`);
+ 
++  // Revealing actions must not push the branch or the sessions below it down.
++  const heading = tree.locator(".folder-head");
++  const actions = heading.locator(".sidebar-edit");
++  const geometry = () => tree.evaluate(folder => [".folder-head", ".folder-git", ".session-item"].map(selector => {
++    const { top, height } = folder.querySelector(selector)!.getBoundingClientRect();
++    return { top, height };
++  }));
++  await page.mouse.move(600, 300);
++  const resting = await geometry();
++  await heading.hover();
++  expect(await actions.first().evaluate(button => button.ownerDocument.defaultView!.getComputedStyle(button).opacity)).toBe("1");
++  expect(await geometry()).toEqual(resting);
++  await page.mouse.move(600, 300);
++  expect(await geometry()).toEqual(resting);
++  await actions.first().focus();
++  expect(await geometry()).toEqual(resting);
++
+   const outside = group(plain);
+   await outside.locator("summary").waitFor();
+   // Told after the snapshot: give it the moment the others took, then still nothing.
+diff --git a/ui/style.css b/ui/style.css
+index c95d680..09e36df 100644
+--- a/ui/style.css
++++ b/ui/style.css
+@@ -115,7 +115,8 @@ a.new-session:hover { background: light-dark(#2836a6, #2c3560); border-color: li
+ #sidebar .folder > ul { margin-inline-start: var(--s-3); padding-inline-start: var(--s-1); border-inline-start: 1px solid var(--line); }
+ #sidebar summary:focus-visible { outline-offset: -2px; }
+ #sidebar .folder > summary { list-style: none; }
+-#sidebar .folder-head { display: flex; align-items: center; gap: 0.375rem; min-width: 0; }
++/* Match the action buttons while hidden, without reserving title width. */
++#sidebar .folder-head { min-height: 1.5rem; display: flex; align-items: center; gap: 0.375rem; min-width: 0; }
+ #sidebar .folder-icon { width: 0.9375rem; height: 0.9375rem; flex: none; color: var(--muted); }
+ #sidebar .folder-name { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+ #sidebar .folder[open] .folder-closed, #sidebar .folder:not([open]) .folder-open { display: none; }

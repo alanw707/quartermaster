@@ -1,0 +1,24 @@
+bun test v1.4.5 (a7733435c)
+
+test\ui-sidebar.test.ts:
+132 |       await page.locator("#composer input[type=file]").setInputFiles({ name: "draft.png", mimeType: "image/png", buffer: screenshot });
+133 |       await page.getByAltText("Screenshot preview").waitFor({ timeout: 5000 });
+134 |     }
+135 |     await row.hover();
+136 |     await row.locator(".delete-session").click();
+137 |     await modal.waitFor({ timeout: 3000 });
+                      ^
+TimeoutError: waitFor: Timeout 3000ms exceeded.
+Call log:
+  - waiting for getByRole('dialog', { name: 'Delete session?' }) to be visible
+
+  log: [ "  - waiting for getByRole('dialog', { name: 'Delete session?' }) to be visible" ],
+
+      at C:\Users\alanw\.quartermaster\worktrees\quartermaster-473450\.scratch\calm-exchange\delete-click\test\ui-sidebar.test.ts:137:17
+(fail) delete opens for the current idle session with an empty or image-only draft [5080.09ms]
+
+ 0 pass
+ 7 filtered out
+ 1 fail
+ 1 expect() calls
+Ran 1 test across 1 file. [6.30s]

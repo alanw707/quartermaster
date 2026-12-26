@@ -1,0 +1,13 @@
+bun test v1.4.5 (a7733435c)
+
+test\ui-tree.test.ts:
+(pass) workers nest under their chief, collapsed, running while they run; the delegate card opens each worker and its Inspector; Usage shows the tree's total [3585.48ms]
+
+test\ui.test.ts:
+(pass) a past session's context usage report: per-turn table and bars by category, and the largest parts, all labelled estimated [3256.58ms]
+
+ 2 pass
+ 18 filtered out
+ 0 fail
+ 46 expect() calls
+Ran 2 tests across 2 files. [8.63s]

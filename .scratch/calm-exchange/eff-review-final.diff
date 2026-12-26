@@ -1,0 +1,930 @@
+diff --git a/docs/adr/0023-workers-are-sessions-linked-to-a-tool-call.md b/docs/adr/0023-workers-are-sessions-linked-to-a-tool-call.md
+index ff49ea6..6e7efc5 100644
+--- a/docs/adr/0023-workers-are-sessions-linked-to-a-tool-call.md
++++ b/docs/adr/0023-workers-are-sessions-linked-to-a-tool-call.md
+@@ -7,7 +7,7 @@ One session does one thing at a time on one model. To let separable parts of a p
+ - **`delegate` is a resident tool**, sent in full, not behind the lookup, in a session whose settings turn it on (`workers.enabled`, default on). The runner appends it to the tool set last, after the built-ins, the extension tools `tools.core` names and the lookup's two, so its place never moves the cached prefix of what comes before it. Its description is `prompts/tools/delegate.md` (ADR-0012); its parameter descriptions stay in code (`src/workers/delegate.ts`).
+ - **One call takes 1 to 4 jobs**, `{ brief, model?, access?, files?, timeLimitMinutes?, tokenLimit? }`, and returns once every job has reported. The jobs of one call run at the same time; the runner stays sequential across calls, so the chief's record stays ordered.
+ - **A worker is a `Session` made in-process**, with its own record, model, unit and cost. Its record says where it came from: `started_from { kind: "brief", chief, toolCallId, job, access, text, prompt }`, written right after `session_start` as a Handoff's is. It has no `sessionId`: a worker continues no session, so it is never part of its chief's Handoff chain, and `startedFromHandoffOf` never mistakes it for a started Handoff.
+-- **The brief is the worker's first message**, framed by `prompts/WORKER.md` (`{{brief}}`, `{{access}}`), resolved once per call; `started_from.prompt` records its name, source and hash.
++- **The brief is the worker's first message**, framed by `prompts/WORKER.md` (`{{brief}}`, `{{access}}`), resolved once per call. With `tools.interface=compact`, the built-in frame is replaced by `WORKER-COMPACT.md` only when there is no project or user `WORKER.md` override; `started_from.prompt` records its name, source and hash.
+ - **One level.** A worker never has `delegate`: its tool set is the chief's minus it, fixed at its start (ADR-0006). A continued session has `delegate` only if its recorded tool set has it; a continued worker never does.
+ - **The model** is `provider/model`, default the chief's current one. Every job's model is checked before any worker starts: the chief's own, or one `listModels` gives for a provider that is logged in. One that is not refuses the whole call as an error result, and no worker starts.
+ - **Read-only jobs** (`access: "read"`, the default) are decided at the read-only level: `write` and `edit` are refused, and any other call runs only when it changes nothing or an "always allow" rule allows it, whatever the chief's permission level. A refusal is recorded as `permission { decision: "denied", by: "access", how: "access" }`; the worker is never asked.
+diff --git a/docs/output-efficiency.md b/docs/output-efficiency.md
+new file mode 100644
+index 0000000..8cf2b4c
+--- /dev/null
++++ b/docs/output-efficiency.md
+@@ -0,0 +1,25 @@
++# Output efficiency (experimental)
++
++Inspector → Usage → Output profile separates output totals from reconstructed character counts. Look for long old-text arguments and repeated lines. These are clues, not token savings. Under Cost by worker, check the entire session tree before tuning the chief. Opening a profile reads one session on a report worker.
++
++## Opt in separately
++
++- Settings → `tools.interface` → `compact` affects **new** sessions. Normal exact edits and full task lists still work. A complete numbered read (`offset` or `limit`, at most 65,536 displayed characters with room for a marker) can supply `[snapshot …]`. `edit` can send `range: "<snapshot>:12:20"` instead of `oldText`. Use the same path and latest numbered read. Coordinates are inclusive; the final line ending stays outside the replacement. The selected text must be unique, including overlapping matches. The full file hash must still match; ordinary approvals and checkpoints apply. Read again after a change or resume.
++- After sending `tasks.items`, send `statuses: "dwp"` for done, working, pending in the same order. Send the full list to replan, clear or resume. The chief's compact worker frame asks for findings rather than repeated logs. Existing user/project worker prompts take precedence. These extra schema fields can cost more input on small jobs.
++- `adaptiveThinking` defaults to false. With checks and model notifications enabled, a newly failed required check can raise the next correction turn one supported step. The checks report records the boost. Off and maximum effort stay put. A fallback uses its own selection. This can **increase** spend. It never silently lowers the selected effort.
++
++## Compare verified runs
++
++Use a disposable trusted fixture repo. Eval runs tools unattended at the yolo permission level. Model requests can be billable. Prepare the fixture as in `evals/token-efficiency/interfaces/README.md`. Use the same build and model, and control the provider cache conditions. Do not change pricing overrides between runs.
++
++```text
++qm eval run evals/token-efficiency/interfaces --trials 3 --set tools.interface=default --label baseline
++qm eval run evals/token-efficiency/interfaces --trials 3 --set tools.interface=compact --label compact
++bun scripts/efficiency.ts <baseline-run.json> <compact-run.json> 0.40
++```
++
++The script reads local captures; it does not call a model. Exit 0 means output per verified completion met the target, cost per verified completion fell, and no task saw more failures in any outcome category. Exit 1 means regression or missed target; 2 means inconclusive. All attempts contribute usage, including started workers. Old captures, local counts, missing evidence and incomparable billing units cannot establish savings. Check input, cache reads, elapsed time and retries too. A scripted provider tests arithmetic, not real savings.
++
++For a separate adaptive trial, keep the interface and initial effort fixed. Give both runs the same `task.json` with an optional `recoveryPrompt` such as `Repair the newly failing required check.` This allows one additional turn only on a new required failure, inside the original timeout. Compare `--set adaptiveThinking=false` against `--set adaptiveThinking=true`.
++
++Three repetitions are a smoke test. Before changing defaults, counterbalance run order, include large edits, delegated and long-context tasks and independently review correctness. No gate can infer hidden reasoning, guarantee cache parity or prove equivalent quality from passing checks alone.
+diff --git a/prompts/WORKER-COMPACT.md b/prompts/WORKER-COMPACT.md
+new file mode 100644
+index 0000000..c4a1982
+--- /dev/null
++++ b/prompts/WORKER-COMPACT.md
+@@ -0,0 +1,7 @@
++You are a worker. Do only the chief's job below. You see no other conversation. Your final reply is the report. Lead with findings, file locations and decisive evidence. Keep risks and limitations; omit process narration, duplicated brief, diffs and logs unless requested. End with "## Open questions" if anything remains unresolved.
++
++{{access}}
++
++## Brief
++
++{{brief}}
+diff --git a/scripts/efficiency.ts b/scripts/efficiency.ts
+new file mode 100644
+index 0000000..db71a51
+--- /dev/null
++++ b/scripts/efficiency.ts
+@@ -0,0 +1,12 @@
++import { compareEfficiency } from "../src/eval/efficiency.ts";
++
++const [before, after, minimum = "0.40"] = Bun.argv.slice(2);
++try {
++  if (!before || !after) throw new Error("Usage: bun scripts/efficiency.ts baseline/run.json candidate/run.json [minimum-output-reduction]");
++  const result = compareEfficiency(await Bun.file(before).json(), await Bun.file(after).json(), Number(minimum));
++  console.log(JSON.stringify(result, null, 2));
++  if (!result.pass) process.exitCode = 1;
++} catch (error) {
++  console.error("Inconclusive:", error instanceof Error ? error.message : String(error));
++  process.exitCode = 2;
++}
+diff --git a/src/checkpoints/recover.ts b/src/checkpoints/recover.ts
+index 1a560be..9488d8d 100644
+--- a/src/checkpoints/recover.ts
++++ b/src/checkpoints/recover.ts
+@@ -165,7 +165,7 @@ export function reconcileCall(events: readonly SessionEvent[], toolCallId: strin
+   if (call.name === "edit" && typeof call.args.oldText === "string" && typeof call.args.newText === "string" && call.args.oldText !== "") {
+     const text = beforeBytes()?.toString("utf8");
+     const at = text?.indexOf(call.args.oldText) ?? -1;
+-    if (text !== undefined && at >= 0 && text.split(call.args.oldText).length === 2) {
++    if (text !== undefined && at >= 0 && text.indexOf(call.args.oldText, at + 1) === -1) {
+       afterContent = text.slice(0, at) + call.args.newText + text.slice(at + call.args.oldText.length);
+     }
+   }
+diff --git a/src/checks/notice.ts b/src/checks/notice.ts
+index 49f8932..bf82af1 100644
+--- a/src/checks/notice.ts
++++ b/src/checks/notice.ts
+@@ -1,3 +1,4 @@
++import type { ThinkingSetting } from "../settings.ts";
+ import type { SessionEvent } from "../record.ts";
+ import type { CheckOutcome, FailingTests, Verdict } from "./verdict.ts";
+ 
+@@ -33,7 +34,7 @@ export type ReportedCheck = {
+ };
+ 
+ /** The verdict as `checks_reported` records it: what the model is told. */
+-export type ReportedVerdict = { verified: boolean; whyNot: string[]; checks: ReportedCheck[] };
++export type ReportedVerdict = { boost?: { from: ThinkingSetting; to: ThinkingSetting }; verified: boolean; whyNot: string[]; checks: ReportedCheck[] };
+ 
+ /** The last `lines` lines of a text. */
+ const lastLines = (text: string, lines: number) => text.replace(/\s+$/, "").split(/\r?\n/).slice(-lines).join("\n");
+@@ -103,8 +104,9 @@ export function checksNoticeText(reported: ReportedVerdict): string {
+ }
+ 
+ /** The quiet line the Exchange and `qm run` show for it: "Checks told to the model: not verified (typecheck failed (new))". Pure. */
+-export function checksReportedWords(reported: Pick<ReportedVerdict, "verified" | "whyNot">): string {
+-  return reported.verified ? "Checks told to the model: verified" : `Checks told to the model: not verified (${reported.whyNot.join("; ")})`;
++export function checksReportedWords(reported: Pick<ReportedVerdict, "verified" | "whyNot" | "boost">): string {
++  const words = reported.verified ? "Checks told to the model: verified" : `Checks told to the model: not verified (${reported.whyNot.join("; ")})`;
++  return reported.boost ? words + " · thinking " + reported.boost.from + " → " + reported.boost.to + " for this turn" : words;
+ }
+ 
+ /** A `checks_reported` event's verdict, read back from a record; undefined when it is not one. */
+@@ -112,7 +114,7 @@ export function reportedOf(event: SessionEvent): ReportedVerdict | undefined {
+   if (event.type !== "checks_reported") return undefined;
+   const found = event.verdict as Partial<ReportedVerdict> | undefined;
+   if (!found || typeof found.verified !== "boolean" || !Array.isArray(found.checks)) return undefined;
+-  return { verified: found.verified, whyNot: Array.isArray(found.whyNot) ? found.whyNot.map(String) : [], checks: found.checks as ReportedCheck[] };
++  return { ...(found.boost ? { boost: found.boost } : {}), verified: found.verified, whyNot: Array.isArray(found.whyNot) ? found.whyNot.map(String) : [], checks: found.checks as ReportedCheck[] };
+ }
+ 
+ /**
+diff --git a/src/eval/compare.ts b/src/eval/compare.ts
+index 42853fa..8411a55 100644
+--- a/src/eval/compare.ts
++++ b/src/eval/compare.ts
+@@ -157,13 +157,18 @@ export type RecordFigures = { definitionChars: number; toolCalls: number; argume
+ export function recordFigures(events: readonly SessionEvent[]): RecordFigures {
+   const start = events.find((event) => event.type === "session_start");
+   const figures: RecordFigures = { definitionChars: JSON.stringify(start?.tools ?? []).length, toolCalls: 0, argumentChars: 0, toolErrors: 0, retriedCalls: 0, requestRetries: 0 };
++  const generated = new Map<string, unknown>();
+   const acting = new Map<string, string>();
+   let lastError: string | undefined;
+   for (const event of events) {
+-    if (event.type === "request_retry") figures.requestRetries++;
++    if (event.type === "assistant_message") {
++      const parts = (event.message as { content?: unknown })?.content;
++      if (Array.isArray(parts)) for (const part of parts) if (part?.type === "toolCall") generated.set(part.id, part.arguments);
++    }
++    if (event.type === "request_retry" && event.waitFrom !== "renewed-token") figures.requestRetries++;
+     if (event.type === "tool_call") {
+       figures.toolCalls++;
+-      figures.argumentChars += JSON.stringify(event.arguments ?? {}).length;
++      figures.argumentChars += JSON.stringify(generated.get(String(event.toolCallId)) ?? event.arguments ?? {}).length;
+       const via = typeof event.inner === "string" ? asOp(event.inner, (event.arguments as { arguments?: unknown } | undefined)?.arguments) : asOp(String(event.name), event.arguments);
+       acting.set(String(event.toolCallId), via.name);
+       if (lastError !== undefined && lastError === via.name) figures.retriedCalls++;
+@@ -400,6 +405,9 @@ export function compareRuns(baseline: LoadedRun, candidate: LoadedRun, options:
+     ),
+     "",
+   );
++  const captures = [...a.trials, ...b.trials];
++  if (captures.some(t => t.accounting?.workers)) out.push("> Usage includes worker sessions. Tool and retry statistics from the linked records describe chiefs only.", "");
++  if (captures.some(t => !t.accounting?.complete)) out.push("> Some trials have incomplete or legacy usage accounting. Do not infer savings from these totals.", "");
+   if (!oneSuite) out.push("> The runs are of different suites: only tasks with the same name or the same `task.json` are compared.", "");
+ 
+   // The total: over the tasks both runs ran unchanged.
+diff --git a/src/eval/efficiency.ts b/src/eval/efficiency.ts
+new file mode 100644
+index 0000000..3628fee
+--- /dev/null
++++ b/src/eval/efficiency.ts
+@@ -0,0 +1,87 @@
++import type { RunFile, Trial } from "./run.ts";
++import { TRIAL_OUTCOMES } from "./outcome.ts";
++
++// Except for the two experimental switches, each arm must use the same
++// effective settings, not just the overrides printed in the run header.
++function fixedSettings(settings: NonNullable<Trial["settings"]>) {
++  return JSON.stringify({ ...settings, adaptiveThinking: false, tools: { ...settings.tools, interface: "default" } });
++}
++
++const completed = (t: Trial) => t.outcome === "completed" && t.verified === true;
++const positive = (n: number) => Number.isFinite(n) && n > 0;
++
++/** Fail closed: an old chief-only run or an unmatched task is not a baseline. */
++export function compareEfficiency(before: RunFile, after: RunFile, minimumReduction = 0) {
++  if (!Number.isFinite(minimumReduction) || minimumReduction < 0 || minimumReduction > 1) throw new Error("Reduction must be between 0 and 1");
++  if (before.provider !== after.provider || before.model !== after.model || before.settings.permissionLevel !== after.settings.permissionLevel ||
++      before.settings.trials !== after.settings.trials || before.tasks.length !== after.tasks.length || before.id === after.id) {
++    throw new Error("Require two distinct matched runs with the same provider, model, permissions, tasks and repetitions");
++  }
++  if (before.paid !== after.paid || before.harness.commit !== after.harness.commit || before.harness.version !== after.harness.version) {
++    throw new Error("Use the same harness build and billing conditions");
++  }
++  const regressions: string[] = [];
++  let currency: string | undefined;
++  function measure(run: RunFile) {
++    const repetitions = run.settings.trials;
++    if (!run.endedAt || !Number.isSafeInteger(repetitions) || repetitions < 3 || !run.tasks.length ||
++        new Set(run.tasks.map(t => t.name)).size !== run.tasks.length || run.trials.length !== run.tasks.length * repetitions) {
++      throw new Error("Require finished runs with at least three trials per task");
++    }
++    let cached = 0, spend = 0, output = 0, input = 0, verified = 0, retries = 0, workers = 0, durationMs = 0;
++    for (const task of before.tasks) {
++      const other = run.tasks.find(t => t.name === task.name);
++      const attempts = run.trials.filter(t => t.task === task.name);
++      if (!other || other.hash !== task.hash || other.revision !== task.revision || attempts.length !== repetitions ||
++          new Set(attempts.map(t => t.trial)).size !== repetitions) throw new Error(`Unmatched task: ${task.name}`);
++      for (const t of attempts) {
++        const reference = before.trials.find(r => r.task === t.task);
++        if (!t.accounting?.revision || t.accounting.revision !== reference?.accounting?.revision || !reference.settings || !t.settings ||
++            fixedSettings(t.settings) !== fixedSettings(reference.settings) || t.interventions !== 0) {
++          throw new Error(`Unmatched revision, checks, permissions or effort: ${task.name}`);
++        }
++        const arm = attempts[0]!.settings;
++        if (arm?.adaptiveThinking !== t.settings.adaptiveThinking || arm?.tools.interface !== t.settings.tools.interface) {
++          throw new Error("Mixed optimization settings within one task");
++        }
++        if (t.taskHash !== task.hash || !Number.isSafeInteger(t.trial) || t.trial < 1 || t.trial > repetitions || !TRIAL_OUTCOMES.includes(t.outcome) ||
++            !t.accounting?.complete || t.unpriced.length || t.unknownTurns || t.cost.length !== 1 || !positive(t.requests) ||
++            (t.outcome === "completed" && (!completed(t) || !t.checks?.some(c => c.required) || t.checks.some(c => c.required && c.outcome !== "pass")))) {
++          throw new Error(`Incomplete evidence: ${task.name} trial ${t.trial}`);
++        }
++        const cost = t.cost[0]!;
++        const key = `${cost.provider}/${cost.unit}`;
++        currency ??= key;
++        if (cost.notional || key !== currency || !Number.isFinite(cost.amount) || cost.amount < 0 ||
++            ![t.tokens.input, t.tokens.cacheRead, t.tokens.cacheWrite, t.tokens.output].every(n => Number.isSafeInteger(n) && n >= 0)) {
++          throw new Error("Need comparable billed costs and token counts");
++        }
++        verified += Number(completed(t));
++        spend += cost.amount;
++        output += t.tokens.output;
++        cached += t.tokens.cacheRead;
++        input += t.tokens.input + t.tokens.cacheRead + t.tokens.cacheWrite;
++        retries += t.accounting.retries;
++        workers += t.accounting.workers;
++        durationMs += t.durationMs;
++      }
++    }
++    if (!verified) throw new Error("No verified completions");
++    return { verified, attempts: run.trials.length, workers, retries, durationMs, input, cached, output, spend,
++      outputPerVerified: output / verified, costPerVerified: spend / verified };
++  }
++  const baseline = measure(before), candidate = measure(after);
++  for (const task of before.tasks) {
++    const trials = (run: RunFile) => run.trials.filter(t => t.task === task.name);
++    const a = trials(before), b = trials(after);
++    for (const outcome of TRIAL_OUTCOMES) {
++      if (outcome === "completed") continue;
++      if (b.filter(t => t.outcome === outcome).length > a.filter(t => t.outcome === outcome).length) regressions.push(`${task.name}: more ${outcome} outcomes`);
++    }
++  }
++  if (!positive(baseline.outputPerVerified) || !positive(baseline.costPerVerified)) throw new Error("No positive baseline");
++  if (candidate.costPerVerified >= baseline.costPerVerified) regressions.push("Cost per verified task did not fall");
++  const outputReduction = 1 - candidate.outputPerVerified / baseline.outputPerVerified;
++  if (outputReduction <= 0 || outputReduction + Number.EPSILON < minimumReduction) regressions.push("Output reduction below target");
++  return { currency, paid: before.paid, baseline, candidate, outputReduction, regressions, pass: regressions.length === 0 };
++}
+diff --git a/src/eval/run.ts b/src/eval/run.ts
+index d811dc6..b0c47bb 100644
+--- a/src/eval/run.ts
++++ b/src/eval/run.ts
+@@ -7,7 +7,8 @@ import type { TurnUsage, Tokens } from "../cost.ts";
+ import { FileOutputStore } from "../context/output-store.ts";
+ import { loadExtensions } from "../extensions.ts";
+ import { connect as gatewayConnect, type Connection, type ProviderName } from "../gateway.ts";
+-import { qmHome } from "../paths.ts";
++import { gitInfo } from "../workspace.ts";
++import { qmHome, sessionsDir } from "../paths.ts";
+ import { newSessionId, readRecord } from "../record.ts";
+ import { Session } from "../runner.ts";
+ import { isSettingKey, loadSettings, settingProblem, SETTING_KEYS, type LoadedSettings, type SettingKey, type Settings } from "../settings.ts";
+@@ -67,6 +68,8 @@ export type Trial = {
+   unpriced: string[];
+   /** How many turns had no price (ticket 04); absent in runs before it. */
+   unknownTurns?: number;
++  /** Includes the chief and all started workers. Absent on old chief-only captures. */
++  accounting?: { revision: string | null; complete: boolean; workers: number; retries: number };
+   /** The settings the session ran on, as its `session_start` recorded them. */
+   settings?: Settings;
+ };
+@@ -317,6 +320,7 @@ type TrialBase = Pick<Trial, "task" | "taskHash" | "trial" | "kept" | "filesChan
+ /** Setup, the session, its checks and the outcome, in a worktree made for it. */
+ async function sessionTrial(task: EvalTask, worktree: string, ctx: TrialContext, base: TrialBase, started: number): Promise<Trial> {
+   const empty = { requests: 0, tokens: noTokens(), cost: [] as CostSplit[], unpriced: [] as string[] };
++  const revision = (await gitInfo(worktree))?.head ?? null;
+   const at = { ...base, worktree };
+   // The worktree's settings, as a session there would get them, with the run's overrides over them (`--set`), the
+   // task's checks in place of the project's, and the baseline always on: a regression is a check passing at the
+@@ -344,7 +348,10 @@ async function sessionTrial(task: EvalTask, worktree: string, ctx: TrialContext,
+   const connection = await ctx.connect(ctx.provider, ctx.model);
+   const sessionId = newSessionId();
+   const extensions = await loadExtensions({ cwd: worktree, settings, model: connection.model.id, sessionId });
+-  const session = new Session({ connection, cwd: worktree, onEvent: () => {}, permissionLevel: "yolo", settings, extensions });
++  const workers = new Set<string>();
++  const session = new Session({ connection, cwd: worktree, permissionLevel: "yolo", settings, extensions,
++    onEvent(event) { if (event.type === "worker_started") workers.add(event.workerId); },
++  });
+   const ids = { sessionId: session.record.sessionId, record: session.record.path };
+   const sessionStarted = Date.now();
+   let timedOut = false;
+@@ -361,6 +368,11 @@ async function sessionTrial(task: EvalTask, worktree: string, ctx: TrialContext,
+   let error: string | undefined;
+   try {
+     turnOk = await session.turn(task.prompt);
++    // Both arms get the same optional, task-hashed recovery opportunity.
++    if (turnOk && !timedOut && !session.ended && !session.lastTurnInterrupted && task.recoveryPrompt &&
++        session.verdict().checks.some(check => check.required && check.outcome === "fail-new" && !check.latest?.baseline)) {
++      turnOk = await session.turn(task.recoveryPrompt);
++    }
+     // As `qm run` ends: an extension's `session_ending` may run one more turn.
+     if (turnOk && !timedOut) await session.ending("user_exit");
+   } catch (e) {
+@@ -384,9 +396,31 @@ async function sessionTrial(task: EvalTask, worktree: string, ctx: TrialContext,
+     error ??= `the checks failed to run: ${e instanceof Error ? e.message : String(e)}`;
+   }
+   session.end("user_exit");
+-  const events = readRecord(session.record.path, () => {});
++  const accounting = { revision, complete: true, workers: workers.size, retries: 0 };
++  const incomplete = () => { accounting.complete = false; };
++  const events = readRecord(session.record.path, incomplete);
+   const filesChanged = new Set(events.filter((e) => e.type === "file_changed").map((e) => String(e.path))).size;
+-  const figures = usageFigures(events.filter((e) => e.type === "turn_usage") as unknown as TurnUsage[]);
++  // Worker lifecycle events are live, not in the chief record. Eval workers cannot
++  // delegate. Read only this trial's workers, never scan unrelated sessions.
++  const turns: TurnUsage[] = [];
++  function collect(record: typeof events) {
++    const usage = record.filter(e => e.type === "turn_usage") as unknown as TurnUsage[];
++    if (!record.some(e => e.type === "session_end") || !usage.length || usage.some(t => t.countedLocally || t.cacheReported === false || !t.requests)) incomplete();
++    for (const event of record) {
++      if (event.type === "request_retry" && event.waitFrom !== "renewed-token") accounting.retries++;
++      if (event.type === "request_failed" && event.sent !== false && ![400, 401, 403, 404, 413, 429].includes(Number(event.status))) incomplete();
++    }
++    turns.push(...usage);
++  }
++  collect(events);
++  for (const worker of workers) {
++    try {
++      const record = readRecord(join(sessionsDir(), worker + ".jsonl"), incomplete);
++      if (record.some(e => e.type === "started_from" && e.kind === "brief" && e.chief === sessionId)) collect(record);
++      else incomplete();
++    } catch { incomplete(); }
++  }
++  const figures = usageFigures(turns);
+   const recorded = events.find((e) => e.type === "session_start")?.settings as Settings | undefined;
+   const { outcome, why } = classify({ ...(error !== undefined ? { error } : {}), timedOut, turnOk, interrupted, filesChanged, ...(verdict ? { verdict } : {}) });
+   return {
+@@ -410,6 +444,7 @@ async function sessionTrial(task: EvalTask, worktree: string, ctx: TrialContext,
+     filesChanged,
+     durationMs: Date.now() - started,
+     sessionMs,
++    accounting,
+     ...figures,
+     ...(recorded ? { settings: recorded } : {}),
+   };
+diff --git a/src/eval/task.ts b/src/eval/task.ts
+index 4bfdfc5..7f0ef36 100644
+--- a/src/eval/task.ts
++++ b/src/eval/task.ts
+@@ -39,6 +39,7 @@ export type EvalTask = {
+   remote: boolean;
+   revision: string;
+   prompt: string;
++  recoveryPrompt?: string;
+   /** The task's own checks; undefined to use the project's checks at the revision. */
+   checks?: CheckConfig[];
+   setup?: string;
+@@ -48,7 +49,7 @@ export type EvalTask = {
+ 
+ export class TaskError extends Error {}
+ 
+-const FIELDS = ["repo", "revision", "prompt", "checks", "setup", "timeoutMinutes", "description"];
++const FIELDS = ["repo", "revision", "prompt", "recoveryPrompt", "checks", "setup", "timeoutMinutes", "description"];
+ 
+ /** A git URL rather than a path: `https://`, `ssh://`, `git://`, `file://`, or `user@host:path`. */
+ export const isGitUrl = (repo: string) => /^(https?|ssh|git|file):\/\//i.test(repo) || /^[\w.-]+@[\w.-]+:/.test(repo);
+@@ -66,6 +67,7 @@ export function taskProblem(value: unknown): string | undefined {
+   if (typeof v.revision !== "string" || !v.revision.trim()) return 'has no "revision": the commit each trial starts from';
+   if (v.revision.trim().startsWith("-")) return 'has a "revision" that starts with "-"';
+   if (typeof v.prompt !== "string" || !v.prompt.trim()) return 'has no "prompt": the message the session is sent';
++  if (v.recoveryPrompt !== undefined && (typeof v.recoveryPrompt !== "string" || !v.recoveryPrompt.trim())) return 'has an empty or invalid "recoveryPrompt"';
+   if (v.checks !== undefined) {
+     const problem = checkListProblem(v.checks);
+     if (problem) return `has a "checks" that ${problem}`;
+@@ -104,6 +106,7 @@ export function loadTask(folder: string): EvalTask {
+     remote,
+     revision: v.revision.trim(),
+     prompt: v.prompt,
++    ...(v.recoveryPrompt ? { recoveryPrompt: v.recoveryPrompt } : {}),
+     ...(v.checks !== undefined ? { checks: (v.checks as Record<string, unknown>[]).map(filledCheck) } : {}),
+     ...(v.setup !== undefined ? { setup: v.setup } : {}),
+     timeoutMinutes: v.timeoutMinutes ?? DEFAULT_TIMEOUT_MINUTES,
+diff --git a/src/output-profile.ts b/src/output-profile.ts
+index 3fdd8c6..0194817 100644
+--- a/src/output-profile.ts
++++ b/src/output-profile.ts
+@@ -59,6 +59,9 @@ export function outputProfile(events: readonly SessionEvent[]) {
+         repeatedLines += sharedEdgeLines(args.oldText, args.newText);
+         chars.oldText += escapedLength(args.oldText);
+         chars.replacement += escapedLength(args.newText);
++      } else if (op === "edit" && typeof args.range === "string" && typeof args.newText === "string") {
++        edits++;
++        chars.replacement += escapedLength(args.newText);
+       } else if (op === "write" && typeof args.content === "string") {
+         chars.replacement += escapedLength(args.content);
+       }
+diff --git a/src/prompt-preview.ts b/src/prompt-preview.ts
+index b5ceeb0..74f38f7 100644
+--- a/src/prompt-preview.ts
++++ b/src/prompt-preview.ts
+@@ -1,3 +1,4 @@
++import { compactDefinition } from "./tools/compact.ts";
+ import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
+ import { dirname, join, resolve } from "node:path";
+ import { FileOutputStore, outputsDir } from "./context/output-store.ts";
+@@ -156,7 +157,7 @@ export async function previewPrompts(cwd: string, now?: Date, desktop = false):
+     const code = codeNames.map((name) => ({ name, description: descriptions[name]!, parameters: CODE_TOOL_PARAMETERS[name] }));
+     const browser = browserNames.map((name) => ({ name, description: descriptions[name]!, parameters: BROWSER_PARAMETERS }));
+     const stages = stageNames.map(name => ({ name, description: descriptions[name]!, parameters: STAGE_DONE_PARAMETERS }));
+-    const tools = [...toolDefinitions([...sent, ...(lookup?.tools ?? [])]), ...code, ...browser, ...delegate, ...stages];
++    const tools = [...toolDefinitions([...(settings.tools.interface === "compact" ? sent.map(compactDefinition) : sent), ...(lookup?.tools ?? [])]), ...code, ...browser, ...delegate, ...stages];
+ 
+     const extensionOf = (by: string) => extensions.sources.find((source) => source.name === by);
+     const extensionToolSources = Object.fromEntries(
+diff --git a/src/prompts.ts b/src/prompts.ts
+index 5267a08..8fd4855 100644
+--- a/src/prompts.ts
++++ b/src/prompts.ts
+@@ -31,6 +31,7 @@ import builtinTasksReminder from "../prompts/TASKS-REMINDER.md" with { type: "te
+ import builtinTasksHandoff from "../prompts/TASKS-HANDOFF.md" with { type: "text" };
+ // Delegating (milestone ten): the chief's tool, and the framing of a worker's brief.
+ import builtinDelegate from "../prompts/tools/delegate.md" with { type: "text" };
++import compactWorker from "../prompts/WORKER-COMPACT.md" with { type: "text" };
+ import builtinWorker from "../prompts/WORKER.md" with { type: "text" };
+ // Code intelligence (milestone eleven): resident where the folder holds TypeScript (ADR-0025).
+ import builtinDefinition from "../prompts/tools/definition.md" with { type: "text" };
+@@ -106,6 +107,7 @@ export const BUILTIN_PROMPTS: Readonly<Record<string, string>> = {
+   "tools/delegate.md": builtinDelegate,
+   // Resolved when a `delegate` call starts its workers; each worker's `started_from` records its source and hash.
+   "WORKER.md": builtinWorker,
++  "WORKER-COMPACT.md": compactWorker,
+   "tools/definition.md": builtinDefinition,
+   "tools/references.md": builtinReferences,
+   "tools/diagnostics.md": builtinDiagnostics,
+diff --git a/src/runner.ts b/src/runner.ts
+index ac7e2d9..303a57d 100644
+--- a/src/runner.ts
++++ b/src/runner.ts
+@@ -1,3 +1,4 @@
++import { CompactCalls, compactDefinition } from "./tools/compact.ts";
+ import type { PromptProvenance } from "./prompt-provenance.ts";
+ import { fixedCharacters } from "./context/size.ts";
+ import { planMasks, planSummary } from "./context/strategy.ts";
+@@ -29,7 +30,7 @@ import { decide, decideWithoutAsking, DEFAULT_PERMISSION_LEVEL, deniedReason, is
+ import { loadRules, proposePrefix, ruleBook } from "./permission-rules.ts";
+ import { chooseShell, GIT_BASH_NOT_FOUND, type ShellChoice } from "./tools/index.ts";
+ import { asOp, FILE } from "./tools/file-op.ts";
+-import { isThinkingSetting, TOOL_NAMES, type ThinkingSetting, type ToolName } from "./settings.ts";
++import { isThinkingSetting, THINKING_LEVELS, TOOL_NAMES, type ThinkingSetting, type ToolName } from "./settings.ts";
+ import { previousContent, type PreviousContent } from "./tools/previous.ts";
+ import { TurnWarnings } from "./warnings.ts";
+ import { AttemptLog, type ProviderLimitError } from "./retry.ts";
+@@ -243,6 +244,7 @@ export class Session {
+   readonly checkpoints: CheckpointStore;
+   /** The stale-file guard's memory: what the session last saw of each file, rebuilt from the record for a continued session. */
+   private readonly seen: SeenFiles;
++  private readonly compact?: CompactCalls;
+   /** The scan around each shell command (ticket 02): in git only, undefined outside it. */
+   private readonly shellScan: ShellScan | undefined;
+   /** Each running call's tool and arguments, by call id, for the guard to read its result. */
+@@ -963,6 +965,14 @@ export class Session {
+       const describe = (name: string) => descriptions[name]!;
+       this.tools = [...sent, ...(this.lookup?.tools ?? []), ...describeTools(code, describe), ...describeTools(browser, describe), ...describeTools(delegate, describe), ...describeTools(stageTools, describe)];
+     }
++    if (recorded ? recorded.tools.some(t => t.name === "edit" && t.parameters.properties?.range || t.name === "tasks" && t.parameters.properties?.statuses) : toolInterface === "compact") {
++      const compact = this.compact = new CompactCalls(this.cwd, this.seen);
++      this.tools = this.tools.map(tool => {
++        const definition = recorded ? tool : compactDefinition(tool);
++        if (tool.name !== "edit" && tool.name !== "tasks") return definition;
++        return { ...definition, prepareArguments: (raw: unknown) => compact.expand(tool.name, raw) };
++      });
++    }
+     const handoffProjectFiles = Object.values(this.handoffPrompts)
+       .filter((prompt) => prompt.layer === "project")
+       .map((prompt) => projectFileName("prompts", prompt.name));
+@@ -1278,6 +1288,12 @@ export class Session {
+     if (!this.reportDue) return undefined;
+     this.reportDue = false;
+     const reported = reportedVerdict(this.verdict());
++    if (this.settings.settings.adaptiveThinking && this.model.reasoning && this.thinking !== "off" &&
++        reported.checks.some(check => check.required && check.outcome === "fail-new" && !check.reused)) {
++      const supported = this.connection.thinkingLevels;
++      const next = supported.includes(this.thinking) && THINKING_LEVELS.slice(THINKING_LEVELS.indexOf(this.thinking) + 1).find(level => supported.includes(level));
++      if (next) reported.boost = { from: this.thinking, to: next };
++    }
+     this.record.append("checks_reported", { verdict: reported });
+     const text = checksNoticeText(reported);
+     return { reported, text, prompt: { text, fields: { by: "quartermaster", notice: "checks" } } };
+@@ -1557,7 +1573,12 @@ export class Session {
+         const read = acting.name === "read" ? acting.args as { path?: unknown; offset?: unknown; limit?: unknown } | undefined : undefined;
+         const path = typeof read?.path === "string" && read.offset === undefined && read.limit === undefined ? resolve(this.cwd, read.path) : undefined;
+         const skillName = path && matchSkillRead(this.discoveredSkills, path)?.name;
+-        const call = { toolCallId: event.toolCallId, name: event.toolName, ...via, arguments: event.args, ...previous, ...(skillName ? { skillName } : {}) };
++        let displayArgs = event.args;
++        if (this.compact) {
++          try { displayArgs = this.compact.expand(event.toolName, event.args); }
++          catch { /* prepareArguments rejects invalid selectors as ordinary tool errors. */ }
++        }
++        const call = { toolCallId: event.toolCallId, name: event.toolName, ...via, arguments: displayArgs, ...previous, ...(skillName ? { skillName } : {}) };
+         this.record.append("tool_call", call);
+         this.emit({ type: "tool_call", ...call });
+         this.phase = { during: "tool", toolCallId: event.toolCallId };
+@@ -1660,10 +1681,13 @@ export class Session {
+     if (this.extensions.events.handles("turn_start")) await this.extensions.events.notify("turn_start", { turn: this.turns });
+     this.fallbackNotes = [];
+     // Read afresh for each run of the loop: a fallback changes the model mid-turn (ADR-0026).
++    // A fallback may use different levels. Never carry a boost to another connection.
++    const initialConnection = this.connection;
++    const effort = () => this.connection === initialConnection ? report?.reported.boost?.to ?? this.thinking : this.thinking;
+     const loopConfig = (): Parameters<typeof runAgentLoop>[2] => ({
+       model: this.model,
+       // Thinking, with a readable summary where the provider gives one (ADR-0017); only for a model that can.
+-      ...(this.model.reasoning && this.thinking !== "off" ? { reasoning: this.thinking } : {}),
++      ...(this.model.reasoning && this.thinking !== "off" ? { reasoning: effort() as Exclude<ThinkingSetting, "off"> } : {}),
+       convertToLlm: (messages) => messages as Message[],
+       // Old tool outputs go as references, and older messages as a summary, by decisions recorded before the request (ADR-0020, ADR-0028).
+       transformContext: async (sent) => this.maskOld(sent),
+@@ -1681,6 +1705,18 @@ export class Session {
+         const full = { content: changed?.content ?? result.content, details: result.details, isError: changed?.isError ?? isError };
+         const store = storingFor(this.outputs(), { toolCallId: toolCall.id, toolName: toolCall.name });
+         const shown = preview(full, { toolName: toolCall.name, args, cap: this.toolOutputCap, rules: this.previewRules, store });
++        if (this.compact && !changed && !full.isError) {
++          const details = result.details as { fileSha256?: string; items?: { content: string }[] } | undefined;
++          if (toolCall.name === "tasks" && details?.items) this.compact.rememberTasks(details.items);
++          const read = args as { path: string; offset?: number; limit?: number };
++          if (toolCall.name === "read" && details?.fileSha256 && (read.offset || read.limit)) {
++            const text = textOf(shown.content);
++            if (text === textOf(full.content) && text.length + 30 <= this.toolOutputCap) {
++              const tagged = this.compact.rememberRead(read.path, details.fileSha256, text);
++              return { ...shown, content: [{ type: "text", text: tagged }], isError: false };
++            }
++          }
++        }
+         return { ...shown, isError: full.isError };
+       },
+       // After Ctrl+C the turn ends once its tool calls have results: no further request is sent.
+diff --git a/src/settings.ts b/src/settings.ts
+index 40b541d..9a64772 100644
+--- a/src/settings.ts
++++ b/src/settings.ts
+@@ -38,7 +38,7 @@ export const SHELLS: readonly ShellName[] = ["powershell", "bash"];
+ export const TOOL_NAMES = ["read", "write", "edit", "shell", "grep", "find", "ls"] as const;
+ export type ToolName = (typeof TOOL_NAMES)[number];
+ /** The tool interfaces `tools.interface` chooses between (milestone 7B, ticket 05). */
+-export const TOOL_INTERFACES = ["default", "short", "file"] as const;
++export const TOOL_INTERFACES = ["default", "short", "file", "compact"] as const;
+ export type ToolInterface = (typeof TOOL_INTERFACES)[number];
+ 
+ export type Settings = {
+@@ -53,6 +53,8 @@ export type Settings = {
+    * (ADR-0017); `off` asks for none. A model that cannot reason is sent nothing either way.
+    */
+   thinking: ThinkingSetting;
++  /** Allow one step more reasoning on the turn receiving a new required failure. */
++  adaptiveThinking: boolean;
+   /** The permission level a session starts with when none is chosen. */
+   permissionLevel: PermissionLevel;
+   /** The shell the shell tool runs commands in. */
+@@ -158,6 +160,7 @@ export const DEFAULT_SETTINGS: Settings = {
+   provider: null,
+   model: null,
+   thinking: "medium",
++  adaptiveThinking: false,
+   permissionLevel: DEFAULT_PERMISSION_LEVEL,
+   shell: "powershell",
+   // The built-in extensions' core tools are promoted here (tickets 07 and 09 add theirs): the task list's `tasks`.
+@@ -210,6 +213,7 @@ const SCHEMA = {
+   desktop: { autoCollapseOutput: boolean, graphics: (v) => v === "smooth" || v === "system" ? undefined : "must be smooth or system" },
+   provider: (v) => (v === null || (typeof v === "string" && isProvider(v)) ? undefined : `is not a provider (${PROVIDERS.join(", ")}), or null for none`),
+   model: nameOrNull("a model id"),
++  adaptiveThinking: boolean,
+   thinking: (v) => (isThinkingSetting(v) ? undefined : `is not a thinking level (${THINKING_LEVELS.join(", ")})`),
+   permissionLevel: (v) => (typeof v === "string" && isPermissionLevel(v) ? undefined : `is not a permission level (${PERMISSION_LEVELS.join(", ")})`),
+   shell: (v) => (typeof v === "string" && (SHELLS as string[]).includes(v) ? undefined : `is not a shell (${SHELLS.join(", ")})`),
+diff --git a/src/tools/compact.ts b/src/tools/compact.ts
+new file mode 100644
+index 0000000..74f72ab
+--- /dev/null
++++ b/src/tools/compact.ts
+@@ -0,0 +1,67 @@
++import { Type } from "@mariozechner/pi-ai";
++import { resolve } from "node:path";
++import type { SeenFiles } from "../checkpoints/seen.ts";
++
++/** Only direct tools in the opt-in arm. Keep the original exact forms available. */
++export function compactDefinition<T extends { name: string; parameters: any }>(tool: T): T {
++  const extra = tool.name === "edit" && tool.parameters.properties?.oldText
++    ? { range: Type.String({ description: "Instead of oldText: snapshot:first:last from the latest numbered read (offset/limit). Inclusive unique lines, excluding final line ending. Read again after edits." }) }
++    : tool.name === "tasks" && tool.parameters.properties?.items
++      ? { statuses: Type.String({ description: "Instead of items after a full list in this run (resend after resume): one letter per task in order, p pending, w in progress, d done." }) }
++      : undefined;
++  if (!extra) return tool;
++  const parameters = { ...tool.parameters, properties: { ...tool.parameters.properties, ...extra },
++    required: (tool.parameters.required ?? []).filter((key: string) => key !== (tool.name === "edit" ? "oldText" : "items")) };
++  return { ...tool, parameters };
++}
++
++/** One bounded displayed range, never a read from disk on the model's behalf.
++ * A resumed session must read again or use exact text. No new persistent state. */
++export class CompactCalls {
++  private read?: { path: string; hash: string; first: number; lines: string[] };
++  private tasks?: string[];
++
++  constructor(private cwd: string, private seen: SeenFiles) {}
++
++  rememberTasks(items: { content: string }[]) {
++    this.tasks = items.map(item => item.content);
++  }
++
++  rememberRead(path: string, hash: string, numbered: string): string {
++    if (numbered.length > 65536) return numbered;
++    const rows = numbered.split("\n");
++    const footer = /^\[lines (\d+)-(\d+) of \d+\]$/.exec(rows.pop() ?? "");
++    if (!footer || rows.length !== Number(footer[2]) - Number(footer[1]) + 1) return numbered;
++    const first = Number(footer[1]);
++    if (!rows.every((row, i) => row.startsWith(`${first + i}\t`))) return numbered;
++    this.read = { path, hash, first, lines: rows.map(row => row.slice(row.indexOf("\t") + 1)) };
++    return numbered + `\n[snapshot ${hash.slice(0, 16)}]`;
++  }
++
++  // Resolve before permissions, validation by the original tool, and recovery logging.
++  // The assistant message keeps the original compact arguments for wire replay.
++  expand(name: string, raw: unknown): unknown {
++    if (!raw || typeof raw !== "object") return raw;
++    const args = raw as Record<string, unknown>;
++    if (name === "tasks") {
++      if (args.statuses === undefined && Array.isArray(args.items)) return args;
++      const codes = args.statuses;
++      if (args.items !== undefined || !this.tasks || typeof codes !== "string" || codes.length !== this.tasks.length || /[^pwd]/.test(codes)) {
++        throw new Error("Send the full task list or one p/w/d status per existing item.");
++      }
++      return { items: this.tasks.map((content, i) => ({ content, status: codes[i] === "p" ? "pending" : codes[i] === "w" ? "in_progress" : "done" })) };
++    }
++    if (name !== "edit" || (args.range === undefined && typeof args.oldText === "string")) return args;
++    const match = typeof args.range === "string" && /^([a-f0-9]{16}):(\d+):(\d+)$/.exec(args.range);
++    const read = this.read;
++    if (args.oldText !== undefined || !match || !read || read.path !== args.path || match[1] !== read.hash.slice(0, 16) ||
++        this.seen.get(resolve(this.cwd, read.path)) !== read.hash) {
++      throw new Error("Use oldText or a current snapshot:first:last. Read the range again.");
++    }
++    const start = Number(match[2]) - read.first, end = Number(match[3]) - read.first;
++    if (start < 0 || end < start || end >= read.lines.length) throw new Error("Range outside the numbered read.");
++    const oldText = read.lines.slice(start, end + 1).join("\n").replace(/\r$/, "");
++    if (!oldText) throw new Error("Range is empty. Include unique surrounding lines.");
++    return { path: read.path, oldText, newText: args.newText };
++  }
++}
+diff --git a/src/tools/edit.ts b/src/tools/edit.ts
+index 691d373..db6640f 100644
+--- a/src/tools/edit.ts
++++ b/src/tools/edit.ts
+@@ -33,9 +33,9 @@ export function editTool(context: ToolContext): UndescribedTool<typeof parameter
+       if (at < 0) {
+         throw new Error(`The text to replace was not found in ${path}. The file was not changed. The text must match exactly, including whitespace and line endings.`);
+       }
+-      const count = before.split(oldText).length - 1;
+-      if (count > 1) {
+-        throw new Error(`The text to replace occurs ${count} times in ${path}. The file was not changed. Give more of the surrounding text so that it occurs once.`);
++      // split misses overlapping occurrences (e.g. lines 1–2 and 2–3 in a/a/a).
++      if (before.indexOf(oldText, at + 1) !== -1) {
++        throw new Error(`The text to replace occurs more than once in ${path}. The file was not changed. Give more of the surrounding text so that it occurs once.`);
+       }
+       // Sliced, not String.replace, so "$&" and the like in newText stay literal.
+       const after = before.slice(0, at) + newText + before.slice(at + oldText.length);
+diff --git a/src/workers/delegate.ts b/src/workers/delegate.ts
+index 1e04cd3..4146ebb 100644
+--- a/src/workers/delegate.ts
++++ b/src/workers/delegate.ts
+@@ -131,7 +131,9 @@ export function delegateTool(chief: () => Chief, roles: Record<string, string>):
+       }
+       if (problems.length > 0) throw new Error(`No worker was started. ${problems.join(" ")}`);
+       // Resolved once for the call, so every worker of it is framed by the same text.
+-      const framing = resolvePrompt(WORKER_PROMPT, host.cwd);
++      const standard = resolvePrompt(WORKER_PROMPT, host.cwd);
++      const framing = host.settings.settings.tools.interface === "compact" && standard.layer === "builtin"
++        ? resolvePrompt("WORKER-COMPACT.md", host.cwd) : standard;
+       // One prompt at a time from this call's workers: the chief's client has one place to answer (ticket 03).
+       // Reserve the whole batch synchronously. Concurrent calls cannot share slots.
+       if (maxPerRun != null && reserved + jobs.length > maxPerRun) {
+diff --git a/test/checks-auto.test.ts b/test/checks-auto.test.ts
+index ca84435..44ffb4b 100644
+--- a/test/checks-auto.test.ts
++++ b/test/checks-auto.test.ts
+@@ -293,3 +293,19 @@ test("untracked shell edits followed by an excluded write still rerun the check"
+   expect(s.verdict().verified).toBe(false);
+   s.end("user_exit");
+ });
++
++test("adaptive thinking raises only the correction turn and retains the chosen baseline", async () => {
++  writeFileSync(join(work, ".quartermaster", "config.json"), JSON.stringify({ checks: [STATUS], thinking: "low", adaptiveThinking: true }));
++  fake.script(call("w1", "write", { path: "broken.txt", content: "oops\n" }), { chunks: ["Wrote it."] }, { chunks: ["Checked."] }, { chunks: ["Done."] });
++  const { s, record } = await session();
++  await s.turn("break it");
++  await s.turn("what now?");
++  await s.turn("thanks");
++  s.end("user_exit");
++  const verdict = record().find(e => e.type === "checks_reported")!.verdict;
++  expect(verdict).toMatchObject({ boost: { from: "low", to: "medium" } });
++  const budgets = fake.requests.map(r => r.json.thinking.budget_tokens);
++  expect(budgets[2]).toBeGreaterThan(budgets[1]);
++  expect(budgets[3]).toBe(budgets[1]);
++  expect(record().some(e => e.type === "model_changed")).toBe(false);
++});
+diff --git a/test/efficiency.test.ts b/test/efficiency.test.ts
+new file mode 100644
+index 0000000..12da971
+--- /dev/null
++++ b/test/efficiency.test.ts
+@@ -0,0 +1,43 @@
++import { expect, test } from "bun:test";
++import { compareEfficiency } from "../src/eval/efficiency.ts";
++import { DEFAULT_SETTINGS } from "../src/settings.ts";
++import { totalsOf, type RunFile } from "../src/eval/run.ts";
++
++function fixture(id: string, output: number): RunFile {
++  return {
++    format: 1, totals: totalsOf([]), id, suite: "fixtures", provider: "test", model: "test", paid: false,
++    harness: { version: "test", commit: "a" }, settings: { trials: 3, permissionLevel: "yolo", keep: false },
++    tasks: [{ name: "edit", hash: "hash", revision: "a", repo: "repo", folder: "edit", checks: "task", timeoutMinutes: 1 }],
++    startedAt: "start", endedAt: "end", trials: [1, 2, 3].map(trial => ({
++      why: "fixture", kept: false, filesChanged: 1, interventions: 0, startedAt: "start", task: "edit", taskHash: "hash", trial, outcome: trial === 3 ? "failed" : "completed", verified: trial !== 3,
++      checks: [{ name: "test", required: true, outcome: trial === 3 ? "fail-new" : "pass" }],
++      settings: structuredClone(DEFAULT_SETTINGS), accounting: { revision: "a", complete: true, retries: 0, workers: 1 }, requests: 2, unpriced: [], durationMs: 100,
++      tokens: { input: 10, cacheRead: 20, cacheWrite: 1, output },
++      cost: [{ provider: "test", unit: "credits", amount: output + 1, output, input: 1, cacheRead: 0, cacheWrite: 0 }],
++    })),
++  };
++}
++
++test("all attempts count per verified success, including failed work", () => {
++  const a = fixture("a", 100), b = fixture("b", 60);
++  const result = compareEfficiency(a, b, 0.4);
++  expect(result.pass).toBe(true);
++  expect(result.candidate).toMatchObject({ input: 93, workers: 3, outputPerVerified: 90, costPerVerified: 91.5 });
++  b.trials[2]!.cost[0]!.amount = 500;
++  expect(compareEfficiency(a, b).pass).toBe(false);
++});
++
++test("cheaper failed work cannot pass; missing, estimated or incomparable evidence is inconclusive", () => {
++  const a = fixture("a", 100), b = fixture("b", 30);
++  b.trials[0]!.outcome = "regression";
++  b.trials[0]!.verified = false;
++  expect(compareEfficiency(a, b).pass).toBe(false);
++  for (const change of [(r: RunFile) => r.trials.pop(), (r: RunFile) => r.trials[0]!.settings!.thinking = "off",
++    (r: RunFile) => r.trials[0]!.accounting!.revision = "b", (r: RunFile) => r.trials[0]!.checks![0]!.outcome = "fail-new", (r: RunFile) => delete r.trials[0]!.accounting,
++    (r: RunFile) => r.trials[0]!.accounting!.complete = false, (r: RunFile) => r.trials[0]!.unpriced.push("test"),
++    (r: RunFile) => r.trials[0]!.cost[0]!.notional = true, (r: RunFile) => r.tasks[0]!.revision = "other"]) {
++    const changed = fixture("c", 25);
++    change(changed);
++    expect(() => compareEfficiency(a, changed)).toThrow();
++  }
++});
+diff --git a/test/eval-run.test.ts b/test/eval-run.test.ts
+index 5f614e1..7800800 100644
+--- a/test/eval-run.test.ts
++++ b/test/eval-run.test.ts
+@@ -269,3 +269,28 @@ test("qm eval run from the command line: the suite runs, each trial's line is pr
+   expect(bad.exitCode).toBe(1);
+   expect(bad.stderr.toString()).toContain("--trials takes a whole number from 1 to 100");
+ });
++
++test("trial accounting includes the worker's own output exactly once", async () => {
++  fake.script(
++    { chunks: [], toolUse: { id: "delegate1", name: "delegate", input: { jobs: [{ brief: "Review the fixture" }] } }, usage: { input: 100, output: 10 } },
++    { chunks: ["Reviewed."], usage: { input: 200, output: 80 } },
++    { chunks: ["Done."], usage: { input: 300, output: 20 } },
++  );
++  const result = await runEvaluation({ suite: join(suite, "1-fixes"), provider: "anthropic", model: MODEL, runsDir, ...io() });
++  expect(result.ran).toBe(true);
++  if (!result.ran) return;
++  expect(result.run.trials[0]).toMatchObject({ accounting: { workers: 1, complete: true }, requests: 3, tokens: { output: 110 } });
++  expect(result.run.totals.tokens.output).toBe(110);
++}, 30_000);
++
++test("an explicit recovery prompt gets one correction turn after a required regression", async () => {
++  writeTask("recover", { prompt: "Fix it.", recoveryPrompt: "Correct the failed check.", checks: [absent("tidy", "stray.txt")] });
++  fake.script(...writesThenDone("stray.txt", "oops"), { chunks: ["Still broken."] });
++  const result = await runEvaluation({ suite: join(suite, "recover"), provider: "anthropic", model: MODEL,
++    overrides: { adaptiveThinking: true }, runsDir, ...io() });
++  if (!result.ran) throw new Error("not run");
++  expect(result.run.trials[0]).toMatchObject({ outcome: "regression", requests: 3, accounting: { revision } });
++  expect(fake.requests).toHaveLength(3);
++  expect(JSON.stringify(fake.requests[2]!.json.messages)).toContain("Correct the failed check.");
++  expect(fake.requests[2]!.json.thinking.budget_tokens).toBeGreaterThan(fake.requests[0]!.json.thinking.budget_tokens);
++}, 30_000);
+diff --git a/test/tool-interface.test.ts b/test/tool-interface.test.ts
+index cc2c507..58551df 100644
+--- a/test/tool-interface.test.ts
++++ b/test/tool-interface.test.ts
+@@ -1,3 +1,4 @@
++import { sha256 } from "../src/checkpoints/store.ts";
+ import { afterEach, beforeEach, expect, test } from "bun:test";
+ import { readFileSync, writeFileSync } from "node:fs";
+ import { join } from "node:path";
+@@ -96,11 +97,11 @@ test("each arm's session_start.tools: default unchanged, short the same tools de
+   expect(fake.requests.at(-1)!.json.tools.map((t: any) => t.name)).toEqual(file.tools.map((t: any) => t.name));
+ }, 60_000);
+ 
+-test("tools.interface takes default, short or file, and refuses anything else", async () => {
++test("tools.interface takes default, short, file or compact, and refuses anything else", async () => {
+   useInterface("tiny");
+   const result = await box.run(RUN, "hi\n", env);
+   expect(result.code).not.toBe(0);
+-  expect(result.stderr).toContain('"tools.interface" that is not a tool interface (default, short, file)');
++  expect(result.stderr).toContain('"tools.interface" that is not a tool interface (default, short, file, compact)');
+ }, 30_000);
+ 
+ test("file at the ask level: a read is never asked about, a write and an edit are, as write and edit; the stale-file guard and checkpoints as theirs", async () => {
+@@ -263,3 +264,63 @@ test("the preview rules, masking and the Inspector see a file call's op", () =>
+     expect.arrayContaining([["file read", ["a.txt"]], ["file edit", ["a.txt"]]]),
+   );
+ });
++
++test("compact edits and task status changes expand locally without rewriting model output", async () => {
++  useInterface("compact");
++  const path = "example.txt";
++  const text = "first\r\n" + "middle".repeat(100) + "\r\nlast";
++  const range = sha256(text).slice(0, 16) + ":2:2";
++  writeFileSync(join(box.work, path), text);
++  fake.script(
++    call("missing", "edit", { path, range, newText: "wrong" }),
++    call("show", "read", { path, offset: 2, limit: 1 }),
++    call("bad", "edit", { path, range: range.slice(0, 16) + ":1:2", newText: "wrong" }),
++    call("change", "edit", { path, range, newText: "short" }),
++    call("stale", "edit", { path, range, newText: "wrong" }),
++    call("plan", "tasks", { items: [{ content: "First", status: "in_progress" }, { content: "Next", status: "pending" }] }),
++    call("invalid", "tasks", { statuses: "d" }),
++    call("progress", "tasks", { statuses: "dw" }),
++    { chunks: ["Done."] },
++  );
++  const result = await box.run([...RUN, "--permissions", "allow-edits"], "update\n", env);
++  expect(result.code).toBe(0);
++  const events = box.records()[0]!;
++  expect(resultOf(events, "show").content[0].text).toContain("snapshot " + range.slice(0, 16));
++  for (const id of ["missing", "bad", "stale", "invalid"]) expect(resultOf(events, id).isError).toBe(true);
++  expect(resultOf(events, "change").isError).toBe(false);
++  expect(readFileSync(join(box.work, path), "utf8")).toBe("first\r\nshort\r\nlast");
++  expect(events.filter(e => e.type === "file_changed")).toHaveLength(1);
++  expect(events.find(e => e.type === "tool_call" && e.toolCallId === "change")!.arguments).toEqual({ path, oldText: "middle".repeat(100), newText: "short" });
++  expect(resultOf(events, "progress").details.items).toEqual([{ content: "First", status: "done" }, { content: "Next", status: "in_progress" }]);
++  expect(resultOf(events, "plan").details.items[0].status).toBe("in_progress");
++  const generated = events.flatMap(e => e.type === "assistant_message" ? (e.message as any).content : [])
++    .find(part => part.type === "toolCall" && part.id === "change");
++  expect(generated.arguments).toEqual({ path, range, newText: "short" });
++  const exact = { path, oldText: "middle".repeat(100), newText: "short" };
++  expect(JSON.stringify(generated.arguments).length).toBeLessThan(JSON.stringify(exact).length / 4);
++  expect(JSON.stringify(fake.requests.at(-1)!.json.messages)).toContain(range);
++}, 30_000);
++
++test("a compact range with overlapping matches must not edit the wrong occurrence", async () => {
++  useInterface("compact");
++  const path = "repeated.txt", text = "a\na\na";
++  writeFileSync(join(box.work, path), text);
++  fake.script(call("show", "read", { path, offset: 1 }),
++    call("edit", "edit", { path, range: sha256(text).slice(0, 16) + ":2:3", newText: "b" }), { chunks: ["Stopped."] });
++  await box.run([...RUN, "--permissions", "allow-edits"], "update\n", env);
++  expect(readFileSync(join(box.work, path), "utf8")).toBe(text);
++  expect(resultOf(box.records()[0]!, "edit").isError).toBe(true);
++});
++
++test("compact selectors require normal edit approval, with actual old text in the question", async () => {
++  useInterface("compact");
++  const path = "code.txt", text = "old content\n";
++  writeFileSync(join(box.work, path), text);
++  fake.script(call("show", "read", { path, offset: 1 }),
++    call("edit", "edit", { path, range: sha256(text).slice(0, 16) + ":1:1", newText: "new" }), { chunks: ["Stopped."] });
++  const result = await box.run(RUN, "update\nn\n", env);
++  expect(result.stdout).toContain("Permission needed to edit code.txt, replacing:");
++  expect(result.stdout).toContain("old content");
++  expect(readFileSync(join(box.work, path), "utf8")).toBe(text);
++  expect(resultOf(box.records()[0]!, "edit").isError).toBe(true);
++});
+diff --git a/ui/components/tool-card.tsx b/ui/components/tool-card.tsx
+index 1e41e3a..15c96c0 100644
+--- a/ui/components/tool-card.tsx
++++ b/ui/components/tool-card.tsx
+@@ -76,6 +76,7 @@ export function ChangeDiff({ name, args, previous }: { name: string; args: unkno
+   const a = argsOf(args);
+   // Nothing would change: said in words, not as a diff of unchanged lines.
+   if (changesNothing(name, a, previous)) return <p class="note no-change">{noChangeWords(name)}</p>;
++  if (name === "edit" && a.range !== undefined) return <p class="note">Unresolved edit range</p>;
+   if (name === "edit") return <LineDiff before={str(a.oldText) ?? ""} after={str(a.newText) ?? ""} />;
+   const content = str(a.content) ?? "";
+   if (previous === null) return <LineDiff before="" after={content} numbered />;
+@@ -96,6 +97,7 @@ export function ChangeDiff({ name, args, previous }: { name: string; args: unkno
+ /** "+3 -1" for a write or an edit, when there is something to count against. */
+ function changeCounts(name: string, args: Args, previous?: PreviousContent): string | undefined {
+   if (changesNothing(name, args, previous)) return "no change";
++  if (name === "edit" && args.range !== undefined) return undefined;
+   if (name === "edit") return diffCounts(str(args.oldText) ?? "", str(args.newText) ?? "");
+   if (previous === null) return diffCounts("", str(args.content) ?? "");
+   if (previous && "text" in previous) return diffCounts(previous.text, str(args.content) ?? "");
+diff --git a/ui/views/settings.tsx b/ui/views/settings.tsx
+index ad25b52..ff67629 100644
+--- a/ui/views/settings.tsx
++++ b/ui/views/settings.tsx
+@@ -151,7 +151,7 @@ const settingNames: Record<string, string> = {
+   "desktop.graphics": "Reply rendering", "desktop.autoCollapseOutput": "Auto-collapse command output", "models.auto": "Automatic model selection",
+   "contextPolicy": "Tool output detail", "contextCap": "Usable context",
+   "handoff.autoContinue": "Continue automatically", "handoff.contextShare": "Handoff threshold",
+-  "handoff.autoContinueLimit": "Automatic handoff limit", "thinking": "Thinking level",
++  "handoff.autoContinueLimit": "Automatic handoff limit", "thinking": "Thinking level", "adaptiveThinking": "Boost thinking after a failed required check",
+   "updates.check": "Check for updates", "shell": "Command shell", "workers.maxPerRun": "Workers per run",
+   "workers.enabled": "Allow delegation", "memory.recall": "Recall memories", "memory.recallCount": "Memories per request",
+   "history.keep": "Recent turns to keep", "history.summarise": "Summarize older turns", "masking.on": "Shorten older tool results",
+@@ -166,7 +166,7 @@ function settingName(key: string) {
+ 
+ const everyday = new Set(["desktop.graphics", "provider", "model", "thinking", "permissionLevel", "contextPolicy", "handoff.autoContinue", "updates.check"]);
+ function settingGroup(key: string) {
+-  if (/^(provider$|model$|models\.|thinking$|desktop\.|permissionLevel$|shell$|updates\.)/.test(key)) return "Defaults";
++  if (/^(provider$|model$|models\.|thinking$|adaptiveThinking$|desktop\.|permissionLevel$|shell$|updates\.)/.test(key)) return "Defaults";
+   if (/^(context|handoff\.|history\.|memory\.|masking\.|summarisers)/.test(key)) return "Context";
+   if (/^(tools\.|code\.|browser\.|search\.|extensions\.|skills\.|mcp\.)/.test(key)) return "Tools";
+   if (/^(budgets\.|warnings\.)/.test(key)) return "Limits";
+@@ -334,6 +334,8 @@ function Row({ row, cwd, onSaved, hidden, active }: {
+           )}
+           {notice && <span role="status" class="muted">{notice}</span>}
+         </div>
++        {row.key === "adaptiveThinking" && <p class="setting-help">Use one higher supported level for the turn receiving a new required check failure. May cost more. Off stays off.</p>}
++        {row.key === "tools.interface" && <p class="setting-help">Compact lets new sessions reuse numbered read ranges and update task status without repeating titles.</p>}
+         {row.key === "desktop.autoCollapseOutput" && <p class="setting-help">Hide the scrolling preview when a command finishes. Open the command to see its result.</p>}
+         {row.key === "desktop.graphics" && (
+           <p id="graphics-hint" class="setting-help">

@@ -1,0 +1,1068 @@
+diff --git a/README.md b/README.md
+index e62de80..52f2c61 100644
+--- a/README.md
++++ b/README.md
+@@ -106,7 +106,7 @@ The **Verified** indicator opens evidence for configured project checks. The cir
+ 
+ A skill is a folder holding `SKILL.md` in the Agent Skills format: frontmatter with `name` (lowercase letters, digits and hyphens, at most 64 characters) and `description` (at most 1024), then the instructions. Skills are found when a session starts, searched recursively in the project's `.agents/skills/` and `.quartermaster/skills/`, then `~/.quartermaster/skills/` and `~/.agents/skills/` (`QM_AGENTS_HOME` moves the last). On a name clash the first found wins; a clash or an invalid skill is warned about and skipped.
+ 
+-- The model sees each skill as `- name: description (path)` in its system prompt (`{{skills}}` in `SYSTEM.md`) and reads the file when a task calls for it; `read` may read inside a skill's folder even outside the session's folder. `session_start.skills` records each skill's path and SHA-256.
++- The built-in system prompt lists each available skill as `- name: description (path)`; the model reads the file when a task calls for it. Custom system templates can include the list using `{{skills}}`. `read` may read inside a skill's folder even outside the session's folder. `session_start.skills` records each skill's path and SHA-256.
+ - Every skill is also a slash command, in `qm run` and in the app's composer: `/name args`. The body takes Pi's argument syntax: `$1`, `${1:-default}`, `$@` or `$ARGUMENTS`, `${@:N}`, `${@:N:L}`, with shell-style quoting of the arguments. A body with no placeholder gets `User request: <args>` added. The message is recorded with what you typed and the skill's path and hash.
+ - `disable-model-invocation: true` makes a skill a command only, left out of the system prompt; `argument-hint` is shown in the composer's menu. A skill named like a built-in command (`/handoff`, `/end`, `/exit`) is not a command.
+ 
+@@ -332,9 +332,11 @@ The installer installs for the current user (no administrator rights), under `%L
+ 
+ ## System prompt and memory
+ 
+-New sessions assemble the prompt once. Continuing a session reuses its recorded prompt. The default template includes the shell, OS, working folder, date, branch, matching instruction files and available skills. A single local instruction file uses its filename in the prompt. Its full path stays in the record.
++A new session assembles one system prompt: `PERSONA.md`, `SYSTEM.md` (environment), the generated skill catalogue, matching `AGENTS.md` or `CLAUDE.md` sections, and startup memory. User and project `APPEND_SYSTEM.md` files follow, in that order. A single local instruction file uses its filename in the built-in prompt; its full path stays in the record. Continuing a session reuses its recorded prompt.
+ 
+-With automatic recall enabled, the built-in template lists pinned memories. Other memories remain searchable and can be recalled when relevant. A custom SYSTEM.md with {{memory}}, an explicit {{memory}} in APPEND_SYSTEM.md, or disabling recall retains the full bounded index. The 100-token budget test uses o200k_base on a representative Windows checkout. Custom rules, skills and pins can add tokens. Inspector token shares are estimates. Compare the content hashes to check whether a prompt or tool definition changed.
++To change only the role statement, edit a copy of `PERSONA.md` in `~/.quartermaster/prompts/` or the project's `.quartermaster/prompts/`. A custom `SYSTEM.md` replaces the complete built-in composition, so include `{{skills}}`, `{{instructions}}`, or `{{memory}}` where you want those fragments. Appends can use the same placeholders. `PERSONA.md` is only used by the built-in composition; `{{persona}}` stays literal in custom files. Settings → Prompts shows the assembled text for a new session.
++
++With automatic recall enabled, the built-in composition lists pinned memories. Other memories remain searchable and can be recalled when relevant. A custom `SYSTEM.md` with `{{memory}}`, an explicit `{{memory}}` in `APPEND_SYSTEM.md`, or disabling recall retains the full bounded index where memory is included. The 100-token budget test uses o200k_base on a representative Windows checkout. Custom rules, skills and pins can add tokens. Inspector and Context Usage report estimated shares for sent fragments, distinguishing startup memory from recall messages. Compare content hashes to check whether the system prompt or tool definitions changed.
+ 
+ ## Tests
+ 
+diff --git a/docs/adr/0012-prompt-files-and-layered-config.md b/docs/adr/0012-prompt-files-and-layered-config.md
+index 4fccda2..8ff214e 100644
+--- a/docs/adr/0012-prompt-files-and-layered-config.md
++++ b/docs/adr/0012-prompt-files-and-layered-config.md
+@@ -2,7 +2,7 @@
+ 
+ Nothing the model reads is hard-coded. The system prompt (`SYSTEM.md`), the Handoff drafting instruction (`HANDOFF.md`), the rule-built Handoff template (`HANDOFF-RULES.md`) and each tool's description (`tools/<name>.md`) are files. The built-in ones live in `prompts/` in the repository and are bundled into `qm.exe`. A file of the same name in `~/.quartermaster/prompts/` replaces one for the user, and one in a project's `.quartermaster/prompts/` replaces it for that project. `APPEND_SYSTEM.md` in `~/.quartermaster/` and then in `.quartermaster/` is added to the end of the system prompt. Settings are layered the same way: built-in defaults, then `~/.quartermaster/config.json`, then `.quartermaster/config.json`, the later winning key by key.
+ 
+-`SYSTEM.md` fills a few placeholders with facts about the session (`{{os}}`, `{{shell}}`, `{{cwd}}`, `{{date}}`, `{{gitBranch}}`) and `{{instructions}}` with the `AGENTS.md` files: the user's, then each folder's from the filesystem root down to the session's folder, `CLAUDE.md` where a folder has no `AGENTS.md`, each headed by its path.
++The built-in composition keeps one provider system string. In order, it joins the separately resolved `PERSONA.md`, the built-in `SYSTEM.md` with environment facts filled, the generated skill catalogue (with its bundled `SKILLS-HEADING.md`), the instruction files, and selected startup memory, then renders any appends. Instruction files are the user's, then each folder's from the filesystem root down to the session's folder, with `CLAUDE.md` where a folder has no `AGENTS.md`. A custom `SYSTEM.md` is a whole-base replacement. It and the appends can place environment facts (`{{os}}`, `{{shell}}`, `{{cwd}}`, `{{date}}`, `{{gitBranch}}`) or opt into fragments (`{{skills}}`, `{{instructions}}`, `{{memory}}`). `PERSONA.md` is a hook only for the built-in composition; `{{persona}}` remains literal in custom templates and appends. Startup memory is recorded and its pinned bodies count as seen only if the assembled prompt includes the memory fragment. Custom instruction sections have full-path headings. The record stores rendered source spans for attribution without changing provider roles, cache markers, or request verification.
+ 
+ A session's texts and settings are fixed when it starts. They are resolved once, and `session_start` records where each came from: each prompt file's path or `builtin`, the `APPEND_SYSTEM.md` files and the instruction files. The texts themselves are already in the record, as the content-addressed system prompt and tool definitions of every request (ADR-0003). The Handoff drafting turn names its instruction by source and SHA-256 rather than a hand-kept version number.
+ 
+diff --git a/docs/context-usage.md b/docs/context-usage.md
+index 03a35fe..5b80fa9 100644
+--- a/docs/context-usage.md
++++ b/docs/context-usage.md
+@@ -6,7 +6,10 @@
+ 
+ | Specific category | What it counts |
+ | --- | --- |
+-| `base_instructions` | Rendered system and append-system text not separately attributed to an instruction file or skills catalogue. |
++| `base_instructions` | Rendered system and append-system text not separately attributed to another fragment. |
++| `persona` | Sent text from `PERSONA.md`. |
++| `startup_memory` | Selected memory index and pinned bodies rendered into the system prompt. |
++| `recalled_memory` | A sent user message aligned to a recorded `user_message` with `by: "memory"`. History summaries and memory tool results are not recall messages. |
+ | `instruction_file` | Rendered instruction file sections, including headings. |
+ | `skills_catalogue` | Rendered skill listings in the system prompt, not the skills' bodies. |
+ | `invoked_skill` | A sent slash-skill expansion, including its invocation arguments. |
+diff --git a/prompts/SYSTEM.md b/prompts/SYSTEM.md
+index abce5ca..9a68e09 100644
+--- a/prompts/SYSTEM.md
++++ b/prompts/SYSTEM.md
+@@ -1,7 +1,3 @@
+-You are Quartermaster. Be concise.
+ {{os}} · {{shell}} · {{date}}
+ Folder: {{cwd}}
+ Branch: {{gitBranch}}
+-Skills (read and follow the matching SKILL.md):{{skills}}
+-{{instructions}}
+-{{memory}}
+diff --git a/src/inspect.ts b/src/inspect.ts
+index 43d03a7..e4cbb1e 100644
+--- a/src/inspect.ts
++++ b/src/inspect.ts
+@@ -8,6 +8,7 @@ import { failedStatement, rebuildRequest, requestEvents, sha256, verifiedStateme
+ import { checkMessages, checkMessagesInBody, rebuildFailedStatement, rebuiltStatement, type ExplainedMessage, type MessageCheck } from "./rebuild-check.ts";
+ import { handoffMessage, messageSource, type HandoffMessage } from "./exchange.ts";
+ import { prefixChangeAt } from "./warnings.ts";
++import { SYSTEM_SPAN_KINDS, type SystemSpan } from "./prompt-provenance.ts";
+ 
+ /**
+  * The Inspector (GLOSSARY): pure functions of a session's events that list
+@@ -171,7 +172,7 @@ export function allRequests(events: SessionEvent[]): RequestSummary[] {
+ export function contextRequests(events: SessionEvent[]) {
+   const provenance = provenanceOf(events.find(e => e.type === "session_start"));
+   const mcp = mcpRegistrations(provenance);
+-  const firstSkill = events.find(e => e.type === "user_message" && e.skill !== undefined)?.seq ?? Infinity;
++  const firstAttributedMessage = events.find(hasUserAttribution)?.seq ?? Infinity;
+   const firstMcpEvidence = mcp.size ? events.find(e => e.type === "tool_call" && (e.name === "tool_search" ||
+     (e.name === "use_tool" && typeof e.inner === "string" && mcp.has(e.inner)) ||
+     (typeof e.name === "string" && mcp.has(e.name))))?.seq ?? Infinity : Infinity;
+@@ -185,7 +186,7 @@ export function contextRequests(events: SessionEvent[]) {
+       if (!result.ok) return result;
+       const seq = place.event.seq;
+       const align = firstMcpEvidence < seq;
+-      const checked = align || firstSkill < seq ? checkMessagesInBody(events, seq, result.body, align) : undefined;
++      const checked = align || firstAttributedMessage < seq ? checkMessagesInBody(events, seq, result.body, align) : undefined;
+       const parts = withBreakdown(events, seq, result, checked);
+       return { ok: true as const, parts, split: result.split };
+     },
+@@ -380,7 +381,7 @@ export function toolResultCosts(events: SessionEvent[]): ToolResultCosts {
+ // ------------------------------------------------------------------ parts
+ 
+ /** What a part of a request is, as the Context Usage Report groups them. */
+-export type ContextCategory = PartCategory | "base_instructions" | "instruction_file" | "skills_catalogue" | "invoked_skill" | "mcp_definitions" | "mcp_call" | "mcp_result";
++export type ContextCategory = PartCategory | SystemSpan["kind"] | "recalled_memory" | "invoked_skill" | "mcp_definitions" | "mcp_call" | "mcp_result";
+ export type PartCategory = "system_prompt" | "tool_definitions" | "user_message" | "model_reply" | "tool_result";
+ 
+ /** The wire format a body was read as, recognised from its shape. */
+@@ -798,18 +799,20 @@ function mcpRegistrations(provenance: ReturnType<typeof provenanceOf>): Map<stri
+   return mcp;
+ }
+ 
++const hasUserAttribution = (event: SessionEvent) => event.type === "user_message" && (event.by === "memory" || event.skill !== undefined);
++
+ /** Optional attribution for verified bytes. Missing or inconsistent evidence leaves the wire part intact. */
+ function withBreakdown(events: SessionEvent[], before: number, analysis: Extract<Analysis, { ok: true }>, checked: MessageCheck | undefined): (Omit<SplitPart, "change"> & { item?: number })[] {
+   const start = events.find(e => e.type === "session_start" && e.seq < before);
+   const provenance = provenanceOf(start);
+   const aligned = checked?.ok && checked.messages.some(item => item.tools);
+-  const skills = checked?.ok && events.some(e => e.seq < before && e.type === "user_message" && e.skill !== undefined);
+-  if (!Array.isArray(provenance?.system) && !hasMcp(provenance) && !skills) {
++  const attributed = checked?.ok && events.some(e => e.seq < before && hasUserAttribution(e));
++  if (!Array.isArray(provenance?.system) && !hasMcp(provenance) && !attributed) {
+     return analysis.parts.map((part, i) => ({ ...part, ...analysis.cache[i]! }));
+   }
+   const wire = bodyParts(analysis.body);
+-  const bySeq = new Map(aligned || skills ? events.filter(e => e.seq < before).map(e => [e.seq, e] as const) : []);
+-  const explained = new Map((aligned || skills) && checked?.ok ? checked.messages.map(m => [m.position, m] as const) : []);
++  const bySeq = new Map(aligned || attributed ? events.filter(e => e.seq < before).map(e => [e.seq, e] as const) : []);
++  const explained = new Map((aligned || attributed) && checked?.ok ? checked.messages.map(m => [m.position, m] as const) : []);
+   const mcp = mcpRegistrations(provenance);
+   const tools = toolBreakdown(analysis, start, mcp);
+   const resident = new Set(tools?.filter(tool => tool.category === "mcp_definitions").map(tool => tool.name));
+@@ -847,7 +850,9 @@ function withBreakdown(events: SessionEvent[], before: number, analysis: Extract
+       const seqs = explained.get(part.item)?.events;
+       const event = seqs?.length === 1 ? bySeq.get(seqs[0]!) : undefined;
+       const skill = event?.skill;
+-      if (event?.type === "user_message" && event.by === undefined && typeof event.typed === "string" &&
++      if (event?.type === "user_message" && event.by === "memory") {
++        texts = [{ category: "recalled_memory", text: part.text }];
++      } else if (event?.type === "user_message" && event.by === undefined && typeof event.typed === "string" &&
+           isObject(skill) && typeof skill.name === "string" && typeof skill.source === "string" && typeof skill.hash === "string") {
+         // The unit is the sent expansion, including any arguments, not SKILL.md in isolation.
+         texts = [{ category: "invoked_skill", text: part.text, source: skill.source }];
+@@ -883,7 +888,7 @@ function systemBreakdown(raw: Json, recorded: unknown, spans: unknown): Breakdow
+   let end = 0;
+   for (const span of spans) {
+     if (!isObject(span) || span.start !== end || !Number.isInteger(span.end) || span.end <= end || span.end > recorded.length ||
+-        !["base_instructions", "instruction_file", "skills_catalogue"].includes(span.kind) || typeof span.source !== "string" || !span.source) return undefined;
++        !SYSTEM_SPAN_KINDS.includes(span.kind) || typeof span.source !== "string" || !span.source) return undefined;
+     sections.push({ category: span.kind, text: recorded.slice(end, span.end), source: span.source });
+     end = span.end;
+   }
+diff --git a/src/memory/session.ts b/src/memory/session.ts
+index 8fe3daf..cee3668 100644
+--- a/src/memory/session.ts
++++ b/src/memory/session.ts
+@@ -168,13 +168,16 @@ export class SessionMemory {
+     if (!this.usable) throw new Error("Memory is not available in this session: its index could not be opened.");
+   }
+ 
+-  /** `{{memory}}` for a new session, and what `session_start.memory` records. Its pinned memories count as seen. */
+-  start(now?: Date, pinsOnly = false): { text: string; recorded: StartMemory } {
++  /** Select startup memory without marking anything seen; the system prompt may omit it. */
++  selectStartup(now?: Date, pinsOnly = false): { text: string; recorded: StartMemory } {
+     if (!this.usable) return memoryPromptText([]);
+     const docs = this.withIndex((index) => index.listed(this.cwd, now));
+-    const prompt = memoryPromptText(pinsOnly ? docs.filter(doc => doc.pinned) : docs, this.flags(docs, now));
+-    for (const pinned of prompt.recorded.pinned) this.seen.add(pinned.id);
+-    return prompt;
++    return memoryPromptText(pinsOnly ? docs.filter(doc => doc.pinned) : docs, this.flags(docs, now));
++  }
++
++  /** Only bodies included in the recorded system prompt count as seen at startup. */
++  commitStartup(memory: StartMemory): void {
++    for (const pinned of memory.pinned) this.seen.add(pinned.id);
+   }
+ 
+   /**
+diff --git a/src/prompt-preview.ts b/src/prompt-preview.ts
+index dd32778..160b68f 100644
+--- a/src/prompt-preview.ts
++++ b/src/prompt-preview.ts
+@@ -5,6 +5,7 @@ import { loadExtensions } from "./extensions.ts";
+ import { BUILTIN_SOURCE, catalogueText, createLookup, splitTools, TOOL_SEARCH, USE_TOOL } from "./lookup.ts";
+ import { userMemoryDir } from "./memory/files.ts";
+ import { SessionMemory } from "./memory/session.ts";
++import type { SystemSpan } from "./prompt-provenance.ts";
+ import { pinsOnly, BUILTIN_PROMPTS, projectPromptsDir, resolvePrompt, sessionPrompts, userPromptsDir, type PromptLayer } from "./prompts.ts";
+ import { ConfigError, loadSettings } from "./settings.ts";
+ import { discoverSkills } from "./skills.ts";
+@@ -37,13 +38,16 @@ export type PromptPreview = {
+   systemPrompt: string;
+   /** The tool definitions, in order, as the record and the first request carry them. */
+   tools: { name: string; description: string; parameters: unknown }[];
+-  /** The parts of the system prompt: `SYSTEM.md`, then each `APPEND_SYSTEM.md`; the instruction files `{{instructions}}` stood for; the environment facts. */
++  /** Actual sent ranges, in order, using offsets into `systemPrompt`. */
++  systemSpans: SystemSpan[];
++  /** The selected base (even if it sends no text), and sources of the fragments that send text. */
+   system: PreviewSource;
++  persona: PreviewSource | null;
+   appendSystem: PreviewSource[];
+   instructions: { path: string; layer: "user" | "folder" }[];
+-  /** The skills a session would find, in clash order (ticket 06); `{{skills}}` lists those not command-only. `skills.off` ones are left out. */
+-  skills: { name: string; path: string; layer: "project" | "user"; commandOnly: boolean }[];
+-  /** What `{{memory}}` stands for (ticket 09), and the memories it lists and pins, each with its layer. */
++  /** Discovered skills in clash order; `sent` marks entries in the system catalogue. */
++  skills: { name: string; path: string; layer: "project" | "user"; commandOnly: boolean; sent: boolean }[];
++  /** Startup memory, if sent (text of a single inclusion, even if repeated). */
+   memory: { text: string; index: PreviewMemory[]; pinned: PreviewMemory[] };
+   /**
+    * What `tool_search`'s `{{catalogue}}` stands for (ticket 02), and its lines' sources: each source of
+@@ -116,7 +120,7 @@ export async function previewPrompts(cwd: string, now?: Date, desktop = false):
+       // `result_search` as `tools.result_search` says; its store is never opened here, as nothing runs.
+       { on: settings.tools, shell, ...(hasMemory ? { memory } : {}), jobs: new Jobs(), ...(settings.tools.result_search ? { outputs: () => new FileOutputStore(outputsDir("prompt-preview")) } : {}), fileTool: settings.tools.interface === "file" },
+     );
+-    const memoryStart = memory.start(now, pinsOnly(cwd, settings.memory));
++    const memoryStart = memory.selectStartup(now, pinsOnly(cwd, settings.memory));
+     const found = discoverSkills(cwd, settings.skills.off);
+     // The tool set as the Session constructor makes it: extension tools after the built-ins, behind the
+     // lookup unless `tools.core` names them, and `tool_search` and `use_tool` when anything is behind it.
+@@ -169,15 +173,21 @@ export async function previewPrompts(cwd: string, now?: Date, desktop = false):
+       bySource.set(source, entry);
+     }
+     const memoryRefs = (refs: readonly { id: string; path: string }[]) => refs.map(({ id, path }) => ({ id, path, layer: memoryLayer(path) }));
++    const hasSpan = (kind: SystemSpan["kind"]) => prompts.systemSpans.some(span => span.kind === kind);
++    const hasSkills = hasSpan("skills_catalogue");
+     return {
+       cwd,
+       systemPrompt: prompts.systemPrompt,
++      systemSpans: prompts.systemSpans,
+       tools,
+       system: sourceOf(prompts.system),
++      persona: prompts.persona ? sourceOf(prompts.persona) : null,
+       appendSystem: prompts.appendSystem.map(sourceOf),
+       instructions: prompts.instructions.map(({ path, layer }) => ({ path, layer })),
+-      skills: prompts.skills.map(({ name, path, layer, commandOnly }) => ({ name, path, layer, commandOnly })),
+-      memory: { text: memoryStart.text, index: memoryRefs(memoryStart.recorded.index), pinned: memoryRefs(memoryStart.recorded.pinned) },
++      skills: prompts.skills.map(({ name, path, layer, commandOnly }) => ({ name, path, layer, commandOnly, sent: hasSkills && !commandOnly })),
++      memory: hasSpan("startup_memory")
++        ? { text: memoryStart.text.trimEnd(), index: memoryRefs(memoryStart.recorded.index), pinned: memoryRefs(memoryStart.recorded.pinned) }
++        : { text: "", index: [], pinned: [] },
+       catalogue: lookupNames.length > 0 ? { text: catalogue, sources: [...bySource.values()], late: extensions.toolSources.map(({ name, by }) => ({ source: name, by })) } : null,
+       extensions: extensions.sources.map(({ name, layer, path }) => ({ name, layer, path })),
+       environment: { ...prompts.environment },
+diff --git a/src/prompt-provenance.ts b/src/prompt-provenance.ts
+index 868f0a0..276da75 100644
+--- a/src/prompt-provenance.ts
++++ b/src/prompt-provenance.ts
+@@ -1,8 +1,10 @@
++export const SYSTEM_SPAN_KINDS = ["base_instructions", "persona", "instruction_file", "skills_catalogue", "startup_memory"] as const;
++
+ /** UTF-16 offsets in session_start.systemPrompt, not offsets in the provider's JSON. */
+ export type SystemSpan = {
+   start: number;
+   end: number;
+-  kind: "base_instructions" | "instruction_file" | "skills_catalogue";
++  kind: (typeof SYSTEM_SPAN_KINDS)[number];
+   source: string;
+ };
+ 
+diff --git a/src/prompts.ts b/src/prompts.ts
+index a7ec4c7..681c672 100644
+--- a/src/prompts.ts
++++ b/src/prompts.ts
+@@ -7,6 +7,8 @@ import { PROJECT_FOLDER, projectFileName } from "./settings.ts";
+ import { discoverSkills, skillsText, type FoundSkills, type Skill } from "./skills.ts";
+ // The built-in texts, embedded in the executable as text (as prices/ is), so `qm.exe` needs no file beside it.
+ import builtinSystem from "../prompts/SYSTEM.md" with { type: "text" };
++import builtinPersona from "../prompts/PERSONA.md" with { type: "text" };
++import builtinSkillsHeading from "../prompts/SKILLS-HEADING.md" with { type: "text" };
+ import builtinHandoff from "../prompts/HANDOFF.md" with { type: "text" };
+ import builtinHandoffRules from "../prompts/HANDOFF-RULES.md" with { type: "text" };
+ import builtinRetro from "../prompts/RETRO.md" with { type: "text" };
+@@ -79,6 +81,7 @@ import builtinBrowser from "../prompts/tools/browser.md" with { type: "text" };
+ /** Every built-in prompt file, by name. A tool's description is `tools/<tool name>.md`. */
+ export const BUILTIN_PROMPTS: Readonly<Record<string, string>> = {
+   "SYSTEM.md": builtinSystem,
++  "PERSONA.md": builtinPersona,
+   "HANDOFF.md": builtinHandoff,
+   "HANDOFF-RULES.md": builtinHandoffRules,
+   // The retrospective's instruction (ticket 10), resolved by the built-in retro extension when a session starts.
+@@ -393,6 +396,7 @@ export function unknownPlaceholders(text: string, names: readonly string[]): str
+ }
+ 
+ const describeSource = (prompt: PromptText) => (prompt.layer === "builtin" ? `the built-in ${prompt.name}` : `the prompt file ${prompt.source}`);
++const spanSource = (prompt: PromptText) => prompt.layer === "builtin" ? `${prompt.name}: builtin` : prompt.source;
+ 
+ function placeholderNotice(prompt: PromptText, names: readonly string[]): string | undefined {
+   const strangers = unknownPlaceholders(prompt.text, names);
+@@ -407,11 +411,13 @@ function placeholderNotice(prompt: PromptText, names: readonly string[]): string
+ 
+ /** Everything a session reads from prompt files, resolved once at its start. */
+ export type SessionPrompts = {
+-  /** The system prompt as sent: `SYSTEM.md` filled, then each `APPEND_SYSTEM.md`. */
++  /** One system string as sent: built-in composition or a custom base, then appends. */
+   systemPrompt: string;
+   systemSpans: SystemSpan[];
+   /** `SYSTEM.md` as resolved, before its placeholders were filled. */
+   system: PromptText;
++  /** The resolved persona, only if its text is sent. */
++  persona?: PromptText;
+   /** The `APPEND_SYSTEM.md` files added, user then project. */
+   appendSystem: PromptText[];
+   /** The instruction files `{{instructions}}` stood for, in order. */
+@@ -463,53 +469,88 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
+   const handoff = resolvePrompt("HANDOFF.md", cwd);
+   const handoffRules = resolvePrompt("HANDOFF-RULES.md", cwd);
+   const tools = Object.fromEntries(options.tools.map((tool) => [tool, resolvePrompt(toolPromptName(tool, options.shortDescriptions), cwd)]));
+-  const appendSystem = appendSystemFiles(cwd);
+-  const instructions = findInstructionFiles(cwd);
++  const appends = appendSystemFiles(cwd);
++  const builtin = system.layer === "builtin";
++  const persona = builtin ? resolvePrompt("PERSONA.md", cwd) : undefined;
++  const instructionFiles = findInstructionFiles(cwd);
+   const environment = environmentOf(cwd, options.shell, options.now);
+   const found = options.skills ?? discoverSkills(cwd);
+ 
+-  const values: Record<string, string> = { ...environment, instructions: instructionsText(instructions), skills: skillsText(found.skills), memory: options.memory ?? "" };
+-  // Only abbreviate a single local heading. Keep the full provenance in the record and custom templates.
+-  const local = instructions.length === 1 && instructions[0]?.layer === "folder" && dirname(instructions[0].path) === resolve(cwd)
+-    ? instructions[0] : undefined;
+-  // Track substitutions as they happen, rather than looking for their text afterwards.
++  const skills = skillsText(found.skills);
++  const memory = options.memory ?? "";
++  const values = { ...environment, instructions: instructionsText(instructionFiles), skills, memory };
+   const systemSpans: SystemSpan[] = [];
+   let systemPrompt = "";
+-  for (const prompt of [system, ...appendSystem]) {
+-    const abbreviated = local && prompt === system && system.layer === "builtin";
+-    const sections = abbreviated ? [relative(cwd, local.path) + "\n" + local.text] : instructions.map(instructionSection);
+-    const fields = abbreviated ? { ...values, instructions: sections[0]! } : values;
++  const add = (text: string, kind: SystemSpan["kind"], source: string) => {
++    if (!text) return;
++    const start = systemPrompt.length;
++    systemPrompt += text;
++    systemSpans.push({ start, end: systemPrompt.length, kind, source });
++  };
++  const memorySource = "Memory index";
++  const skillsSource = "Discovered skills";
++
++  // The default has independently composed fragments, joined at the same
++  // boundaries as the former built-in template. Custom files opt in instead.
++  if (builtin) {
++    const addLine = (text: string, kind: SystemSpan["kind"], source: string, gap = "\n") => {
++      if (text) add((systemPrompt ? gap : "") + text, kind, source);
++    };
++    if (persona) addLine(persona.text.trimEnd(), "persona", spanSource(persona));
++    addLine(fillPlaceholders(system.text, environment), "base_instructions", spanSource(system));
++    if (skills) addLine(normalizeText(builtinSkillsHeading) + skills, "skills_catalogue", skillsSource);
++    // Only abbreviate a single local heading. Retain the full path in its span.
++    for (const [i, file] of instructionFiles.entries()) {
++      const local = instructionFiles.length === 1 && file.layer === "folder" && dirname(file.path) === resolve(cwd);
++      addLine(local ? relative(cwd, file.path) + "\n" + file.text : instructionSection(file), "instruction_file", file.path, i ? "\n\n" : "\n");
++    }
++    addLine(memory.trimEnd(), "startup_memory", memorySource);
++    // As before, trim the complete built-in portion before joining an append.
++    systemPrompt = systemPrompt.trimEnd();
++    while (systemSpans.at(-1) && systemSpans.at(-1)!.start >= systemPrompt.length) systemSpans.pop();
++    if (systemSpans.length) systemSpans.at(-1)!.end = systemPrompt.length;
++  }
++
++  // Preserve custom inline, repeated and omitted placeholders, recording
++  // each actual substitution rather than searching the finished text.
++  const render = (prompt: PromptText) => {
++    const source = spanSource(prompt);
+     const spans: SystemSpan[] = [];
+-    const baseSource = prompt.source === "builtin" ? prompt.name + ": builtin" : prompt.source;
+-    const text = renderPlaceholders(prompt.text, fields, undefined, (name, offset) => {
+-      if (name === "skills") spans.push({ start: offset, end: offset + fields.skills!.length, kind: "skills_catalogue", source: baseSource });
+-      if (name === "instructions") sections.forEach((section, i) => {
+-        spans.push({ start: offset, end: offset + section.length, kind: "instruction_file", source: instructions[i]!.path });
++    const track = (start: number, text: string, kind: SystemSpan["kind"], source: string) => {
++      spans.push({ start, end: start + text.length, kind, source });
++    };
++    const text = renderPlaceholders(prompt.text, values, undefined, (name, offset) => {
++      if (name === "skills") track(offset, skills, "skills_catalogue", skillsSource);
++      if (name === "memory") track(offset, memory, "startup_memory", memorySource);
++      if (name === "instructions") for (const file of instructionFiles) {
++        const section = instructionSection(file);
++        track(offset, section, "instruction_file", file.path);
+         offset += section.length + 2;
+-      });
++      }
+     }).trimEnd();
+-    if (!text) continue;
+-    const offset = systemPrompt.length;
+-    const separator = systemPrompt ? "\n\n" : "";
+-    systemPrompt += separator + text;
+-    let end = offset;
+-    const addBase = (until: number) => {
+-      if (end < until) systemSpans.push({ start: end, end: until, kind: "base_instructions", source: baseSource });
+-    };
++    if (!text) return false;
++    let separator = systemPrompt ? "\n\n" : "";
++    let end = 0;
+     for (const span of spans) {
+       if (span.start >= text.length) break;
+-      const start = offset + separator.length + span.start;
+-      addBase(start);
+-      end = offset + separator.length + Math.min(span.end, text.length);
+-      systemSpans.push({ ...span, start, end });
++      add(separator + text.slice(end, span.start), "base_instructions", source);
++      separator = "";
++      end = Math.min(span.end, text.length);
++      add(text.slice(span.start, end), span.kind, span.source);
+     }
+-    addBase(systemPrompt.length);
+-  }
++    add(separator + text.slice(end), "base_instructions", source);
++    return true;
++  };
++  if (!builtin) render(system);
++  const appendSystem = appends.filter(render);
++  const hasSpan = (kind: SystemSpan["kind"]) => systemSpans.some(span => span.kind === kind);
++  const appliedPersona = hasSpan("persona") ? persona : undefined;
++  const instructions = hasSpan("instruction_file") ? instructionFiles : [];
+   const toolDescriptions = Object.fromEntries(
+     Object.entries(tools).map(([tool, prompt]) => [tool, fillPlaceholders(prompt.text, { ...environment, catalogue: options.catalogue ?? "" }).trimEnd()]),
+   );
+ 
+-  const used = [system, handoff, handoffRules, ...Object.values(tools)];
++  const used = [system, ...(appliedPersona ? [appliedPersona] : []), handoff, handoffRules, ...Object.values(tools)];
+   const sources = Object.fromEntries(used.map((prompt) => [prompt.name, prompt.source]));
+   const projectFiles = [
+     ...used.filter((prompt) => prompt.layer === "project").map((prompt) => projectFileName("prompts", ...prompt.name.split("/"))),
+@@ -518,11 +559,11 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
+     ...found.skills.filter((skill) => skill.layer === "project").map((skill) => relative(cwd, skill.path).split(sep).join("/")),
+   ];
+   const notices = [
+-    ...[system, ...appendSystem].map((prompt) => placeholderNotice(prompt, SYSTEM_PLACEHOLDERS)),
++    ...[system, ...appends].map((prompt) => placeholderNotice(prompt, SYSTEM_PLACEHOLDERS)),
+     placeholderNotice(handoffRules, HANDOFF_RULES_PLACEHOLDERS),
+     ...Object.values(tools).map((prompt) => placeholderNotice(prompt, TOOL_PLACEHOLDERS)),
+     ...found.notices,
+   ].filter((notice): notice is string => notice !== undefined);
+ 
+-  return { systemPrompt, systemSpans, system, appendSystem, instructions, skills: found.skills, environment, tools, toolDescriptions, handoff, handoffRules, sources, projectFiles, notices };
++  return { systemPrompt, systemSpans, system, ...(appliedPersona ? { persona: appliedPersona } : {}), appendSystem, instructions, skills: found.skills, environment, tools, toolDescriptions, handoff, handoffRules, sources, projectFiles, notices };
+ }
+diff --git a/src/runner.ts b/src/runner.ts
+index b729610..102378e 100644
+--- a/src/runner.ts
++++ b/src/runner.ts
+@@ -857,7 +857,7 @@ export class Session {
+     const browserOn = recorded ? recorded.tools.some((definition) => definition.name === BROWSER) : browserWanted(settings);
+     const browser = browserOn ? [browserTool(() => this.browserHost())] : [];
+     // A new session's `{{memory}}`, fixed now; a continued one sends its recorded system prompt.
+-    const memoryStart = recorded ? undefined : this.memory.start(undefined, pinsOnly(this.cwd, settings.memory));
++    const memoryStart = recorded ? undefined : this.memory.selectStartup(undefined, pinsOnly(this.cwd, settings.memory));
+     // Extension tools come after the built-ins, with their own descriptions (ticket 01; ticket 02 puts them behind the lookup).
+     this.extensions = options.extensions;
+     const extensionTools: AgentTool<any>[] = options.extensions.tools.map(({ readOnly: _r, by: _b, core: _c, ...tool }) => tool);
+@@ -984,6 +984,8 @@ export class Session {
+     } else {
+       this.record = new SessionRecord(options.extensions.sessionId);
+       markRunning(this.record.sessionId);
++      const startupMemory = this.prompts!.systemSpans.some(span => span.kind === "startup_memory")
++        ? memoryStart!.recorded : { index: [], pinned: [] };
+       this.record.append("session_start", {
+         sessionId: this.record.sessionId,
+         cwd: this.cwd,
+@@ -1024,12 +1026,13 @@ export class Session {
+         // The settings in effect, fixed for the session (story 10), with a thinking level chosen at start (ADR-0018).
+         settings: { ...this.settings.settings, thinking: this.thinking },
+         // The memories `{{memory}}` listed and those whose bodies it pinned, by path and hash (ADR-0015).
+-        memory: memoryStart!.recorded,
++        memory: startupMemory,
+         // Which code ran (ADR-0013): each extension's name, file, layer and hash.
+         extensions: options.extensions.sources,
+         // The worktree made for it, with the commit it started from, so its leftovers can be told at its end (ticket 07).
+         ...(options.worktree ? { worktree: options.worktree } : {}),
+       });
++      this.memory.commitStartup(startupMemory);
+     }
+     // The tool set and commands are fixed from here on (ADR-0006).
+     options.extensions.close();
+diff --git a/test/handoff.test.ts b/test/handoff.test.ts
+index a09ac71..cf17f7d 100644
+--- a/test/handoff.test.ts
++++ b/test/handoff.test.ts
+@@ -224,7 +224,7 @@ for (const variant of VARIANTS) {
+       const body = JSON.stringify(first);
+       expect(body).not.toContain("find the widget");
+       expect(body).not.toContain("Found it.");
+-      expect(body).toContain("You are Quartermaster");
++      expect(body).toContain("You are a senior software engineer");
+       expect(first.tools.length).toBeGreaterThan(0);
+ 
+       // Both sessions' requests rebuild from their records and verify.
+diff --git a/test/history-summary.test.ts b/test/history-summary.test.ts
+index 475e031..1a1fe25 100644
+--- a/test/history-summary.test.ts
++++ b/test/history-summary.test.ts
+@@ -13,7 +13,7 @@ import { applySummary, chooseSummary, DEFAULT_HISTORY_SETTINGS, resolveSummarisi
+ import { replay } from "../src/context/replay.ts";
+ import { FileOutputStore } from "../src/context/output-store.ts";
+ import { checkRecord } from "../src/rebuild-check.ts";
+-import { toolResultCosts } from "../src/inspect.ts";
++import { inspectRequest, toolResultCosts } from "../src/inspect.ts";
+ import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
+ import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
+ 
+@@ -206,6 +206,15 @@ test("past the threshold, the older messages go as one summary, by a decision re
+   expect((events.find((e) => e.type === "tool_result")!.message as any).content[0].text).toContain("line 1900 of a long file");
+   expect(checkRecord(events)).toEqual([]);
+   expect(checkRecord(events.filter((e) => e.type !== "history_summarised")).map((f) => f.index)).toEqual([3, 4]);
++  // Even if the summary covers a recall, it is its own event, not the original note.
++  const withRecall = events.map(e => e.seq === messageSeqs[0] ? { ...e, by: "memory" } : e);
++  const recallCategories = (index: number) => {
++    const request = inspectRequest(withRecall, index);
++    if (!request?.verified || !request.rebuildCheck.ok) throw new Error("request and messages must verify");
++    return request.parts.flatMap(p => p.breakdown ?? []).map(section => section.category);
++  };
++  expect(recallCategories(1)).toContain("recalled_memory");
++  expect(recallCategories(3)).not.toContain("recalled_memory");
+   // The Inspector's cost of each result stops at the summary that covers it.
+   const costs = toolResultCosts(events);
+   const sent = Object.fromEntries(costs.tools.flatMap((t) => t.calls).map((c) => [c.toolCallId, c.sent]));
+diff --git a/test/memory-provenance.test.ts b/test/memory-provenance.test.ts
+index 5d6fd11..12e6236 100644
+--- a/test/memory-provenance.test.ts
++++ b/test/memory-provenance.test.ts
+@@ -205,7 +205,7 @@ test("{{memory}} and a recall note mark unapproved, stale and conflicting memori
+     index.close();
+   }
+   const memory = new SessionMemory({ cwd: work, home, recall: true, recallCount: 5 });
+-  const start = memory.start(now);
++  const start = memory.selectStartup(now);
+   const lines = start.text.split("\n");
+   expect(lines[1]).toBe(MARKS_NOTE);
+   expect(lines.slice(2)).toEqual([
+diff --git a/test/memory-stale.test.ts b/test/memory-stale.test.ts
+index af3452b..e2c7a5e 100644
+--- a/test/memory-stale.test.ts
++++ b/test/memory-stale.test.ts
+@@ -155,13 +155,13 @@ test("a conflict proposal flags the memory once accepted, both memories are reca
+ 
+   // Nothing is flagged until the developer accepts; the acceptance changes nothing else (no approval stamp).
+   const session = () => new SessionMemory({ cwd: work, home, recall: true, recallCount: 3 });
+-  expect(session().start(NOW).recorded.index.every((ref) => ref.marks === undefined)).toBe(true);
++  expect(session().selectStartup(NOW).recorded.index.every((ref) => ref.marks === undefined)).toBe(true);
+   applyProposal({ ...withOther!, id: "p1", by: "retro" } as Proposal, undefined, { approvedOn: "2026-12-11" });
+   const read = parseMemory(readFileSync(projectFile("use-npm-4d5e6f"), "utf8"), { path: projectFile("use-npm-4d5e6f"), layer: "project" });
+   expect("memory" in read && read.memory).toMatchObject({ approved: "2026-12-10", conflict: { with: "use-bun-1a2b3c", session: "s-retro" } });
+ 
+   // Both are listed and recalled in conflict.
+-  const start = session().start(NOW);
++  const start = session().selectStartup(NOW);
+   expect(start.text).toContain("- use-bun-1a2b3c [project] Run the widget tests with bun (in conflict)");
+   expect(start.text).toContain("- use-npm-4d5e6f [project] Run the widget tests with npm (in conflict)");
+   const recall = session().recall("run the widget tests with bun or npm", NOW)!;
+@@ -175,7 +175,7 @@ test("a conflict proposal flags the memory once accepted, both memories are reca
+ 
+   // The developer verifies the one that holds: its conflict is cleared, and neither is flagged.
+   verifyMemory("project", "use-npm-4d5e6f", work, NOW);
+-  expect(session().start(NOW).recorded.index.every((ref) => ref.marks === undefined)).toBe(true);
++  expect(session().selectStartup(NOW).recorded.index.every((ref) => ref.marks === undefined)).toBe(true);
+ });
+ 
+ // ------------------------------------------------------------ at recall, and in the retrospective
+@@ -185,10 +185,10 @@ test("a memory whose file changed is recalled 'may be stale', and the retrospect
+   write(join(work, "src", "w.ts"), "one\n");
+   write(projectFile("widgets-1a2b3c"), `---\ndescription: Widgets are built in src/w.ts\ntype: project\napproved: 2026-12-10\nverified: 2026-12-10\nfiles: {"src/w.ts": "${sha256("one\n")}"}\n---\nw\n`);
+   const session = () => new SessionMemory({ cwd: work, home, recall: true, recallCount: 3 });
+-  expect(session().start(NOW).text.endsWith("- widgets-1a2b3c [project] Widgets are built in src/w.ts")).toBe(true);
++  expect(session().selectStartup(NOW).text.endsWith("- widgets-1a2b3c [project] Widgets are built in src/w.ts")).toBe(true);
+ 
+   write(join(work, "src", "w.ts"), "two\n");
+-  expect(session().start(NOW).text).toContain("- widgets-1a2b3c [project] Widgets are built in src/w.ts (may be stale)");
++  expect(session().selectStartup(NOW).text).toContain("- widgets-1a2b3c [project] Widgets are built in src/w.ts (may be stale)");
+   const recall = session().recall("where are widgets built", NOW)!;
+   expect(recall.memories).toEqual([{ id: "widgets-1a2b3c", path: projectFile("widgets-1a2b3c"), hash: expect.any(String), marks: ["may be stale"] }]);
+ 
+@@ -215,7 +215,7 @@ test("tools show current warnings even without recall and stop returning retired
+   const header = "---\ndescription: Quokka validator\ntype: project\nfiles: " + JSON.stringify({ "build.ts": sha256("before") }) + "\n";
+   write(projectFile(id), header + "---\nFirst recipe\n");
+   const session = new SessionMemory({ cwd: work, home, recall: false, recallCount: 0 });
+-  expect(session.start().recorded.index[0]?.marks).toEqual(["unapproved"]);
++  expect(session.selectStartup().recorded.index[0]?.marks).toEqual(["unapproved"]);
+   const read = () => memoryGetTool(session).execute("read", { id });
+   const search = () => memorySearchTool(session).execute("search", { query: "quokka" });
+   write(script, "after!");
+@@ -246,14 +246,14 @@ test("a same-size edit with the original modified time does not serve the previo
+   const start = () => new SessionMemory({ cwd: work, home, recall: true, recallCount: 1 });
+   change("alpha");
+   const session = start();
+-  expect(session.start().text).toContain("Quokka validator alpha");
++  expect(session.selectStartup().text).toContain("Quokka validator alpha");
+   change("bravo");
+   // An ordinary message must not resurrect obsolete text. Explicit search
+   // discovers the change, even though the size and mtime still match.
+   expect(session.recall("quokka validator alpha")?.text ?? "").not.toContain("validator alpha");
+   expect(session.search("quokka validator bravo")[0]?.description).toBe("Quokka validator bravo");
+   change("delta");
+-  expect(start().start().text).toContain("Quokka validator delta");
++  expect(start().selectStartup().text).toContain("Quokka validator delta");
+   change("omega");
+   expect(session.get(id)).toMatchObject({ doc: { body: "Run omega" } });
+ });
+diff --git a/test/memory.test.ts b/test/memory.test.ts
+index 9985651..45792fc 100644
+--- a/test/memory.test.ts
++++ b/test/memory.test.ts
+@@ -2,7 +2,9 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
+ import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+ import { dirname, join } from "node:path";
+ import { type SessionEvent } from "../src/record.ts";
+-import { requestEvents, sha256 } from "../src/requests.ts";
++import { rebuildRequest, requestEvents, sha256 } from "../src/requests.ts";
++import { inspectRequest } from "../src/inspect.ts";
++import { contextReport } from "../src/context-report.ts";
+ import { checkRecord } from "../src/rebuild-check.ts";
+ import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
+ import { sandbox, type Sandbox } from "./harness.ts";
+@@ -165,7 +167,7 @@ test("with no memories the system prompt has no memory part, and no note is reca
+ 
+ test("a developer message gets one recall note before it: the best unseen matches above the threshold, best first", async () => {
+   copyFixtures();
+-  fake.script({ chunks: ["One."] }, { chunks: ["Two."] }, { chunks: ["Three."] });
++  fake.script({ chunks: ["One."], usage: { input: 3000, output: 5, cacheRead: 600 } }, { chunks: ["Two."] }, { chunks: ["Three."] });
+ 
+   await box.run(RUN, "the fake provider in tests\nhow do I run the tests with bun\nthe fake provider in tests, once more\n", env);
+ 
+@@ -206,6 +208,59 @@ test("a developer message gets one recall note before it: the best unseen matche
+     ["user", "how do I run the tests with bun"],
+   ]);
+   expectRecordPassesBothChecks(events);
++
++  const inspected = inspectRequest(events, 1);
++  const rebuilt = rebuildRequest(events, 1);
++  if (!inspected?.verified || !rebuilt.ok) throw new Error("captured request did not verify");
++  expect(rebuilt.bytes).toEqual(fake.requests[0]!.bytes);
++  expect(inspected.hash).toBe(sha256(fake.requests[0]!.bytes));
++  const sections = inspected.parts.flatMap(part => part.breakdown ?? []);
++  expect(sections.find(section => section.category === "startup_memory")?.text).toContain("Pinned memories:");
++  expect(sections.find(section => section.category === "recalled_memory")?.text).toBe(textOf(users[0].message.content));
++  for (const part of inspected.parts.filter(part => part.breakdown)) {
++    expect(part.breakdown!.reduce((sum, section) => sum + section.estimatedTokens, 0)).toBe(part.estimatedTokens);
++    expect(part.breakdown!.reduce((sum, section) => sum + section.cachedTokens, 0)).toBe(part.cachedTokens);
++  }
++  const turn = contextReport(events).turns[0];
++  if (!turn || turn.request === null) throw new Error("request must appear in the context report");
++  for (const category of ["persona", "startup_memory", "recalled_memory"] as const) expect(turn.categories[category]).toBeGreaterThan(0);
++  expect(Object.values(turn.categories).reduce((sum, count) => sum + count, 0)).toBe(turn.total);
++
++  // Same verified wire but no trustworthy alignment: do not infer recall from its text.
++  const changed = events.map(e => e.seq === users[0].seq ? { ...e, message: { role: "user", content: "Not the sent note" } } : e);
++  const unaligned = inspectRequest(changed, 1);
++  if (!unaligned?.verified) throw new Error("changing message evidence must not affect wire verification");
++  expect(unaligned.cache).toEqual(inspected.cache);
++  expect(unaligned.parts.flatMap(p => p.breakdown ?? []).some(s => s.category === "recalled_memory")).toBe(false);
++});
++
++test("a custom system without {{memory}} records no startup pins, recalls the unsent pin, then remembers that recall on continuation", async () => {
++  copyFixtures();
++  const template = "Custom system. Literal: {{persona}}";
++  write(join(box.home, "prompts", "SYSTEM.md"), template);
++  write(join(box.home, "prompts", "PERSONA.md"), "Unexpected persona.");
++  const message = "fix the colour of the button\n";
++  const pinned = ref("user", "answers-in-british-english-b2e4f6");
++  fake.script({ chunks: ["Done."] }, { chunks: ["Still done."] });
++
++  const result = await box.run(RUN, message, env);
++  expect(result.code, result.stderr).toBe(0);
++  const events = records()[0]!;
++  const beginning = start(events);
++  expect(beginning.memory).toEqual({ index: [], pinned: [] });
++  expect(beginning.prompts["PERSONA.md"]).toBeUndefined();
++  expect(systemOf(fake.requests[0]!)).toBe(template);
++  expect(recallNotes(events).map(note => note.memories)).toEqual([[pinned]]);
++  expect(textOf(fake.requests[0]!.json.messages[0].content)).toContain(pinned.id);
++
++  // The continued request keeps the original system and the original recall
++  // note in history, but does not add a second one for the same memory.
++  write(join(box.home, "prompts", "SYSTEM.md"), "{{memory}}");
++  expect((await box.run(["run", "--continue", beginning.sessionId], message, env)).code).toBe(0);
++  const resumed = records()[0]!;
++  expect(systemOf(fake.requests[1]!)).toBe(template);
++  expect(recallNotes(resumed)).toEqual(recallNotes(events));
++  expectRecordPassesBothChecks(resumed);
+ });
+ 
+ test("a pinned memory is seen from the start and never recalled", async () => {
+diff --git a/test/prompts.test.ts b/test/prompts.test.ts
+index f28469c..1a3f4b1 100644
+--- a/test/prompts.test.ts
++++ b/test/prompts.test.ts
+@@ -109,7 +109,7 @@ test("with no prompt files, the first request is as before apart from the enviro
+   // Folders above the sandbox may hold instruction files of their own; whatever they are, they come last.
+   const instructionFiles: string[] = start(events).instructionFiles;
+   const instructions = instructionsFor(instructionFiles);
+-  const expected = [`You are Quartermaster. Be concise.\n${version()} (${release()}) · PowerShell · ${localDate()}\nFolder: ${box.work}`, instructions].filter(Boolean).join("\n");
++  const expected = [`You are a senior software engineer. Be concise.\n${version()} (${release()}) · PowerShell · ${localDate()}\nFolder: ${box.work}`, instructions].filter(Boolean).join("\n");
+   expect(systemOf(request!)).toBe(expected);
+ 
+   // The four tools there were then are byte for byte what they were. Ticket 03 added grep, find
+@@ -360,21 +360,31 @@ test("editing prompt files during a running session changes none of its requests
+   expectEveryRequestVerifies(events);
+ });
+ 
+-test("a continued session sends its recorded system prompt and tool descriptions, whatever the prompt files say now", async () => {
+-  write(projectPrompt("SYSTEM.md"), "System as started.");
++test("a continued session sends its recorded system fragments and tool descriptions, whatever the prompt files say now", async () => {
++  write(userPrompt("PERSONA.md"), "User role.");
++  write(projectPrompt("PERSONA.md"), "Project role as started. 🧰 {{cwd}}");
++  write(join(box.work, "AGENTS.md"), "Rules as started.");
+   write(projectPrompt("tools/shell.md"), "Shell as started, in {{shell}}.");
+   fake.script({ chunks: ["One."] }, { chunks: ["Two."] });
+   expect((await box.run(RUN, "one\n", env)).code).toBe(0);
+-  const id = String(start(box.records()[0]!).sessionId);
++  const beginning = start(box.records()[0]!);
++  const id = String(beginning.sessionId);
++  const role = "Project role as started. 🧰 {{cwd}}";
++  expect(beginning.prompts["PERSONA.md"]).toBe(projectPrompt("PERSONA.md"));
++  expect(beginning.systemPrompt).toStartWith(`${role}\n`);
++  expect(beginning.systemPrompt).toContain("Rules as started.");
++  expect(beginning.promptProvenance.system[0]).toEqual({ start: 0, end: role.length, kind: "persona", source: projectPrompt("PERSONA.md") });
+ 
+   write(projectPrompt("SYSTEM.md"), "System changed.");
++  write(projectPrompt("PERSONA.md"), "Role changed.");
+   write(projectPrompt("tools/shell.md"), "Shell changed.");
+   write(join(box.work, "AGENTS.md"), "New instructions.");
+   expect((await box.run(["run", "--continue", id], "two\n", env)).code).toBe(0);
+ 
+   expect(fake.requests).toHaveLength(2);
+   for (const request of fake.requests) {
+-    expect(systemOf(request)).toBe("System as started.");
++    expect(request.json.system).toEqual(fake.requests[0]!.json.system);
++    expect(systemOf(request)).toBe(beginning.systemPrompt);
+     expect(descriptionOf(request, "shell")).toBe("Shell as started, in PowerShell.");
+   }
+   expect(JSON.stringify(fake.requests[1]!.json.tools)).toBe(JSON.stringify(fake.requests[0]!.json.tools));
+diff --git a/test/requests.test.ts b/test/requests.test.ts
+index 43621f0..c639a4b 100644
+--- a/test/requests.test.ts
++++ b/test/requests.test.ts
+@@ -83,7 +83,7 @@ test("the record captures the system prompt, model and settings, and stores each
+   expect(last.body.model).toBe("claude-sonnet-4-5");
+   expect(last.body.stream).toBe(true);
+   expect(typeof last.body.max_tokens).toBe("number");
+-  expect(text).toContain("You are Quartermaster");
++  expect(text).toContain("You are a senior software engineer");
+   expect(last.body.system).toHaveProperty("$block");
+ });
+ 
+diff --git a/test/serve-context.test.ts b/test/serve-context.test.ts
+index 28db279..bcfe2a0 100644
+--- a/test/serve-context.test.ts
++++ b/test/serve-context.test.ts
+@@ -208,10 +208,11 @@ test("the context limit the provider stated at session start wins over the price
+ test("Inspector and Context Usage separate the instructions and skills actually rendered by a custom prompt", async () => {
+   const prompts = join(box.work, ".quartermaster", "prompts");
+   mkdirSync(prompts, { recursive: true });
+-  writeFileSync(join(prompts, "SYSTEM.md"), "Base: {{instructions}} / {{instructions}}\n\n{{skills}}\nBranch: {{gitBranch}}\nUnknown: {{custom}}\n");
++  writeFileSync(join(prompts, "SYSTEM.md"), "Role: [{{persona}}] / [{{persona}}]\nBase: {{instructions}} / {{instructions}}\n\n{{skills}}\nBranch: {{gitBranch}}\nUnknown: {{custom}}\n");
++  writeFileSync(join(prompts, "PERSONA.md"), "Fixture role 🧰 {{instructions}}");
+   writeFileSync(join(box.work, "CLAUDE.md"), "Project rules with {{skills}} left literal.");
+   writeFileSync(join(box.home, "AGENTS.md"), "Personal rules.");
+-  writeFileSync(join(box.home, "APPEND_SYSTEM.md"), "Added: {{skills}}!");
++  writeFileSync(join(box.home, "APPEND_SYSTEM.md"), "Added: {{skills}}! Literal: {{persona}}");
+   const skill = join(box.home, "skills", "diagnosing-bugs");
+   mkdirSync(skill, { recursive: true });
+   writeFileSync(join(skill, "SKILL.md"), "---\nname: diagnosing-bugs\ndescription: Diagnose a fixture bug.\n---\nFixture skill body.\n");
+@@ -233,10 +234,14 @@ test("Inspector and Context Usage separate the instructions and skills actually
+   expect(system.breakdown.map((part: any) => part.text).join("")).toBe(payloadSystem);
+   expect(payloadSystem).not.toContain("Branch:");
+   expect(payloadSystem).toContain("Unknown: {{custom}}");
++  expect(payloadSystem).toContain("Role: [{{persona}}] / [{{persona}}]");
+   expect(payloadSystem).toContain("Added:");
++  expect(payloadSystem).toContain("Literal: {{persona}}");
++  expect(payloadSystem).not.toContain("Fixture role");
+   expect(system.breakdown.filter((part: any) => part.category === "instruction_file").map((part: any) => part.source)).toEqual([
+     join(box.home, "AGENTS.md"), join(box.work, "CLAUDE.md"), join(box.home, "AGENTS.md"), join(box.work, "CLAUDE.md"),
+   ]);
++  expect(system.breakdown.some((part: any) => part.category === "persona")).toBe(false);
+   expect(system.breakdown.filter((part: any) => part.category === "skills_catalogue")).toHaveLength(2);
+   const tally: Record<string, number> = {};
+   for (const part of inspected.parts) {
+diff --git a/test/serve-inspector-wires.test.ts b/test/serve-inspector-wires.test.ts
+index 74bbfda..c56a866 100644
+--- a/test/serve-inspector-wires.test.ts
++++ b/test/serve-inspector-wires.test.ts
+@@ -4,6 +4,7 @@ import { startFakeCodex, loginToFakeCodex } from "./fake-codex.ts";
+ import { startFakeCopilot } from "./fake-copilot.ts";
+ import type { Script } from "./fake-provider.ts";
+ import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
++import { sha256 } from "../src/requests.ts";
+ 
+ /**
+  * The Inspector on the wire formats other than the Anthropic API's: chat
+@@ -37,6 +38,15 @@ async function inspectBoth(run: (box: Sandbox) => Promise<void>) {
+ }
+ 
+ const shape = (inspection: any) => inspection.parts.map((p: any) => [p.category, p.change]);
++
++function expectSystemParity(inspection: any, bytes: Uint8Array, text: unknown) {
++  const part = inspection.parts[0];
++  expect(inspection.hash).toBe(sha256(bytes));
++  expect(part.text).toBe(text);
++  expect(part.breakdown[0]).toMatchObject({ category: "persona", text: "You are a senior software engineer. Be concise." });
++  expect(part.breakdown.reduce((sum: number, section: any) => sum + section.estimatedTokens, 0)).toBe(part.estimatedTokens);
++  expect(part.breakdown.reduce((sum: number, section: any) => sum + section.cachedTokens, 0)).toBe(part.cachedTokens);
++}
+ const TOOL_LOOP_SHAPE = [
+   ["system_prompt", "same"],
+   ["tool_definitions", "same"],
+@@ -57,7 +67,11 @@ test("chat completions (Copilot's GPT models): the system message is the system
+ 
+   expect(first).toMatchObject({ verified: true, wire: "openai-completions" });
+   expect(shape(second)).toEqual(TOOL_LOOP_SHAPE);
+-  expect(second.parts[0].text).toContain("You are Quartermaster");
++  const captured = fake.chat.requests[1]!;
++  expect(captured.json.messages.filter((m: any) => m.role === "system" || m.role === "developer")).toEqual([
++    { role: "system", content: second.parts[0].text },
++  ]);
++  expectSystemParity(second, captured.bytes, captured.json.messages[0].content);
+   expect(second.parts[2].text).toBe("read the notes");
+   expect(second.parts[4].text).toBe("first line\nsecond line\n");
+   expect(second.split).toMatchObject({ basis: "reported", total: 1100 });
+@@ -110,7 +124,9 @@ test("responses (Codex): instructions are the system prompt, a function call is
+   expect(second.parts.slice(0, 2).map((p: any) => p.hash)).toEqual(first.parts.slice(0, 2).map((p: any) => p.hash));
+   // The reply's text and its function call are two input items.
+   expect(shape(second)).toEqual([...TOOL_LOOP_SHAPE.slice(0, 4), ["model_reply", "new"], ["tool_result", "new"]]);
+-  expect(second.parts[0].text).toContain("You are Quartermaster");
++  const captured = fake.chat.requests[1]!;
++  expect(captured.json.input.some((item: any) => item.role === "system" || item.role === "developer")).toBe(false);
++  expectSystemParity(second, captured.bytes, captured.json.instructions);
+   expect(second.parts[3].text).toBe("Reading.");
+   expect(second.parts[4].text).toContain('"name": "read"');
+   expect(second.parts[5].text).toBe("first line\nsecond line\n");
+diff --git a/test/serve-inspector.test.ts b/test/serve-inspector.test.ts
+index bfc0764..65bf89e 100644
+--- a/test/serve-inspector.test.ts
++++ b/test/serve-inspector.test.ts
+@@ -114,7 +114,7 @@ test("a request is split into its parts, each with its category and marked new,
+     ["tool_result", "new"],
+   ]);
+   const [system, tools, user, reply, result] = second.parts;
+-  expect(system.text).toContain("You are Quartermaster");
++  expect(system.text).toContain("You are a senior software engineer");
+   expect(tools.text).toContain('"name": "read"');
+   expect(user.text).toBe("read the notes");
+   expect(reply.text).toContain("Reading.");
+diff --git a/test/serve-settings.test.ts b/test/serve-settings.test.ts
+index 0973da7..9d46698 100644
+--- a/test/serve-settings.test.ts
++++ b/test/serve-settings.test.ts
+@@ -137,6 +137,7 @@ test("the prompt preview equals, byte for byte, what the first request of a sess
+   core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+ 
+   const preview = await core.json(`/api/prompts/preview${q(box.work)}`);
++  expect(preview.persona).toBeNull();
+   expect(preview.system).toEqual({ name: "SYSTEM.md", source: join(box.work, ".quartermaster", "prompts", "SYSTEM.md"), layer: "project" });
+   expect(preview.toolSources.read).toEqual({ name: "tools/read.md", source: join(box.home, "prompts", "tools", "read.md"), layer: "user" });
+   expect(preview.toolSources.write.layer).toBe("builtin");
+@@ -172,6 +173,28 @@ test("the prompt preview equals, byte for byte, what the first request of a sess
+   expect((await core.api("/api/prompts/preview")).status).toBe(400);
+ }, 30_000);
+ 
++test("a custom base with no placeholders sends none of the discovered fragments", async () => {
++  write(join(box.work, ".quartermaster", "prompts", "SYSTEM.md"), "My whole system prompt.");
++  const persona = join(box.work, ".quartermaster", "prompts", "PERSONA.md");
++  write(persona, "An unused role.");
++  write(join(box.work, "AGENTS.md"), "Unused rules.");
++  write(join(box.home, "skills", "testing", "SKILL.md"), "---\nname: testing\ndescription: Unused catalogue entry\n---\nBody.");
++  write(join(box.home, "memory", "pinned-123456.md"), "---\ndescription: Unused pin\ntype: feedback\ncreated: 2026-12-11\npinned: true\n---\nBody.");
++  write(join(box.home, "APPEND_SYSTEM.md"), " ");
++  core = await serve(box);
++  const preview = await core.json(`/api/prompts/preview${q(box.work)}`);
++  expect(preview.systemPrompt).toBe("My whole system prompt.");
++  expect(preview.systemSpans.map((span: any) => span.kind)).toEqual(["base_instructions"]);
++  expect(preview.persona).toBeNull();
++  expect(preview.files.find((f: any) => f.name === "PERSONA.md").source).toBe(persona);
++  expect(preview.projectFiles).not.toContain(".quartermaster/prompts/PERSONA.md");
++  expect(preview.appendSystem).toEqual([]);
++  expect(preview.instructions).toEqual([]);
++  expect(preview.skills).toEqual([expect.objectContaining({ name: "testing", sent: false })]);
++  expect(preview.memory).toEqual({ text: "", index: [], pinned: [] });
++  expect(preview.tools.some((t: any) => t.name === "memory_search")).toBe(true);
++});
++
+ test("a built-in prompt file is copied to the user's or the project's folder, never over a file already there", async () => {
+   core = await serve(box);
+   const response = await send("/api/prompts/copy", "POST", { name: "tools/shell.md", layer: "project", cwd: box.work });
+diff --git a/test/skills-session.test.ts b/test/skills-session.test.ts
+index e7b0267..e210296 100644
+--- a/test/skills-session.test.ts
++++ b/test/skills-session.test.ts
+@@ -110,12 +110,33 @@ test("the first request's system prompt lists the skills the model may use, in o
+   expect(result.stderr).toContain(`the skill ${paths.noDescription} is skipped: it has no description`);
+ });
+ 
+-test("the prompt preview has the {{skills}} part, as a session started in the folder sends it", async () => {
++test("the composed preview matches the first request without duplicating role, skills, rules or memory", async () => {
+   const paths = fixtureSkills();
++  const role = "Role from the user.";
++  const rule = "Check focused tests.";
++  put(join(box.home, "prompts", "PERSONA.md"), role);
++  put(join(box.work, "AGENTS.md"), rule);
++  put(join(box.home, "memory", "note-123456.md"), "---\ndescription: Remember the fixtures\ntype: feedback\ncreated: 2026-12-11\npinned: true\n---\nPinned fixture body.");
++  put(join(box.home, "APPEND_SYSTEM.md"), "User addition");
++  put(join(box.work, ".quartermaster", "APPEND_SYSTEM.md"), "Project addition");
+   fake.script({ chunks: ["Hi."] });
+   core = await serve(box, env);
+   const preview = await core.json(`/api/prompts/preview?cwd=${encodeURIComponent(box.work)}`);
+-  expect(preview.systemPrompt).toContain(`- review: Review a change for bugs (${paths.review})`);
++  const { os, shell, date, cwd } = preview.environment;
++  expect(preview.persona).toMatchObject({ name: "PERSONA.md", layer: "user" });
++  expect(preview.memory.pinned.map((entry: any) => entry.id)).toEqual(["note-123456"]);
++  expect(preview.systemPrompt).toBe([
++    role, `${os} · ${shell} · ${date}`, `Folder: ${cwd}`,
++    "Skills (read and follow the matching SKILL.md):",
++    `- review: Review a change for bugs (${paths.review})`,
++    `- deploy: Deploy: the steps, in order (${paths.deploy})`,
++    `- end: Clashes with the built-in /end (${paths.end})`,
++    `- explain: Explain code (${paths.explain})`,
++    "", "AGENTS.md", rule, preview.memory.text, "", "User addition", "", "Project addition",
++  ].join("\n"));
++  expect(preview.systemSpans.map((span: any) => span.kind)).toEqual([
++    "persona", "base_instructions", "skills_catalogue", "instruction_file", "startup_memory", "base_instructions", "base_instructions",
++  ]);
+   expect(preview.skills.map((s: any) => [s.name, s.layer, s.commandOnly])).toEqual([
+     ["review", "project", false],
+     ["deploy", "project", false],
+@@ -133,7 +154,8 @@ test("the prompt preview has the {{skills}} part, as a session started in the fo
+   const { id } = (await created.json()) as any;
+   await core.api(`/api/sessions/${id}/messages`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "hello" }) });
+   for (let i = 0; i < 1500 && fake.requests.length < 1; i++) await Bun.sleep(10);
+-  expect(systemOf(fake.requests[0]!)).toBe(preview.systemPrompt);
++  expect(fake.requests[0]!.json.system).toEqual([{ type: "text", text: preview.systemPrompt, cache_control: { type: "ephemeral" } }]);
++  expect(start(box.records()[0]!).promptProvenance.system).toEqual(preview.systemSpans);
+ });
+ 
+ test("with no skills the system prompt has no skills line", async () => {
+diff --git a/ui/style.css b/ui/style.css
+index b1f91b9..1bd4560 100644
+--- a/ui/style.css
++++ b/ui/style.css
+@@ -1780,6 +1780,9 @@ button.open-external:hover {background:var(--accent-soft)}
+ #sidebar .sidebar-rename input { width:100%; box-sizing:border-box; }
+ .part-breakdown .part-name { padding-left: var(--s-4); font-size: var(--text-sm); }
+ .base_instructions { background: var(--cat-1); }
++.persona { background: color-mix(in srgb, var(--cat-1) 65%, var(--cat-2)); }
++.startup_memory { background: color-mix(in srgb, var(--cat-1) 55%, var(--cat-5)); }
++.recalled_memory { background: color-mix(in srgb, var(--cat-3) 55%, var(--cat-5)); }
+ .instruction_file { background: color-mix(in srgb, var(--cat-1) 70%, var(--cat-4)); }
+ .skills_catalogue { background: color-mix(in srgb, var(--cat-1) 50%, var(--cat-3)); }
+ .invoked_skill { background: color-mix(in srgb, var(--cat-3) 60%, var(--cat-1)); }
+diff --git a/ui/views/inspector.tsx b/ui/views/inspector.tsx
+index 7fc9e23..a4e9b73 100644
+--- a/ui/views/inspector.tsx
++++ b/ui/views/inspector.tsx
+@@ -20,6 +20,9 @@ export type RequestList = { requests: any[]; turns: { turn: number; message: str
+ const PART_LABELS: Record<string, string> = {
+   system_prompt: "system prompt",
+   base_instructions: "Base instructions",
++  persona: "Persona",
++  startup_memory: "Startup memory",
++  recalled_memory: "Recalled memory",
+   instruction_file: "Instruction files",
+   skills_catalogue: "Skills catalogue",
+   invoked_skill: "Invoked skill (sent expansion)",
+diff --git a/ui/views/settings.tsx b/ui/views/settings.tsx
+index a5958ca..24fff3a 100644
+--- a/ui/views/settings.tsx
++++ b/ui/views/settings.tsx
+@@ -387,8 +387,9 @@ function Prompts({ cwd }: { cwd: string }) {
+       <h3>System prompt</h3>
+       <ul class="prompt-parts">
+         <li>
+-          <code>{p.system.name}</code> <PromptSource source={p.system} />
++          Selected base: <code>{p.system.name}</code> <PromptSource source={p.system} />
+         </li>
++        {p.persona && <li><code>{p.persona.name}</code> <PromptSource source={p.persona} /></li>}
+         {p.appendSystem.map((part: any) => (
+           <li>
+             <code>{part.name}</code> <PromptSource source={part} />
+@@ -399,12 +400,7 @@ function Prompts({ cwd }: { cwd: string }) {
+             instructions <Source layer={file.layer === "folder" ? "project" : "user"} /> <FilePath path={file.path} />
+           </li>
+         ))}
+-        <li>
+-          environment facts:{" "}
+-          {Object.entries(p.environment)
+-            .map(([name, value]) => `${name} ${value || "(none)"}`)
+-            .join(", ")}
+-        </li>
++
+       </ul>
+       <pre id="preview-system">{p.systemPrompt}</pre>
+       <PromptParts preview={p} />
+@@ -418,7 +414,7 @@ function Prompts({ cwd }: { cwd: string }) {
+         </div>
+       ))}
+       <h3>Prompt files</h3>
+-      <p class="facts">A built-in file is changed by copying it to your prompts folder or the project's and editing the copy.</p>
++      <p class="facts">Copy a built-in file to edit it. To change only the role, copy PERSONA.md. A copy of SYSTEM.md replaces the whole built-in composition: include {"{{skills}}"}, {"{{instructions}}"}, or {"{{memory}}"} where you want those fragments. {"{{persona}}"} stays literal in custom files.</p>
+       {problem && <ErrorLine message={problem} />}
+       <table id="prompt-files" class="settings-data">
+         <thead>
+@@ -462,25 +458,21 @@ function Prompts({ cwd }: { cwd: string }) {
+ function PromptParts({ preview: p }: { preview: any }) {
+   return (
+     <>
+-      <h3>
+-        Skills <code class="placeholder">{"{{skills}}"}</code>
+-      </h3>
+-      {p.skills.length === 0 ? (
+-        <p class="muted">No skills: the part is empty.</p>
++      <h3>Skills catalogue</h3>
++      {!p.skills.some((skill: any) => skill.sent) ? (
++        <p class="muted">No skill entries in this prompt.</p>
+       ) : (
+         <ul class="prompt-parts" id="preview-skills">
+-          {p.skills.map((skill: any) => (
++          {p.skills.filter((skill: any) => skill.sent).map((skill: any) => (
+             <li data-skill={skill.name} class={skill.layer === "project" ? "from-project" : undefined}>
+-              <code>{skill.name}</code> <Source layer={skill.layer} /> {skill.commandOnly && <span class="muted">command only, not listed </span>}
++              <code>{skill.name}</code> <Source layer={skill.layer} />
+               <FilePath path={skill.path} />
+             </li>
+           ))}
+         </ul>
+       )}
+-      <h3>
+-        Memory <code class="placeholder">{"{{memory}}"}</code>
+-      </h3>
+-      {p.memory.index.length === 0 ? (
++      <h3>Startup memory</h3>
++      {!p.memory.text ? (
+         <p class="muted">No memory entries in this prompt. Search and recall can still use available memories.</p>
+       ) : (
+         <ul class="prompt-parts" id="preview-memory">
+diff --git a/ui/views/usage.tsx b/ui/views/usage.tsx
+index 29cc1d8..a2e7a57 100644
+--- a/ui/views/usage.tsx
++++ b/ui/views/usage.tsx
+@@ -16,13 +16,16 @@ import { hasTree, TreeTotal } from "../components/tree-total.tsx";
+ import { totalWords } from "../state/working-line.ts";
+ 
+ const CATEGORIES: [key: string, label: string][] = [
++  ["persona", partLabel("persona")],
+   ["base_instructions", partLabel("base_instructions")],
+   ["instruction_file", partLabel("instruction_file")],
+   ["skills_catalogue", partLabel("skills_catalogue")],
++  ["startup_memory", partLabel("startup_memory")],
+   ["system_prompt", "system prompt (unattributed)"],
+   ["tool_definitions", "tool definitions"],
+   ["mcp_definitions", partLabel("mcp_definitions")],
+   ["user_message", "user messages"],
++  ["recalled_memory", partLabel("recalled_memory")],
+   ["invoked_skill", partLabel("invoked_skill")],
+   ["model_reply", "model replies"],
+   ["mcp_call", partLabel("mcp_call")],
+diff --git a/prompts/PERSONA.md b/prompts/PERSONA.md
+new file mode 100644
+index 0000000..1e43774
+--- /dev/null
++++ b/prompts/PERSONA.md
+@@ -0,0 +1 @@
++You are a senior software engineer. Be concise.
+diff --git a/prompts/SKILLS-HEADING.md b/prompts/SKILLS-HEADING.md
+new file mode 100644
+index 0000000..f229608
+--- /dev/null
++++ b/prompts/SKILLS-HEADING.md
+@@ -0,0 +1 @@
++Skills (read and follow the matching SKILL.md):

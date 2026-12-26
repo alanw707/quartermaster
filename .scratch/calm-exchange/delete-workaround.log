@@ -1,0 +1,12 @@
+bun test v1.4.5 (a7733435c)
+
+test\127-old.test.ts:
+modal ready false
+done ms 529
+(pass) probe127 live false [5865.41ms]
+
+ 1 pass
+ 8 filtered out
+ 0 fail
+ 4 expect() calls
+Ran 1 test across 1 file. [7.11s]

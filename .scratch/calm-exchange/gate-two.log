@@ -1,0 +1,14 @@
+$ bun scripts/test-affected.ts src/eval/efficiency.ts test/efficiency.test.ts
+test/efficiency.test.ts
+bun test v1.4.5 (a7733435c)
+
+test\efficiency.test.ts:
+(pass) all attempts count per verified success, including failed work [1.56ms]
+(pass) cheaper failed work cannot pass; missing, estimated or incomparable evidence is inconclusive [2.81ms]
+(pass) a fallback or a missing required check cannot prove savings [0.58ms]
+(pass) duplicate check names cannot reuse a single passing result [0.44ms]
+
+ 4 pass
+ 0 fail
+ 18 expect() calls
+Ran 4 tests across 1 file. [449.00ms]

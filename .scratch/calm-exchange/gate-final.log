@@ -1,0 +1,41 @@
+$ bun scripts/test-affected.ts src/eval/run.ts src/eval/efficiency.ts test/efficiency.test.ts test/eval-run.test.ts
+test/code-eval.test.ts
+test/efficiency.test.ts
+test/eval-adoption.test.ts
+test/eval-run.test.ts
+bun test v1.4.5 (a7733435c)
+
+test\code-eval.test.ts:
+(pass) the suite loads: four cross-file tasks, each at a pinned revision, each proved by tsc, the tests and its own check [4.89ms]
+(pass) the repository is made with the pinned revisions, on any machine, and again changes nothing [7443.95ms]
+(pass) --set takes a setting and a value it accepts, and refuses the rest [0.38ms]
+(pass) the rename task with the code tools and without them: both verified, each run.json saying which, and the comparison renders [17517.44ms]
+
+test\efficiency.test.ts:
+(pass) all attempts count per verified success, including failed work [2.07ms]
+(pass) cheaper failed work cannot pass; missing, estimated or incomparable evidence is inconclusive [7.04ms]
+(pass) a fallback or a missing required check cannot prove savings [0.86ms]
+
+test\eval-adoption.test.ts:
+(pass) adopted: cheaper per verified task, the pass rate the same, nothing lost, no permission changed [0.46ms]
+(pass) not adopted: the cost per verified task did not fall [0.12ms]
+(pass) a pass rate down blocks it, however much cheaper [0.06ms]
+(pass) evidence lost blocks it, on any number of trials, and with no live run [0.09ms]
+(pass) a permission changed blocks it [0.07ms]
+(pass) not enough evidence: no live run, too few trials, another model or revision, no estimate, records that do not verify [0.30ms]
+(pass) the changes: each switched on by settings qm eval run takes, found in a run by its overrides; none pending [1.54ms]
+
+test\eval-run.test.ts:
+(pass) a two-task suite: the fixed file is completed, the claimed-but-failing one a false claim; run.json says it all [5813.74ms]
+(pass) a check passing at the revision that fails after the session is a regression; --keep keeps the worktree; trials repeat [4684.56ms]
+(pass) a session past its time limit is a timeout; a revision not in the repository is an error, and the run goes on [5671.02ms]
+(pass) a paid run prints an estimate from earlier runs and asks: no runs nothing, --yes does not ask [9766.20ms]
+(pass) only a provider on this machine is free [445.46ms]
+(pass) qm eval run from the command line: the suite runs, each trial's line is printed, run.json is written [7389.59ms]
+(pass) trial accounting includes the worker's own output exactly once [3173.34ms]
+(pass) an explicit recovery prompt gets one correction turn after a required regression [2910.80ms]
+
+ 22 pass
+ 0 fail
+ 190 expect() calls
+Ran 22 tests across 4 files. [65.54s]

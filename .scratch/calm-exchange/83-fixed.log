@@ -1,0 +1,21 @@
+bun test v1.4.5 (a7733435c)
+
+test\output-profile.test.ts:
+(pass) Inspector only labels actual retries after a credential renewal [0.33ms]
+
+test\probe83.test.ts:
+(pass) queued output profiles use the latest worker snapshot and preserve damaged line diagnostics [2086.28ms]
+damage requests 422 line 4
+damage output-profile 422 line 4
+(pass) probe83 corruption [1885.55ms]
+backoff Inspector second retry true profile 1 renewals 0
+renewed-token Inspector second retry false profile 0 renewals 1
+(pass) probe83 retries [1787.20ms]
+during appends [ 200, 200, 200, 200, 200, 200 ] after 200
+(pass) probe83 growing [2308.18ms]
+
+ 5 pass
+ 17 filtered out
+ 0 fail
+ 15 expect() calls
+Ran 5 tests across 2 files. [8.44s]

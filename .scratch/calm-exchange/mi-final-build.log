@@ -1,0 +1,4 @@
+$ bun run scripts/build.ts
+ [457ms]  bundle  2817 modules
+ [622ms] compile  C:\Users\alanw\.quartermaster\worktrees\quartermaster-473450\.scratch\calm-exchange\integrity\dist\qm.exe
+Built C:\Users\alanw\.quartermaster\worktrees\quartermaster-473450\.scratch\calm-exchange\integrity\dist\qm.exe at commit c11543f-dirty, with C:\Users\alanw\.quartermaster\worktrees\quartermaster-473450\.scratch\calm-exchange\integrity\dist\quartermaster-extension.d.ts

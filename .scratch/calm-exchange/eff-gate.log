@@ -1,0 +1,31 @@
+bun test v1.4.5 (a7733435c)
+
+test\efficiency.test.ts:
+(pass) all attempts count per verified success, including failed work [2.16ms]
+(pass) cheaper failed work cannot pass; missing, estimated or incomparable evidence is inconclusive [1.30ms]
+
+test\eval-compare.test.ts:
+(pass) the runs are what the comparison is about: a false claim in the baseline, completed in the candidate [0.07ms]
+(pass) the head names both runs: id, label, model, harness and their run.json [0.16ms]
+(pass) the total is over the tasks both runs ran unchanged: completion, each outcome, tokens and cost, with the change [0.34ms]
+(pass) the total's usage rows match the records: requests, cache reads, tool definitions, calls, arguments, errors and retries [5.34ms]
+(pass) recordFigures counts a call retried after an error by the tool that acted, a file call by its op [0.28ms]
+(pass) per task: outcomes side by side, the completion change, and a changed task.json says so [0.17ms]
+(pass) every trial is linked to its session record, and the record is that session's [1.68ms]
+(pass) a run is named by id, folder or run.json; an unknown one is refused; runs are listed newest first [11.63ms]
+(pass) runs of different suites are refused unless --any; then tasks are still matched by task.json [32.51ms]
+(pass) qm eval compare from the command line: by id to stdout, to a file with --out, and refusals [2304.00ms]
+
+test\eval-run.test.ts:
+(pass) a two-task suite: the fixed file is completed, the claimed-but-failing one a false claim; run.json says it all [4849.99ms]
+(pass) a check passing at the revision that fails after the session is a regression; --keep keeps the worktree; trials repeat [4608.16ms]
+(pass) a session past its time limit is a timeout; a revision not in the repository is an error, and the run goes on [5653.27ms]
+(pass) a paid run prints an estimate from earlier runs and asks: no runs nothing, --yes does not ask [8694.08ms]
+(pass) only a provider on this machine is free [449.79ms]
+(pass) qm eval run from the command line: the suite runs, each trial's line is printed, run.json is written [6947.90ms]
+(pass) trial accounting includes the worker's own output exactly once [3344.73ms]
+
+ 19 pass
+ 0 fail
+ 145 expect() calls
+Ran 19 tests across 3 files. [52.63s]

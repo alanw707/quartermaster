@@ -1,0 +1,14 @@
+import {sub} from './sub.mjs';
+const p='test/trace-scroll.test.ts';
+sub(p,'  await page.addInitScript(',`  const debug=await page.context().newCDPSession(page);
+  (page as any).debug=debug;
+  const trace:any[]=[];(page as any).trace=trace;
+  debug.on('Tracing.dataCollected',e=>trace.push(...e.value));
+  await debug.send('Tracing.start',{categories:'devtools.timeline,blink.user_timing,toplevel,v8,disabled-by-default-devtools.timeline'});
+  await page.addInitScript(`);
+sub(p,'  expect(worst).toBeLessThan(FRAME_MS);',`  const debug=(page as any).debug;const done=new Promise(resolve=>debug.once('Tracing.tracingComplete',resolve));
+  await debug.send('Tracing.end');await done;
+  const trace=(page as any).trace;const scroll=trace.find(e=>e.name==='scroll' && e.cat==='blink.user_timing');
+  if(scroll) console.log('events',JSON.stringify(trace.filter(e=>e.ts>=scroll.ts-50000&& e.tid===scroll.tid && e.pid===scroll.pid && e.dur>3500).map(e=>[Math.round((e.ts-scroll.ts)/1000),e.name,Math.round(e.dur/1000),e.args?.data?.functionName,e.args?.src_func]).slice(0,60)));
+  await Bun.write('../trace-safe.json',JSON.stringify(trace.map(e=>({pid:e.pid,tid:e.tid,name:e.name,ts:e.ts,dur:e.dur,cat:e.cat,fn:e.args?.data?.functionName,src:e.args?.src_func}))));
+  expect(worst).toBeLessThan(FRAME_MS);`);

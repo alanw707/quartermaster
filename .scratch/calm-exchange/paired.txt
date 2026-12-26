@@ -1,0 +1,20 @@
+import { compareEfficiency } from '../src/eval/efficiency.ts';
+import { sha256 } from '../src/checkpoints/store.ts';
+import { outputProfile } from '../src/output-profile.ts';
+test('paired local arm pilot',async()=>{
+ const path='fixture.txt', text='unchanged start\n'+'this is a long line '.repeat(70)+'\nunchanged end\n';
+ writeFileSync(join(repo,path),text);git(repo,'add',path);git(repo,'-c','user.name=t','-c','user.email=t@example.com','commit','-q','-m','fixture');revision=git(repo,'rev-parse','HEAD');
+ writeTask('paired',{prompt:'Replace middle with fixed.',checks:[{name:'exact',command:`if (((Get-Content fixture.txt -Raw) -replace "\u0060r",'').Trim() -ceq "unchanged start\u0060nfixed\u0060nunchanged end") {exit 0} else {exit 1}`}]});
+ const runs:RunFile[]=[];
+ for (const arm of ['default','compact']) {
+   for(let i=0;i<3;i++)fake.script(
+    {chunks:[],toolUse:{name:'read',id:'one',input:{path,offset:1}},usage:{input:100,output:10}},
+    {chunks:[],toolUse:{name:'edit',id:'two',input:{path,...(arm==='default'?{oldText:text.split('\n')[1]}:{range:sha256(text).slice(0,16)+':2:2'}),newText:'fixed'}},usage:{input:200,output:50}},
+    {chunks:['Done.'],usage:{input:100,output:10}});
+   const result=await runEvaluation({suite:join(suite,'paired'), provider:'anthropic',model:MODEL,trials:3,overrides:{'tools.interface':arm},runsDir,...io()});
+   if(!result.ran)throw Error('not run');runs.push(result.run);
+   console.log(arm,result.run.trials.map(t=>[t.outcome,outputProfile(readRecord(t.record!,()=>{})).chars.arguments]));
+   expect(result.run.trials.every(t=>t.outcome==='completed')).toBe(true);
+ }
+ const report=compareEfficiency(runs[0]!,runs[1]!,0.40);console.log(report);expect(report.outputReduction).toBe(0);expect(report.pass).toBe(false);
+},120000);

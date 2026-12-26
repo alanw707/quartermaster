@@ -1,0 +1,41 @@
+bun test v1.4.5 (a7733435c)
+
+test\ui-project.test.ts:
+ 98 |   }));
+ 99 |   await page.mouse.move(600, 300);
+100 |   const resting = await geometry();
+101 |   await heading.hover();
+102 |   expect(await actions.first().evaluate(button => getComputedStyle(button).opacity)).toBe("1");
+103 |   expect(await geometry()).toEqual(resting);
+                                 ^
+error: expect(received).toEqual(expected)
+
+  [
+    {
+-     "height": 20.296875,
++     "height": 24,
+      "top": 277.9375,
+    },
+    {
+      "height": 20.296875,
+-     "top": 298.234375,
++     "top": 301.9375,
+    },
+    {
+      "height": 32,
+-     "top": 326.53125,
++     "top": 330.234375,
+    },
+  ]
+
+- Expected  - 3
++ Received  + 3
+
+      at <anonymous> (C:\Users\alanw\.quartermaster\worktrees\quartermaster-473450\.scratch\calm-exchange\folder-hover\test\ui-project.test.ts:103:28)
+(fail) a folder's heading shows its branch, a worktree's says whose worktree it is, and a folder outside git shows neither [5335.08ms]
+
+ 0 pass
+ 1 filtered out
+ 1 fail
+ 9 expect() calls
+Ran 1 test across 1 file. [6.61s]

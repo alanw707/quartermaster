@@ -1,0 +1,20 @@
+bun test v1.4.5 (a7733435c)
+
+test\efficiency.test.ts:
+(pass) all attempts count per verified success, including failed work [1.85ms]
+(pass) cheaper failed work cannot pass; missing, estimated or incomparable evidence is inconclusive [3.43ms]
+
+test\eval-run.test.ts:
+(pass) trial accounting includes the worker's own output exactly once [4085.15ms]
+(pass) an explicit recovery prompt gets one correction turn after a required regression [2779.69ms]
+
+test\tool-interface.test.ts:
+(pass) compact edits and task status changes expand locally without rewriting model output [1287.28ms]
+(pass) a compact range with overlapping matches must not edit the wrong occurrence [1226.96ms]
+(pass) compact selectors require normal edit approval, with actual old text in the question [1257.92ms]
+
+ 7 pass
+ 13 filtered out
+ 0 fail
+ 41 expect() calls
+Ran 7 tests across 3 files. [11.13s]

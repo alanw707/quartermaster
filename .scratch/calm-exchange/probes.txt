@@ -1,0 +1,13 @@
+
+import { openSettingsPage } from './settings-navigation.ts';
+test('probe collapsed', async()=>{
+ await open(); await page.locator('.sidebar-toggle').press('Enter');
+ await openSettingsPage(page,'Providers'); await page.locator('.settings-pages').waitFor();
+ expect(await page.locator('#sidebar').count()).toBe(0);
+ await page.locator('.sidebar-toggle').press('Enter'); await page.locator('#sidebar').waitFor();
+});
+test('probe touch', async()=>{
+ const id=await pastSession(); await page.close(); page=await browser.newPage({hasTouch:true}); await open();
+ const row=page.locator(`#sidebar [data-session="${id}"]`); await row.locator('.delete-session').tap({timeout:4000}); await row.locator('.delete-confirm').waitFor();
+ await row.getByText('No',{exact:true}).tap(); await page.setViewportSize({width:400,height:800}); await page.locator('.nav-trigger').tap(); await row.locator('.delete-session').tap(); await row.locator('.delete-confirm button').first().press('Escape'); console.log('after Escape sidebar visible',await page.locator('#sidebar').isVisible(),'confirm mounted',await row.locator('.delete-confirm').count());
+});

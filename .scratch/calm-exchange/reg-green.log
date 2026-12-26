@@ -1,0 +1,26 @@
+bun test v1.4.5 (a7733435c)
+
+test\checks-auto.test.ts:
+(pass) adaptive thinking raises only the correction turn and retains the chosen baseline [1962.02ms]
+(pass) an unrelated passing subset does not repeat a boost for an earlier failure [1906.90ms]
+(pass) continuation keeps initial optimization opt-in: true [1002.73ms]
+(pass) continuation keeps initial optimization opt-in: false [993.06ms]
+
+test\efficiency.test.ts:
+(pass) all attempts count per verified success, including failed work [1.45ms]
+(pass) cheaper failed work cannot pass; missing, estimated or incomparable evidence is inconclusive [2.46ms]
+(pass) an efficiency trial must identify an independent session with complete prices [0.59ms]
+
+test\permissions.test.ts:
+(pass) an edit of text that occurs more than once is refused [1101.55ms]
+
+test\tool-interface.test.ts:
+(pass) compact edits and task status changes expand locally without rewriting model output [1200.56ms]
+(pass) a compact range with overlapping matches must not edit the wrong occurrence [1069.95ms]
+(pass) compact selectors require normal edit approval, with actual old text in the question [1067.26ms]
+
+ 11 pass
+ 29 filtered out
+ 0 fail
+ 50 expect() calls
+Ran 11 tests across 4 files. [10.66s]

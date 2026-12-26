@@ -1,0 +1,203 @@
+$ bun scripts/test-affected.ts src/memory/session.ts src/memory/files.ts src/memory/index.ts src/handoff.ts test/handoff-failures.test.ts test/memory-integrity.test.ts
+test/handoff-failures.test.ts
+test/handoff-start.test.ts
+test/handoff.test.ts
+test/memory-index.test.ts
+test/memory-integrity.test.ts
+test/memory-provenance.test.ts
+test/memory-stale.test.ts
+test/memory.test.ts
+test/prompts.test.ts
+test/serve-extensible-settings.test.ts
+test/serve-proposals.test.ts
+test/serve-settings.test.ts
+test/session.test.ts
+test/skills-session.test.ts
+test/tool-budget.test.ts
+test/ui-proposals.test.ts
+test/ui-settings-extensible.test.ts
+test/workflows.test.ts
+bun test v1.4.5 (a7733435c)
+
+test\handoff-failures.test.ts:
+(pass) anthropic (Anthropic messages) > a drafting request that fails at the context limit gets a Handoff built by fixed rules, marked rule-built [1275.46ms]
+(pass) anthropic (Anthropic messages) > a turn past the context limit says so, in each provider's real error shape [1106.60ms]
+(pass) anthropic (Anthropic messages) > another drafting failure offers retry or rules; retry drafts with the model [1083.18ms]
+(pass) anthropic (Anthropic messages) > another drafting failure offers retry or rules; rules builds the Handoff from the record [1181.15ms]
+(pass) copilot gpt-4.1 (chat completions) > a drafting request that fails at the context limit gets a Handoff built by fixed rules, marked rule-built [1354.58ms]
+(pass) copilot gpt-4.1 (chat completions) > a turn past the context limit says so, in each provider's real error shape [1488.18ms]
+(pass) copilot gpt-4.1 (chat completions) > another drafting failure offers retry or rules; retry drafts with the model [1501.74ms]
+(pass) copilot gpt-4.1 (chat completions) > another drafting failure offers retry or rules; rules builds the Handoff from the record [1401.14ms]
+(pass) codex gpt-5.4 (Codex responses) > a drafting request that fails at the context limit gets a Handoff built by fixed rules, marked rule-built [1200.03ms]
+(pass) codex gpt-5.4 (Codex responses) > a turn past the context limit says so, in each provider's real error shape [1032.22ms]
+(pass) codex gpt-5.4 (Codex responses) > another drafting failure offers retry or rules; retry drafts with the model [1193.39ms]
+(pass) codex gpt-5.4 (Codex responses) > another drafting failure offers retry or rules; rules builds the Handoff from the record [1146.24ms]
+(pass) anthropic only > a passing failure is retried as usual before the choice is offered [1143.55ms]
+(pass) anthropic only > a drafting reply with no text offers the same choice [1206.36ms]
+(pass) anthropic only > input ending at the choice records no Handoff, and the session ends as usual [1180.35ms]
+(pass) anthropic only > Ctrl+C during drafting ends the drafting turn as interrupted, records no Handoff, and the session carries on [1199.25ms]
+(pass) ruleBuiltHandoff > takes the first user message, the files written or edited, and the last reply outside drafting turns [1.23ms]
+(pass) ruleBuiltHandoff > in a session started from a Handoff, Goal is that Handoff's Goal, not the whole Handoff [0.22ms]
+(pass) ruleBuiltHandoff > keeps a developer workflow request, not a preceding recall, as the goal [0.09ms]
+(pass) ruleBuiltHandoff > keeps evidence labels without inventing results for an empty record [0.06ms]
+
+test\handoff-start.test.ts:
+(pass) edit runs $EDITOR on the Handoff, shows the edited text, and the new session starts from it; both texts are kept [1293.47ms]
+(pass) a terminal editor gets the keys typed while it runs: qm holds no read on stdin while $EDITOR runs [1215.92ms]
+(pass) start on another model of the same provider, with the models and their context limits listed [1155.52ms]
+(pass) start on another provider, in another folder and at another permission level [1964.75ms]
+(pass) qm run --from starts a Handoff left unstarted, with the same choices [1970.73ms]
+(pass) a second start from the same Handoff is refused, naming the session already started from it [2259.35ms]
+(pass) two qm run --from started at once on the same Handoff start one session between them [1955.17ms]
+(pass) qm run --from on a session with no Handoff is refused with a clear message [2066.27ms]
+
+test\handoff.test.ts:
+(pass) anthropic (Anthropic messages) > /handoff drafts a Handoff in a last turn, marked as written by Quartermaster, and ends the session [1223.02ms]
+(pass) anthropic (Anthropic messages) > the Exchange shows the drafting message as requested by Quartermaster, and the Inspector opens the drafting request [2204.30ms]
+(pass) anthropic (Anthropic messages) > a drafting request that fails records no Handoff and leaves the session open [1172.15ms]
+(pass) anthropic (Anthropic messages) > quit leaves the old session ended with its Handoff unstarted, and starts no new session [1188.40ms]
+(pass) anthropic (Anthropic messages) > start opens a new session from the Handoff, whose first request holds only the system prompt, tools and the Handoff [3301.45ms]
+(pass) copilot gpt-4.1 (chat completions) > /handoff drafts a Handoff in a last turn, marked as written by Quartermaster, and ends the session [1361.64ms]
+(pass) copilot gpt-4.1 (chat completions) > the Exchange shows the drafting message as requested by Quartermaster, and the Inspector opens the drafting request [2730.83ms]
+(pass) copilot gpt-4.1 (chat completions) > a drafting request that fails records no Handoff and leaves the session open [1359.57ms]
+(pass) copilot gpt-4.1 (chat completions) > quit leaves the old session ended with its Handoff unstarted, and starts no new session [1402.38ms]
+(pass) copilot gpt-4.1 (chat completions) > start opens a new session from the Handoff, whose first request holds only the system prompt, tools and the Handoff [3586.94ms]
+
+test\memory-index.test.ts:
+(pass) a memory's id is a slug of its description and a short hash; bad frontmatter is named [56.94ms]
+(pass) the index is built from the files: superseded, expired and bad files are left out of the list, the search and memory_get [55.90ms]
+(pass) a refresh picks up an edited file, a new one and a removed one, and rereads nothing unchanged [61.49ms]
+(pass) ranking: description outweighs body, rarer words outweigh common ones, and strength nudges a tie [71.31ms]
+(pass) Handoffs are indexed from session records as their own kind, for sessions in the same folder [82.15ms]
+(pass) {{memory}} caps the index lines at 4 KB and the pinned bodies at 1 KB, leaving out whole entries [44.26ms]
+(pass) a continued session has seen what its record shows: pinned at start, recalled and fetched [58.91ms]
+(pass) upgrading the memory index preserves Handoffs, usage counts and existing decisions before refresh [99.55ms]
+
+test\memory-integrity.test.ts:
+(pass) forged verification, stale review and same-size edits cannot authorize automatic use [116.86ms]
+(pass) expired, stale, missing, changed and conflicting evidence withholds even verified pins [145.86ms]
+(pass) the project workflow requires developer gates and uses configured checks [18.15ms]
+(pass) new incoming conflicts apply before the next recall; expired ones no longer block it [64.20ms]
+(pass) copying a reviewed file to a different path does not copy its local verification [60.90ms]
+(pass) integrity withholds project notes when the user memory folder cannot be inspected [43.79ms]
+
+test\memory-provenance.test.ts:
+(pass) the provenance fields are read from the frontmatter; an older fromSession is read as a source [3.91ms]
+(pass) withFrontmatter sets and removes top-level fields, block values included, and keeps the rest as written [3.89ms]
+(pass) the Memory tab's writer keeps the provenance fields, and reads back what it wrote [3.40ms]
+(pass) the index carries the provenance; a retired memory leaves the list and the search, memory_get says it is retired, and it stays on disk [25.41ms]
+(pass) which sessions a memory reached, and how, is read from the session records [25.53ms]
+(pass) {{memory}} and a recall note mark unapproved, stale and conflicting memories, and record the marks [45.76ms]
+(pass) a retrospective's proposals carry the session as source and the files hashed; the developer's acceptance stamps approved and verified [29.54ms]
+(pass) the Memory tab: an edit of what a memory says approves and verifies it; approve, verify and retire change only their fields [115.26ms]
+
+test\memory-stale.test.ts:
+(pass) staleMemories: last verified (or approved, or created) more than 30 days ago [4.96ms]
+(pass) staleMemories: a file it names changed or is gone since its hash was recorded; a file with no hash, or not hashed, is not judged [3.49ms]
+(pass) the flags: unapproved, stale, and a conflict flags both memories; the marks name them [4.57ms]
+(pass) hashFiles: a project memory's paths are relative to the project, a user memory's absolute [7.20ms]
+(pass) a conflict proposal flags the memory once accepted, both memories are recalled in conflict, and verifying clears it [86.60ms]
+(pass) a memory whose file changed is recalled 'may be stale', and the retrospective lists it to reconcile [46.60ms]
+(pass) a conflict named only by a non-match still marks the one memory recalled [43.00ms]
+(pass) tools show current warnings even without recall and stop returning retired or removed recipes [73.54ms]
+(pass) a same-size edit with the original modified time does not serve the previous decision [107.85ms]
+
+test\memory.test.ts:
+(pass) an explicit {{memory}} template lists the memories, the project's first, then the pinned bodies; session_start records their paths and hashes [1110.51ms]
+(pass) with no memories the system prompt has no memory part, and no note is recalled [1350.02ms]
+(pass) a developer message gets one recall note before it: the best unseen matches above the threshold, best first [1333.01ms]
+(pass) a custom system without {{memory}} records no startup pins, recalls the unsent pin, then remembers that recall on continuation [2017.17ms]
+(pass) a pinned memory is seen from the start and never recalled [1185.27ms]
+(pass) memory.recallCount caps a note, and memory.recall false turns recall off [1982.82ms]
+(pass) memory_search returns compact matches and memory_get a memory whole, which then counts as seen [1281.89ms]
+(pass) a Handoff is found by memory_search with kind handoff, and never recalled [2192.07ms]
+(pass) an edited memory file is picked up by the next session, and qm memory reindex rebuilds the index from the files [2457.78ms]
+(pass) a project cannot turn off Memory Integrity to inject unreviewed pins or recalls [1231.20ms]
+
+test\prompts.test.ts:
+(pass) with no prompt files, the first request is as before apart from the environment facts [1230.17ms]
+(pass) a user prompt file replaces the built-in, a project one replaces the user's, and each source is recorded [1160.69ms]
+(pass) a project SYSTEM.md replaces the user's [1181.88ms]
+(pass) APPEND_SYSTEM.md, the user's and then the project's, is added to the end of the system prompt [1231.93ms]
+(pass) placeholders are filled, the git branch is read from the repository, and an unknown one is left and warned about [1617.70ms]
+(pass) outside a repository the git branch is empty, and a line whose placeholders are all empty is left out [1025.31ms]
+(pass) AGENTS.md files go into the prompt in order, user first then root-most folder down, each headed by its path; CLAUDE.md only where there is no AGENTS.md [1580.15ms]
+(pass) editing prompt files during a running session changes none of its requests, its Handoff included [1257.95ms]
+(pass) a continued session sends its recorded system fragments and tool descriptions, whatever the prompt files say now [1835.32ms]
+(pass) a rule-built Handoff follows HANDOFF-RULES.md, and records the template it was built from [1190.99ms]
+(pass) a record from before prompt files still reads: its Handoff names the instruction's version, and its requests verify [2245.17ms]
+
+test\serve-extensible-settings.test.ts:
+(pass) Extensions: each extension with its layer, on or off, its tools (core or lookup) and commands; the switches write extensions.off and tools.core [684.84ms]
+(pass) Extensions: one that throws while loading is shown with its error, and hides no other [587.32ms]
+(pass) Skills: each skill with its layer, description, path and command-only; the switch writes skills.off, and the next session leaves the skill out [685.63ms]
+(pass) MCP: each server with its file, transport and catalogue; Refresh builds the catalogue, a changed config makes it stale; the switch writes mcp.off [1262.15ms]
+(pass) Memory: listed by layer and type, searched; edit, pin, supersede and delete change the files, and the index follows [781.31ms]
+
+test\serve-proposals.test.ts:
+(pass) the pending proposals of ended sessions are listed; accepting writes the file, records the decision and updates the index [1810.29ms]
+(pass) superseding keeps the old file, marked supersededBy, and the index leaves it out [1822.84ms]
+(pass) edit then accept writes the edited text; reject writes nothing; a stale proposal is refused [1821.72ms]
+
+test\serve-settings.test.ts:
+(pass) the config read gives every setting's value in effect and its source, read afresh each time [712.64ms]
+(pass) a write sets one key at one layer, keeps the file's other keys in 2-space JSON, and refuses a wrong value with the reason [636.25ms]
+(pass) the prompt preview equals, byte for byte, what the first request of a session then started in that folder sends [1279.81ms]
+(pass) a custom base with no placeholders sends none of the discovered fragments [616.89ms]
+(pass) Settings lists and copies the skills heading, resolving project over user over built-in [724.09ms]
+(pass) a built-in prompt file is copied to the user's or the project's folder, never over a file already there [599.69ms]
+(pass) the always-allow rules are listed, user then project, and one is removed from its own file [592.20ms]
+(pass) a file Settings shows opens in the configured app; any other path is refused [682.05ms]
+(pass) with no QM_OPEN_COMMAND, Windows opens through ShellExecute, so a type with no app set gets the 'Open with' picker [4.32ms]
+(pass) with extensions, skills, memory and MCP, the preview still equals the first request byte for byte, and labels {{skills}}, {{memory}} and the catalogue with their sources [1320.47ms]
+(pass) graphics accepts only two user choices and ignores project overrides [535.55ms]
+
+test\session.test.ts:
+(pass) login stores the API key in the credential store [464.71ms]
+(pass) run refuses to start without credentials and says how to fix it [498.83ms]
+(pass) a session of two turns prints each reply and sends the key and history [1156.01ms]
+(pass) the session writes one append-only record with every event in order [1200.01ms]
+(pass) the reply is printed while it streams, before the provider has finished [1116.18ms]
+(pass) a provider error is reported and recorded, and the session carries on [1257.97ms]
+
+test\skills-session.test.ts:
+(pass) the first request's system prompt lists the skills the model may use, in order; session_start records every skill [1172.61ms]
+(pass) the composed preview matches the first request without duplicating role, skills, rules or memory [1254.38ms]
+(pass) the first request and session_start attribute the heading separately from the generated listings [1125.08ms]
+(pass) with no skills the system prompt has no skills line even with an override [1120.90ms]
+(pass) read reaches a user skill's files outside the session's folder, and nothing beside the skills folder [1188.37ms]
+(pass) /name args in qm run sends the skill's body with the arguments, recorded with what was typed and the skill's source and hash [1274.03ms]
+(pass) the composer offers every skill as a command with its argument hint, built-ins first and winning a clash; running one starts a turn [1186.37ms]
+(pass) a continued session's read still reaches the skills its record lists [1856.85ms]
+(pass) an extension's command wins a name clash with a skill, with a warning (ticket 01 with ticket 06) [1113.61ms]
+
+test\tool-budget.test.ts:
+(pass) the default Resident Tools' definitions stay within their budget [46.09ms]
+(pass) in a TypeScript folder the Resident Tools, the code tools with them, stay within their budget [35.14ms]
+(pass) the default tool interface's definitions measure 5,500 characters [41.17ms]
+(pass) the short tool interface's definitions measure 4,893 characters [38.85ms]
+(pass) the file tool interface's definitions measure 5,295 characters [38.70ms]
+(pass) built-in desktop prompt stays under 100 o200k tokens with project rules and searchable memory [42.60ms]
+
+test\ui-proposals.test.ts:
+(pass) the Proposals tab lists an ended session's proposals with their diffs; Accept, Edit then accept and Reject are each recorded [2821.61ms]
+(pass) a decision the core refuses is shown on the item, which stays [2410.78ms]
+
+test\ui-settings-extensible.test.ts:
+(pass) Extensions: each with its source, tools and commands; the switches, worked from the keyboard, write extensions.off and tools.core [1933.67ms]
+(pass) Skills: each with its source and use; the switch writes skills.off [1388.43ms]
+(pass) MCP: servers with their source and catalogue; Refresh builds a catalogue, a failing start says why; the switch writes mcp.off [1834.77ms]
+(pass) Memory: listed by layer, searched, opened, edited, pinned, superseded and deleted to the bin folder [2045.82ms]
+(pass) the Prompts tab labels {{skills}}, {{memory}} and tool_search's catalogue with their sources [1135.18ms]
+(pass) the Exchange and the Inspector label each message's source: an extension, changed input with what was typed, a Handoff and the developer [3769.02ms]
+(pass) a session started from a Handoff labels its first message as the Handoff, and the drafting message as Quartermaster's [3406.65ms]
+
+test\workflows.test.ts:
+(pass) done-when: a workflow handed off with its approval pending resumes in the new session, which cannot pass the gate without the developer [847.61ms]
+(pass) a handoff preserves pending stage instructions exactly once, even across a second handoff [994.75ms]
+(pass) qm run --from asks the carried gate before the first prompt; rejected, the stage is open again [1472.10ms]
+
+ 142 pass
+ 0 fail
+ 1164 expect() calls
+Ran 142 tests across 18 files. [147.10s]

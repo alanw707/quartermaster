@@ -1,0 +1,22 @@
+bun test v1.4.5 (a7733435c)
+
+test\probe-nav.test.ts:
+(pass) probe collapsed [2244.35ms]
+after Escape sidebar visible false confirm mounted 1
+(pass) probe touch [4608.44ms]
+
+ 2 pass
+ 7 filtered out
+ 0 fail
+ 2 expect() calls
+Ran 2 tests across 1 file. [8.13s]
+bun test v1.4.5 (a7733435c)
+
+test\probe-tree.test.ts:
+(pass) workers nest under their chief, collapsed, running while they run; the delegate card opens each worker and its Inspector; Usage shows the tree's total [4439.91ms]
+(pass) the running delegate beacon stays centered on Job 1 when the inline row wraps [3087.54ms]
+
+ 2 pass
+ 0 fail
+ 42 expect() calls
+Ran 2 tests across 1 file. [8.97s]
