@@ -1530,6 +1530,9 @@ button.run-label {min-width:0; flex:1; justify-content:flex-start}
 .live-layout:has(.workflow-gate) .item.workflow.gate-pending { display: none; }
 /* At the narrowest, the tab's dot says its state and the name keeps the room; a task's name outranks its detail. */
 @media (max-width: 30rem) {
+  /* No room for both: the name alone, whole, rather than two letters of each. The picker beside it tells them apart. */
+  .tab-title > .latest { display: none; }
+  .tab-title > .name { max-width: 100%; flex-shrink: 1; }
   .toggle-text, .tab .status, .activity-task:not(:only-child) small { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
 }
 @media (max-width: 560px) {
