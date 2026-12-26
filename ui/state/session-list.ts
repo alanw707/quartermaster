@@ -31,6 +31,8 @@ export type ListEntry = {
   /** The developer's latest message when it differs from the title, and when it was sent. */
   latest?: string;
   askedAt?: string;
+  /** When the latest turn was recorded. */
+  workedAt?: string;
   turns: number;
   /** Interrupted and held by no process: Continue recovers it (the core's `SessionListEntry.recoverable`). */
   recoverable?: true;

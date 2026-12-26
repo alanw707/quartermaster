@@ -52,6 +52,8 @@ export type SessionSummary = {
   /** The developer's latest message when it differs from the title, and when it was sent. */
   latest?: string;
   askedAt?: string;
+  /** When the latest turn was recorded: a session is worked on long after its last message. */
+  workedAt?: string;
   /** A Worker's link to its Chief, from its `started_from { kind: "brief" }` (ADR-0023): the Session Tree's edge. Absent for any other session. */
   brief?: WorkerLink;
 };
@@ -137,6 +139,7 @@ export function summarise(path: string, events: readonly SessionEvent[], unreada
     ...withTitle((brief ? briefTitle(startedFrom?.text) : undefined) ?? titleOf(events)),
     ...(!brief && latest && latest !== titleOf(events) ? { latest } : {}),
     ...(typeof asked?.time === "string" ? { askedAt: asked.time } : {}),
+    ...withWorkedAt(text(events.findLast((e) => e.type === "turn_usage")?.time)),
     ...(brief ? { brief } : {}),
   };
 }
@@ -164,6 +167,7 @@ export function workerLink(startedFrom: SessionEvent | undefined): WorkerLink | 
   };
 }
 
+const withWorkedAt = (workedAt: string | undefined) => (workedAt !== undefined ? { workedAt } : {});
 const withTitle = (title: string | undefined) => (title !== undefined ? { title } : {});
 
 // Summary and offset retention is independent of the transcript budget.
@@ -361,6 +365,7 @@ export type SessionListEntry = {
   /** The developer's latest message, when it says something the title does not, and when it was sent. */
   latest?: string;
   askedAt?: string;
+  workedAt?: string;
   /** A Worker's chief, `delegate` call and job (`SessionSummary.brief`); absent for any other session. */
   brief?: WorkerLink;
   /**
@@ -471,6 +476,7 @@ export function listEntry(s: SessionSummary): SessionListEntry {
     ...withTitle(s.title),
     ...(s.latest ? { latest: s.latest } : {}),
     ...(s.askedAt ? { askedAt: s.askedAt } : {}),
+    ...(s.workedAt ? { workedAt: s.workedAt } : {}),
     ...(s.brief ? { brief: s.brief } : {}),
   };
 }

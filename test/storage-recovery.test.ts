@@ -316,3 +316,16 @@ test("a trashed session is listed by its first message, and by its ID alone when
     expect(rows.find(row => row.id === "silent")?.title).toBeUndefined();
   } finally { box.cleanup(); }
 });
+
+test("a trashed session with large requests is still named, and a trashed worker by its job", async () => {
+  const { box, trash } = fixture();
+  try {
+    const write = (id: string, events: object[]) => writeFileSync(join(trash, id + ".jsonl"), events.map(e => JSON.stringify(e)).join("\n") + "\n");
+    const request = { type: "request", body: "x".repeat(2 * 1024 * 1024) };
+    write("large", [{ type: "session_start" }, { type: "user_message", typed: "fix the menu" }, request]);
+    write("helper", [{ type: "session_start" }, { type: "started_from", kind: "brief", chief: "large", text: "# Worker\n\n## Brief\nread the footer" }, { type: "user_message", typed: "You are a worker." }]);
+    const rows = (await storageInventory(box.home)).sessions;
+    expect(rows.find(row => row.id === "large")?.title).toBe("fix the menu");
+    expect(rows.find(row => row.id === "helper")?.title).toBe("read the footer");
+  } finally { box.cleanup(); }
+});
