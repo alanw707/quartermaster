@@ -317,8 +317,21 @@ function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void
     return waits ? { ...row, pending: waits } : row;
   });
 
-  // ResizeObserver follows folds at the bottom. While reading back, keep the
-  // reader's position even when the active turn is interrupted or folded.
+  // Keep inspected work at the same point in the Exchange when the Worked
+  // line appears. Record this as a layout adjustment, not a scroll gesture.
+  const workPosition = (anchor: HTMLElement) => {
+    const element = scroller.current;
+    if (!element) return;
+    const viewport = element.getBoundingClientRect();
+    const bounds = anchor.getBoundingClientRect();
+    const visible = bounds.bottom > viewport.top && bounds.top < viewport.bottom;
+    if (!visible && session.followLatest) return;
+    return () => {
+      if (!anchor.isConnected) return;
+      position(element, element.scrollTop + anchor.getBoundingClientRect().top - bounds.top);
+      session.followLatest = element.scrollHeight - element.clientHeight - element.scrollTop <= 2;
+    };
+  };
 
   return (
     <div class="exchange-pane" ref={pane}>
@@ -326,7 +339,7 @@ function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void
         <div class="exchange-content" ref={content}>
           {session.running && !busy && !entries.length && !session.session.autoFrom && !session.run.value && !session.awaitingSnapshot.value && <SessionStart session={session} />}
           <EarlierMessages from={session.session.autoFrom}/>
-          <Turns rows={rows} running={busy} mark={notVerifiedMark(session.verdict.value)} />
+          <Turns rows={rows} running={busy} mark={notVerifiedMark(session.verdict.value)} workPosition={workPosition} />
         </div>
       </div>
     </div>
