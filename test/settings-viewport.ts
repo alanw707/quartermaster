@@ -9,7 +9,8 @@ export async function expectSettingsFit(page: Page) {
       await page.setViewportSize({ width, height: 820 });
       const layout = await page.locator("#view").evaluate(view => {
         const left = view.getBoundingClientRect().left;
-        const right = left + view.clientWidth;
+        // Control rects include CSS zoom; clientWidth excludes it and the scrollbar.
+        const right = left + view.clientWidth * view.getBoundingClientRect().width / view.offsetWidth;
         const outside = [...view.querySelectorAll("button, select, input, .value, .source")].filter(control => {
           const rect = control.getBoundingClientRect();
           return rect.width && (rect.right > right + 1 || rect.left < left - 1);

@@ -17,6 +17,7 @@ import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
  * `bun run test:ui` runs these with the other page tests.
  */
 
+
 const KEY = "sk-ant-test-0000-not-a-real-key";
 
 let browser: Browser;
@@ -70,6 +71,57 @@ async function openSettings(section: string, env: Record<string, string> = {}): 
 }
 
 const row = (key: string) => page.locator(`#settings-table tr[data-key="${key}"]`);
+
+test("Everyday fits four complete rows with a project at 1024×640", async () => {
+  await openSettings("General");
+  await page.setViewportSize({ width: 1024, height: 640 });
+  await row("thinking").waitFor();
+  const rows = page.locator("#settings-table tr[data-key]:visible");
+  const complete = await rows.evaluateAll(nodes => nodes.filter(node => {
+    const rect = node.getBoundingClientRect();
+    const view = node.closest("#view")!.getBoundingClientRect();
+    return rect.top >= view.top && rect.bottom <= Math.min(view.bottom, 640);
+  }).map(node => node.getAttribute("data-key")));
+  expect(complete.slice(0, 4)).toEqual(["desktop.graphics", "provider", "model", "thinking"]);
+  expect(await page.locator(".setting-editor > :visible").evaluateAll(nodes =>
+    nodes.every(node => node.getBoundingClientRect().height >= 36))).toBe(true);
+  await expectSettingsFit(page);
+  await page.addStyleTag({ content: "html { zoom: 1.25 }" });
+  await expectSettingsFit(page);
+}, 30_000);
+
+test("nested search uses public labels, moves focus without activation and supports return", async () => {
+  write(join(box.work, "AGENTS.md"), "private-prompt-marker");
+  write(projectConfig(), JSON.stringify({ model: "private-model-marker" }));
+  await openSettings("General");
+  const search = page.getByRole("searchbox", { name: "Search settings" });
+  for (const marker of ["private-model-marker", "private-prompt-marker"]) {
+    await search.fill(marker);
+    await page.getByText(/No matching settings/).waitFor();
+  }
+  await search.fill("skill folders");
+  await search.press("Tab");
+  await page.keyboard.press("Tab");
+  expect(await page.getByRole("button", { name: "Open Skills", exact: true }).evaluate(el => el.matches(":focus-visible"))).toBe(true);
+  await page.keyboard.press("Enter");
+  const summary = page.locator(".skills-folders:not([open]) summary:focus-visible");
+  await summary.waitFor();
+  await summary.press("Escape");
+  await page.locator(".settings-search input:focus").waitFor();
+  await search.fill("prompt tool definitions");
+  await search.press("Enter");
+  await page.locator("#settings-general .settings-search input:focus").waitFor();
+  await page.keyboard.press("ArrowDown");
+  await page.locator(".settings-sections button:focus-visible").waitFor();
+  await page.keyboard.press("Enter");
+  await page.locator("#definitions-heading:focus-visible").waitFor();
+  await search.fill("private-prompt-marker");
+  await search.press("Enter");
+  await page.getByText(/No matching settings/).waitFor();
+  await search.fill("handoff threshold");
+  await search.press("Enter");
+  await row("handoff.contextShare").locator(".change-value:focus-visible").waitFor();
+}, 30_000);
 
 test("changing a setting writes its file and shows its new source", async () => {
   write(userConfig(), JSON.stringify({ zebra: "kept" }));
