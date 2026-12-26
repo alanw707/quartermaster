@@ -1,3 +1,8 @@
+import { startFakeCodex, loginToFakeCodex } from "./fake-codex.ts";
+import { startFakeCopilot } from "./fake-copilot.ts";
+import { rebuildRequest } from "../src/requests.ts";
+import { contextReport } from "../src/context-report.ts";
+import { inspectRequest } from "../src/inspect.ts";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -91,10 +96,19 @@ test("search uses a matching catalogue without starting the server", async () =>
   fake.script({ chunks: [], toolUse: { id: "toolu_s1", name: "tool_search", input: { query: "echo" } } }, { chunks: ["Found."] });
   expect((await box.run(RUN, "find echo\n", env)).code).toBe(0);
   expect(starts()).toEqual([]);
-  const first = box.records()[0]! as any[];
+  const first = box.records()[0]!;
   expect(start(first).lookup).toEqual(["mcp__fx__echo", "mcp__fx__note"]);
   expect(searchDescription()).toContain("fx (2 tools): mcp__fx__echo, mcp__fx__note");
   expect(results(first)[0].content[0].text).toContain("mcp__fx__echo (from fx)");
+  const before = inspectRequest(first, 1);
+  const after = inspectRequest(first, 2);
+  if (!before?.verified || !after?.verified) throw new Error("fixture payload must verify");
+  expect(before.parts.flatMap(p => p.breakdown ?? []).some(p => p.category === "mcp_definitions")).toBe(false);
+  const sent = after.parts.flatMap(p => p.breakdown ?? []).filter(p => p.category === "mcp_definitions");
+  expect(sent).toHaveLength(1);
+  expect(sent[0]?.source).toBe("fx");
+  expect(sent[0]?.text).toBe("mcp__fx__echo (from fx)\nSay the text back (the fixture MCP server).\nArguments (JSON schema): " + JSON.stringify(FIXTURE_TOOLS[0]!.inputSchema));
+  expect(contextReport(first).turns[0]).toMatchObject({ categories: { mcp_definitions: sent[0]!.estimatedTokens } });
 }, 30_000);
 
 test("search does not activate a server with a missing or stale catalogue", async () => {
@@ -122,7 +136,7 @@ test("use_tool starts the server once: both tools ask even when a server claims 
   fake.script(
     { chunks: [], toolUse: { id: "toolu_e", name: "use_tool", input: { name: "mcp__fx__echo", arguments: { text: "hi" } } } },
     { chunks: [], toolUse: { id: "toolu_n", name: "use_tool", input: { name: "mcp__fx__note", arguments: { text: "remember" } } } },
-    { chunks: ["Done."] },
+    { chunks: ["Done."], usage: { input: 3600, output: 5 } },
   );
   const result = await box.run(RUN, "echo and note\ny\ny\n", env);
   expect(result.code).toBe(0);
@@ -139,6 +153,11 @@ test("use_tool starts the server once: both tools ask even when a server claims 
     [false, "noted"],
   ]);
   expect(readFileSync(notes, "utf8")).toBe("remember\n");
+  const context = contextReport(events).turns[0];
+  if (context?.request == null) throw new Error("fixture request must verify");
+  expect(context.categories.mcp_call).toBeGreaterThan(0);
+  expect(context.categories.mcp_result).toBeGreaterThan(0);
+  expect(context.categories.mcp_definitions).toBeUndefined();
   const started = starts();
   expect(started).toHaveLength(1);
   // Stopped when the session ended.
@@ -210,6 +229,9 @@ test("a broken server gives a tool error naming it and its stderr, and the turn 
   expect(error.isError).toBe(true);
   expect(error.content[0].text).toContain('The MCP server "broken" could not start');
   expect(error.content[0].text).toContain("fixture: the database is locked");
+  const inspected = inspectRequest(events, 2);
+  if (!inspected?.verified) throw new Error("fixture request must verify");
+  expect(inspected.parts.find(p => p.category === "tool_result")?.breakdown).toBeUndefined();
   expect(events.filter((e) => e.type === "assistant_message")).toHaveLength(2);
   expect(events.find((e) => e.type === "turn_end" || e.type === "turn_usage")).toBeDefined();
 }, 30_000);
@@ -263,3 +285,78 @@ test("a project mcp.json is a project file, and its entry replaces the user's", 
   expect(starts()).toEqual([]);
   expect(start(box.records()[0]! as any[]).projectFiles).toContain(".quartermaster/mcp.json");
 }, 30_000);
+
+
+test("a resident MCP definition is separated only when it matches the recorded wire schema", async () => {
+  const entry = stdioEntry();
+  seedCatalogue("fx", entry);
+  userMcp({ fx: entry });
+  writeJson(join(box.home, "config.json"), { tools: { core: ["mcp__fx__echo"] } });
+  fake.script({ chunks: ["Done."] });
+  expect((await box.run(RUN, "hello\n", env)).code).toBe(0);
+  expect(starts()).toEqual([]);
+  const events = box.records()[0]!;
+  const inspected = inspectRequest(events, 1);
+  if (!inspected?.verified) throw new Error("fixture request must verify");
+  const parts = inspected.parts.find(part => part.category === "tool_definitions")?.breakdown;
+  const exact = fake.requests[0]!.json.tools.find((tool: any) => tool.name === "mcp__fx__echo");
+  expect(exact).toBeDefined();
+  const mcp = parts?.filter(p => p.category === "mcp_definitions");
+  expect(mcp).toHaveLength(1);
+  expect(mcp?.[0]?.source).toBe("fx");
+  delete exact.cache_control;
+  expect(JSON.parse(mcp![0]!.text)).toEqual(exact);
+  expect(contextReport(events).turns[0]).toMatchObject({ categories: { mcp_definitions: mcp![0]!.estimatedTokens } });
+}, 30_000);
+
+for (const provider of ["codex", "copilot"] as const) {
+  test(`${provider}: MCP calls and bridge results survive the provider wire, but local denial stays generic`, async () => {
+    const remote = provider === "codex" ? startFakeCodex() : startFakeCopilot();
+    try {
+      const entry = stdioEntry();
+      seedCatalogue("fx", entry);
+      userMcp({ fx: entry });
+      remote.chat.script(
+        { chunks: [], toolUse: { id: "call_allowed", name: "use_tool", input: { name: "mcp__fx__echo", arguments: { text: "hi" } } } },
+        { chunks: [], toolUse: { id: "call_denied", name: "use_tool", input: { name: "mcp__fx__note", arguments: { text: "do not write" } } } },
+        { chunks: ["Done."], usage: { input: 4000, cacheRead: 600, output: 5 } },
+      );
+      const login = provider === "codex" ? await loginToFakeCodex(box, remote as ReturnType<typeof startFakeCodex>) : await box.run(["login", "copilot"], "", remote.env);
+      expect(login.code).toBe(0);
+      expect((await box.run(["run", "--provider", provider, "--model", provider === "codex" ? "gpt-5.4" : "gpt-4.1"], "echo and note\ny\nn\n", remote.env)).code).toBe(0);
+      expect(existsSync(notes)).toBe(false);
+      const events = box.records()[0]!;
+      expect(results(events).map(result => result.content[0].text)).toEqual(["echo: hi", expect.stringContaining("denied by user")]);
+      if (provider === "codex") {
+        expect(results(events)[0].toolCallId).toStartWith("call_allowed|");
+        expect(remote.chat.requests[2]!.json.input.filter((item: any) => item.type === "function_call_output").map((item: any) => item.call_id)).toEqual(["call_allowed", "call_denied"]);
+      }
+      const inspection = inspectRequest(events, 3);
+      const rebuilt = rebuildRequest(events, 3);
+      if (!inspection?.verified || !rebuilt.ok) throw new Error("fixture request must verify");
+      expect(rebuilt.bytes).toEqual(remote.chat.requests[2]!.bytes);
+      const calls = inspection.parts.flatMap(p => p.breakdown ?? []).filter(p => p.category === "mcp_call");
+      expect(calls.map(p => p.source)).toEqual(["fx", "fx"]);
+      const toolResults = inspection.parts.filter(p => p.category === "tool_result");
+      expect(toolResults[0]?.breakdown?.[0]).toMatchObject({ category: "mcp_result", source: "fx", text: "echo: hi" });
+      expect(toolResults[1]?.breakdown).toBeUndefined();
+      const turn = contextReport(events).turns[0];
+      if (turn?.request == null) throw new Error("fixture context must be available");
+      expect(turn.categories.mcp_result).toBe(toolResults[0]!.estimatedTokens);
+      expect(turn.categories.tool_result).toBe(toolResults[1]!.estimatedTokens);
+      expect(Object.values(turn.categories).reduce((sum, n) => sum + n, 0)).toBe(inspection.split.total);
+      expect(toolResults[0]!.breakdown![0]!.cachedTokens).toBe(toolResults[0]!.cachedTokens);
+      const legacy = inspectRequest(events.map(e => e.type === "session_start" ? { ...e, promptProvenance: undefined } : e), 3);
+      if (!legacy?.verified) throw new Error("metadata must not affect verification");
+      expect(legacy.hash).toBe(inspection.hash);
+      expect(legacy.cache).toEqual(inspection.cache);
+      expect(legacy.parts.every(p => p.breakdown === undefined)).toBe(true);
+      const noOrigin = inspectRequest(events.map(e => e.type === "tool_result"
+        ? { ...e, message: { ...e.message as object, details: undefined } } : e), 3);
+      if (!noOrigin?.verified) throw new Error("result details must not affect verification");
+      expect(noOrigin.parts.filter(p => p.category === "tool_result").every(p => p.breakdown === undefined)).toBe(true);
+    } finally {
+      await remote.stop();
+    }
+  }, 30_000);
+}

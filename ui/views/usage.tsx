@@ -16,11 +16,18 @@ import { hasTree, TreeTotal } from "../components/tree-total.tsx";
 import { totalWords } from "../state/working-line.ts";
 
 const CATEGORIES: [key: string, label: string][] = [
-  ["system_prompt", "system prompt"],
+  ["base_instructions", partLabel("base_instructions")],
+  ["instruction_file", partLabel("instruction_file")],
+  ["skills_catalogue", partLabel("skills_catalogue")],
+  ["system_prompt", "system prompt (unattributed)"],
   ["tool_definitions", "tool definitions"],
+  ["mcp_definitions", partLabel("mcp_definitions")],
   ["user_message", "user messages"],
+  ["invoked_skill", partLabel("invoked_skill")],
   ["model_reply", "model replies"],
+  ["mcp_call", partLabel("mcp_call")],
   ["tool_result", "tool results"],
+  ["mcp_result", partLabel("mcp_result")],
 ];
 
 const LIMIT_SOURCES: Record<string, string> = { session_start: "the provider", model_changed: "the model switch", price_table: "the price table" };
@@ -73,7 +80,7 @@ function ContextNow({ turn, limit }: { turn: any; limit: number | null }) {
       <p class="made-of muted">Context breakdown · estimated</p>
       <Bar turn={turn} scale={total} big />
       <ul class="legend">
-        {CATEGORIES.map(([key, label]) => (
+        {CATEGORIES.filter(([key]) => key === "system_prompt" ? turn.categories[key] > 0 : turn.categories[key] !== undefined).map(([key, label]) => (
           <li>
             <span class={`swatch ${key}`} />
             {` ${label} `}

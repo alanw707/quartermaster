@@ -1,5 +1,5 @@
 import { loadPriceTable, type PriceTable } from "./cost.ts";
-import { contextRequests, type PartCategory, type Split, type SplitPart } from "./inspect.ts";
+import { contextRequests, type ContextCategory, type PartCategory, type Split, type SplitPart } from "./inspect.ts";
 import type { SessionEvent } from "./record.ts";
 import { modelInEffect } from "./model-switch.ts";
 
@@ -18,14 +18,16 @@ export const CATEGORIES: readonly PartCategory[] = ["system_prompt", "tool_defin
 /** Where the limit came from: the provider at session start, a model switch's choice (ADR-0018), or the price table. */
 export type ContextLimitSource = "session_start" | "model_changed" | "price_table";
 
+type CategoryTotals = Record<PartCategory, number> & Partial<Record<Exclude<ContextCategory, PartCategory>, number>>;
+
 /** One turn of the report. */
 export type TurnContext =
   | {
       turn: number;
       /** The turn's last successful request, whose context this is. */
       request: number;
-      /** Estimated tokens per category, every category present; they add up to `total`. */
-      categories: Record<PartCategory, number>;
+      /** Estimated tokens per category, adding up to `total`. */
+      categories: CategoryTotals;
       /** The request's reported input total (input + cached-read + cache-write), or its local count. */
       total: number;
       /** `total` as a share of the context limit, or null when no limit is known. */
@@ -130,8 +132,10 @@ export function contextReport(events: SessionEvent[], table?: PriceTable | null)
       if (!first.has(key)) first.set(key, turn);
     }
     const turnLimit = contextLimit(events, table, last.seq, tables);
-    const categories = Object.fromEntries(CATEGORIES.map((c) => [c, 0])) as Record<PartCategory, number>;
-    for (const part of inspection.parts) categories[part.category] += part.estimatedTokens;
+    const categories = Object.fromEntries(CATEGORIES.map(c => [c, 0])) as CategoryTotals;
+    for (const part of inspection.parts) for (const section of part.breakdown ?? [part]) {
+      categories[section.category] = (categories[section.category] ?? 0) + section.estimatedTokens;
+    }
     const total = inspection.split.total;
     turns.push({
       turn,

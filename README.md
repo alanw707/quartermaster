@@ -85,7 +85,7 @@ Open **Tools** beside the session tabs. With the panel open, press F1 or use the
 - **Browser** opens the project folder. Filter the current folder or enter a relative path. Preview Markdown and plain text up to 4 MiB, or images, audio and video up to 512 MiB. Playback depends on installed codecs. Choose **Files** to return to the project root.
 - For websites, enter a full HTTP or HTTPS address, or localhost with a port. Bare filenames stay local. The desktop preview blocks popups and downloads. Sites can refuse embedding in the web-only version.
 - **Terminal** starts a real shell in the project directory on your computer. Commands run with your permissions, independently of agent approvals. Switching tools keeps the shell running. The dot marks an open shell. Choose **End terminal** to stop it. This requires the desktop host.
-- **Analysis** groups usage, changes, checks, request inspection, handoff, worker activity and proposals.
+- **Analysis** groups usage, changes, checks, request inspection, handoff, worker activity and proposals. See [Inspector and Context Usage API categories](docs/context-usage.md) for how request tokens are grouped.
 
 ## Workflows, goals and workers in the desktop app
 
