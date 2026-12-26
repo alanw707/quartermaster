@@ -135,3 +135,30 @@ test("a new session starts in the default folder with its first message; an old 
     expect(fake.requests).toHaveLength(1);
   } finally { await browser.close(); await core.stop(); await fake.stop(); box.cleanup(); }
 }, 35000);
+
+test("a new session's form appears with the message box ready, so text typed next lands where it was put", async () => {
+  const box = sandbox();
+  const fake = startFakeProvider();
+  await box.run(["login", "anthropic"], "sk-ant-test-0000-not-a-real-key\n");
+  const core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  const browser = await chromium.launch({ channel: "msedge" });
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(7000);
+    await page.goto(core.open);
+    await page.getByRole("link", { name: "New session" }).waitFor();
+    // Where the focus is in the same step the form is added, before anyone could reach another field.
+    await page.evaluate(`{
+      new MutationObserver((_, seen) => {
+        if (!document.querySelector("#new-session-form")) return;
+        seen.disconnect();
+        document.body.dataset.focused = document.activeElement.name ?? "";
+      }).observe(document.body, { childList: true, subtree: true });
+    }`);
+    await page.getByRole("link", { name: "New session" }).click();
+    await page.locator("#new-session-form").waitFor();
+    expect(await page.locator("body").getAttribute("data-focused")).toBe("firstMessage");
+  } finally {
+    await browser.close(); await core.stop(); await fake.stop(); box.cleanup();
+  }
+}, 30_000);

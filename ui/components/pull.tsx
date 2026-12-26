@@ -3,7 +3,7 @@
  * top of the Changes tab, where it is opened, added to, and its failing checks handed to the model.
  * Nothing is committed, pushed or sent but on a click.
  */
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { post, api } from "../api.ts";
 import { messageOf } from "../format.ts";
 import { openExternal } from "../state/preview.ts";
@@ -136,7 +136,7 @@ function Form({ id, open, busy, close }: { id: string; open: boolean; busy: bool
     }, (error) => current && setProblem(messageOf(error)));
     return () => { current = false; };
   }, [id, busy]);
-  useEffect(() => first.current?.focus(), [contents !== undefined]);
+  useLayoutEffect(() => first.current?.focus(), [contents !== undefined]);
   const submit = async (event: Event) => {
     event.preventDefault();
     if (sending) return;
