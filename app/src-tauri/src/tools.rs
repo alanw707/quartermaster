@@ -32,11 +32,25 @@ struct Shell {
     writer: Box<dyn Write + Send>,
     master: Box<dyn MasterPty + Send>,
 }
+fn stop_child(child: &mut dyn portable_pty::Child) -> Result<(), String> {
+    if child.try_wait().map_err(err)?.is_some() {
+        return Ok(());
+    }
+    child.kill().map_err(err)?;
+    // WinChild can report kill success without terminating the process.
+    // Bound confirmation so a rejected kill cannot strand the retry control.
+    for _ in 0..100 {
+        if child.try_wait().map_err(err)?.is_some() {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    Err("The shell has not exited yet.".into())
+}
 impl Drop for Shell {
     fn drop(&mut self) {
         if let Ok(mut child) = self.child.lock() {
-            let _ = child.kill();
-            let _ = child.wait();
+            let _ = stop_child(child.as_mut());
         }
     }
 }
@@ -67,11 +81,29 @@ pub async fn terminal(
         pixel_width: 0,
         pixel_height: 0,
     };
-    let mut map = shells.0.lock().map_err(err)?;
     if action == "stop" {
-        map.remove(&id);
+        // Keep the handle available for retry without blocking other terminals.
+        let child = {
+            let map = shells.0.lock().map_err(err)?;
+            let Some(shell) = map.get(&id) else {
+                return Ok(());
+            };
+            shell.child.clone()
+        };
+        let target = child.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let mut process = target.lock().map_err(err)?;
+            stop_child(process.as_mut())
+        })
+        .await
+        .map_err(err)??;
+        let mut map = shells.0.lock().map_err(err)?;
+        if map.get(&id).is_some_and(|s| Arc::ptr_eq(&child, &s.child)) {
+            map.remove(&id);
+        }
         return Ok(());
     }
+    let mut map = shells.0.lock().map_err(err)?;
     if action == "start" {
         let output = output.ok_or("Missing output")?.channel_on(webview);
         if map.contains_key(&id) {
@@ -115,19 +147,16 @@ pub async fn terminal(
         // Watch the child independently without keeping a stopped shell alive.
         let watched = Arc::downgrade(&child);
         let notify = output.clone();
-        let finished = Arc::new(OnceLock::new());
-        let exited = finished.clone();
+        // Neither an output pipe closing nor a polling error proves exit.
         std::thread::spawn(move || loop {
             std::thread::sleep(std::time::Duration::from_millis(250));
             let Some(child) = watched.upgrade() else {
                 break;
             };
             let Ok(mut process) = child.lock() else { break };
-            if !matches!(process.try_wait(), Ok(None)) {
+            if matches!(process.try_wait(), Ok(Some(_))) {
                 drop(process);
-                if exited.set(()).is_ok() {
-                    let _ = notify.send(vec![]);
-                }
+                let _ = notify.send(vec![]);
                 break;
             }
         });
@@ -146,9 +175,6 @@ pub async fn terminal(
                 if n == 0 || output.send(buf[..n].to_vec()).is_err() {
                     break;
                 }
-            }
-            if finished.set(()).is_ok() {
-                let _ = output.send(vec![]);
             }
         });
         return Ok(());
