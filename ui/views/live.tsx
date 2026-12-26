@@ -68,7 +68,12 @@ export function Live({ session }: { session: LiveSession }) {
       </div>
       <div class="live-foot">
         <div class="foot-line">
-          {session.refreshing.value ? <span role="status" class="team-status">Continuing your conversation…</span> : session.running && <WorkingLine session={session} />}
+          {session.running && session.connection.value === "restored" && <span role="status" class="team-status">Reconnected</span>}
+          {session.running && session.connection.value === "failed" ? (
+            <span role="alert" class="team-status">Disconnected · Sending paused. {session.connectionError.value} <button type="button" onClick={() => session.follow()}>Reconnect</button></span>
+          ) : session.running && session.connection.value === "reconnecting" ? (
+            <span role="status" class="team-status">Disconnected · Reconnecting… Sending paused.</span>
+          ) : session.refreshing.value ? <span role="status" class="team-status">Continuing your conversation…</span> : session.running && <WorkingLine session={session} />}
           <LiveVerification session={session} />
           <JumpLatest jump={jump} />
           {/* Only once there is a card to open. */}

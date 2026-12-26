@@ -346,6 +346,63 @@ test("a missing heartbeat after simulated sleep refreshes the snapshot without s
   expect(fake.requests).toHaveLength(0);
 }, 15000);
 
+test("outage during steer restores the running turn without sending the next draft", async () => {
+  await page.addInitScript(`{
+    const original = window.fetch;
+    let offlineUntil = 0, drop;
+    window.fetch = function(input, init) {
+      if (input === '/api/live/events') {
+        if (Date.now() < offlineUntil) return Promise.reject(new TypeError('offline'));
+        drop = new AbortController();
+        init = {...init, signal: AbortSignal.any([drop.signal, init.signal])};
+      }
+      const response = original.call(window, input, init);
+      if (input.endsWith('/queue') && init.method === 'POST') {
+        offlineUntil = Date.now() + 6000;
+        drop.abort();
+      }
+      return response;
+    };
+  }`);
+  fake.script({chunks:["Working", " obsolete"], holdLast:true}, {chunks:["Steered", " and done."], holdLast:true});
+  await openLive();
+  const sends: string[] = [];
+  page.on("request", r => {
+    if (r.method() === "POST" && /\/(messages|queue)$/.test(r.url())) sends.push(r.postDataJSON().text);
+  });
+  await enter("begin");
+  await page.getByText("Working", {exact:true}).first().waitFor();
+  const start = Date.now();
+  await enter("redirect");
+  await page.getByText(/Disconnected · Reconnecting/).waitFor();
+  await enter("keep draft");
+  expect(await page.locator(".working-line.last").count()).toBe(0);
+  await page.getByText("Reconnected", {exact:true}).waitFor({timeout:12000});
+  console.info(`Steer recovery (6s outage): ${Date.now() - start}ms`);
+  await page.getByText("Steered", {exact:true}).waitFor();
+  fake.release();
+  await page.getByText("Steered and done.", {exact:true}).waitFor();
+  expect(await composer().inputValue()).toBe("keep draft");
+  expect(sends).toEqual(["begin", "redirect"]);
+  expect(fake.requests).toHaveLength(2);
+},30000);
+
+test("permanent subscription errors wait for explicit reconnect", async () => {
+  let attempts = 0;
+  await page.route("**/api/sessions/*/events", route => ++attempts === 1
+    ? route.fulfill({status:409, json:{error:"Subscription already open"}}) : route.continue());
+  await openLive();
+  await page.getByRole("alert").filter({hasText:"Subscription already open"}).waitFor({timeout:4000});
+  await enter("not sent");
+  await page.waitForTimeout(1000);
+  expect(attempts).toBe(1);
+  await page.getByRole("button", {name:"Reconnect", exact:true}).click();
+  await page.getByText("Reconnected", {exact:true}).waitFor({timeout:4000});
+  expect(await composer().inputValue()).toBe("not sent");
+  expect(attempts).toBe(2);
+  expect(fake.requests).toHaveLength(0);
+},15000);
+
 test("separate stream outages recover more than three times without resending the turn", async () => {
   await page.addInitScript(`{
     const fetch = window.fetch;

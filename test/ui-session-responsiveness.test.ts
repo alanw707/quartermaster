@@ -35,7 +35,7 @@ for (const tabs of native ? [5, 10] : [2, 10]) test(`Send and Stop with ${tabs} 
         if (input === '/api/live/events') {
           if (Date.now() < offlineUntil) return Promise.reject(new TypeError('offline'));
           const drop = new AbortController();
-          window.dropLiveStream = () => { offlineUntil = Date.now() + 2500; drop.abort(); };
+          window.dropLiveStream = () => { offlineUntil = Date.now() + 6000; drop.abort(); };
           init = {...init, signal: AbortSignal.any([drop.signal, init.signal])};
         }
         return original.call(window, input, init);
@@ -61,9 +61,24 @@ for (const tabs of native ? [5, 10] : [2, 10]) test(`Send and Stop with ${tabs} 
       page.on("response", r => {
         for (const id of ids) if (r.ok() && r.url().endsWith(`/api/sessions/${id}/events`)) restored.add(id);
       });
+      await field.fill("keep this draft");
+      const start = Date.now();
       await page.evaluate("window.dropLiveStream()");
-      for (let i = 0; i < 110 && restored.size < tabs; i++) await page.waitForTimeout(100);
+      await page.getByText(/Disconnected · Reconnecting/).waitFor();
+      await page.getByText("Reconnected", {exact:true}).waitFor({timeout:12500});
+      for (let i = 0; i < 40 && restored.size < tabs; i++) await page.waitForTimeout(100);
       expect(restored.size).toBe(tabs);
+      console.info(`Ten-tab recovery (6s outage): ${Date.now() - start}ms`);
+      expect(await field.inputValue()).toBe("keep this draft");
+    } else if (tabs === 2) {
+      // Refusing DELETE must recycle the channel, not permanently fail its sibling.
+      await page.route("**/api/live/*/*", route => route.fulfill({status:403, json:{error:"Removal refused"}}));
+      const restored = page.waitForResponse(r => r.ok() && r.url().endsWith(`/api/sessions/${ids[1]}/events`));
+      await page.locator(`#tabs [data-session="${ids[0]}"] .close`).click();
+      await restored;
+      await page.getByText("Reconnected", {exact:true}).waitFor();
+      await item(ids[0]!).getByRole("link").click();
+      await page.locator(`#tabs [data-session="${ids[1]}"] button[aria-pressed]`).click();
     }
     await field.fill("independent");
     await field.press("Enter");
@@ -76,7 +91,7 @@ for (const tabs of native ? [5, 10] : [2, 10]) test(`Send and Stop with ${tabs} 
     await page.getByText("Recovered.", {exact:true}).waitFor();
     expect(fake.requests).toHaveLength(3);
     expect(await item(ids[0]!).locator(".status").textContent()).toBe("running");
-    expect(channels).toBe(tabs === 10 ? 2 : 1);
+    expect(channels).toBe(tabs === 5 ? 1 : 2);
     await page.locator(`#tabs [data-session="${ids[0]}"] button[aria-pressed]`).click();
     await page.locator(".stop-turn").click();
     await item(ids[0]!).locator(".status", {hasText:"idle"}).waitFor();

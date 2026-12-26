@@ -18,7 +18,7 @@ import { goalRequest, quickGoal, teamUpdate } from "../../src/studio.ts";
 import type { LiveWireEvent } from "../../src/serve/live-api.ts";
 import { batch, signal, type Signal } from "@preact/signals";
 import { api, ApiProblem, post } from "../api.ts";
-import { followTab } from "./live-channel.ts";
+import { followTab, retryLive } from "./live-channel.ts";
 import { messageOf, shownCall, type Money } from "../format.ts";
 import { asOp } from "../../src/tools/file-op.ts";
 import { CHAT_IMAGE_TYPES, MAX_CHAT_IMAGE_BYTES, MAX_CHAT_IMAGES, isChatImage, type ChatImage } from "../../src/chat-image.ts";
@@ -275,28 +275,42 @@ export class LiveSession {
     return `/api/sessions/${encodeURIComponent(this.id)}`;
   }
 
-  /** Follow the session's events until closed. */
+  readonly connection = signal<"connected" | "reconnecting" | "restored" | "failed">("connected");
+  readonly connectionError = signal("");
+  private connectionTimer?: ReturnType<typeof setTimeout>;
+
+  /** Follow the session until closed. */
   follow(retries = 0): void {
+    if (this.connection.peek() === "failed") this.connection.value = "reconnecting";
     this.awaitingSnapshot.value = true;
     followTab(`${this.base}/events`, this.stop.signal, value => {
       const event = decodeLiveEvent(value);
+      if (this.awaitingSnapshot.peek() && event.type !== "stream_opened") throw new Error("Missing session snapshot");
       this.apply(event);
-      if (event.type === "stream_opened") retries = 0;
+      if (event.type === "stream_opened") {
+        retries = 0;
+        if (this.connection.peek() === "reconnecting") {
+          this.connection.value = "restored";
+          this.connectionTimer = setTimeout(() => { this.connection.value = "connected"; }, 3000);
+        }
+      }
     }).then(() => {
       if (this.awaitingSnapshot.peek()) throw new Error("The session stream closed before its first update.");
     }).catch(async (error) => {
       if (this.stop.signal.aborted) return;
       // Restore subscriptions, never replay messages or interruption requests.
-      const transient = !(error instanceof ApiProblem) || error.status === 409 || error.status >= 500;
-      if (this.running && transient) {
+      clearTimeout(this.connectionTimer);
+      this.awaitingSnapshot.value = true;
+      if (this.running && retryLive(error)) {
+        this.connection.value = "reconnecting";
         const delay = 250 * 2 ** Math.min(retries, 5);
-        setTimeout(() => {
+        this.connectionTimer = setTimeout(() => {
           if (this.running && !this.stop.signal.aborted) this.follow(retries + 1);
         }, delay);
         return;
       }
-      this.stopping.value = false;
-      if (this.awaitingSnapshot.peek()) {
+      // An unavailable stream is not turn_ended. Preserve the last turn state.
+      if (this.running) {
         // The previous GET can still say running when the event stream is already gone.
         if (error instanceof ApiProblem && error.status === 404) {
           try {
@@ -306,15 +320,16 @@ export class LiveSession {
             error = recoveryError;
           }
         }
-        this.awaitingSnapshot.value = false;
-        this.loadVerdict(0);
+        this.connectionError.value = messageOf(error);
+        this.connection.value = "failed";
       }
-      this.say(error);
+
     });
   }
 
   close(): void {
     this.stop.abort();
+    clearTimeout(this.connectionTimer);
     clearTimeout(this.verdictTimer);
   }
 
@@ -833,6 +848,7 @@ export class LiveSession {
   }
 
   async submit(followUp = false): Promise<void> {
+    if (this.connection.peek() === "reconnecting" || this.connection.peek() === "failed") return;
     if (this.switching.peek()) { this.problem.value = "Message not sent. Send your draft after the model change finishes."; return; }
     if (this.submitting.peek() || this.stopping.peek() || this.readingImage.peek()) return;
     this.submitting.value = true;
