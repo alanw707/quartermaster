@@ -292,3 +292,27 @@ test("the folder typed, picked or chosen from Recent agrees with where the sessi
   await page.getByLabel("Message").waitFor();
   expect(box.records().map((record) => record[0]?.cwd)).toEqual([missing]);
 }, 45_000);
+
+test("a jump from Settings search keeps the cursor when the recent project folder is slow to be known", async () => {
+  await box.run(["login", "anthropic"], KEY + "\n");
+  core = await serve(box);
+  page = await browser.newPage();
+  page.setDefaultTimeout(7000);
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => { answer = resolve; });
+  await page.route(/\/api\/folders\/recent$/, async (route) => { await held; await route.fulfill({ json: { folders: [box.work] } }); });
+  await page.goto(core.open);
+  await openSettingsPage(page, "Settings");
+  const jumped = (async () => {
+    await page.getByRole("searchbox", { name: "Search settings" }).fill("refresh skills");
+    await page.getByRole("button", { name: "Open Skills", exact: true }).click();
+  })();
+  // Long enough for the jump to be over before the folder is known, were it possible.
+  await Bun.sleep(1200);
+  answer();
+  await jumped;
+  await page.locator(".settings-folder [role=status]", { hasText: "Project loaded" }).waitFor();
+  await page.locator("#refresh-skills").waitFor();
+  await Bun.sleep(500);
+  expect(await page.locator("#refresh-skills:focus").count()).toBe(1);
+});

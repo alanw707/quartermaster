@@ -28,7 +28,7 @@ const shown = (value: unknown) => (value === null ? "none" : typeof value === "s
 
 export function SettingsView() {
   const [typed, setTyped] = useState(settingsFolder.value);
-  const [recent, setRecent] = useState<string[]>([]);
+  const [recent, setRecent] = useState<string[]>();
   useEffect(() => {
     api("/api/folders/recent").then(
       (body) => {
@@ -36,7 +36,8 @@ export function SettingsView() {
         // The most recent folder, until one is chosen.
         if (!settingsFolder.value && body.folders[0]) {
           settingsFolder.value = body.folders[0];
-          setTyped(body.folders[0]);
+          // Not over a path being typed.
+          setTyped(typed => typed || body.folders[0]);
         }
       },
       () => setRecent([]),
@@ -93,6 +94,8 @@ export function SettingsView() {
     setLoading(false);
   }
   const pending = typed.trim() !== cwd;
+  // Which folder to open with is known: drawn before that, a section would be replaced, and the focus in it lost.
+  const settled = recent !== undefined || !!cwd;
   return (
     <div id="settings">
       <h2>{section === "general" ? "Settings" : SETTINGS_SECTIONS.find(({ id }) => id === section)!.label}</h2>
@@ -109,7 +112,7 @@ export function SettingsView() {
         <input id="settings-folder" list="settings-recent-folders" size={60} value={typed}
           onInput={(event) => { setTyped(event.currentTarget.value); setFolderProblem(undefined); }} />
         <datalist id="settings-recent-folders">
-          {recent.map((folder) => (
+          {recent?.map((folder) => (
             <option value={folder} />
           ))}
         </datalist>{" "}
@@ -134,14 +137,15 @@ export function SettingsView() {
           onKeyDown={event => { if (event.key === "Escape" && search) { event.preventDefault(); event.stopPropagation(); setSearch(""); } }} />
         <button type="submit">Find settings</button>
       </form>}
-      {section === "general" && <General key={cwd} cwd={cwd} search={search} setSearch={setSearch} jump={setJump} />}
+      {!settled && section !== "appearance" && section !== "network" && <Loading />}
+      {settled && section === "general" && <General key={cwd} cwd={cwd} search={search} setSearch={setSearch} jump={setJump} />}
       {section === "appearance" && <Appearance />}
-      {section === "prompts" && <Prompts key={cwd} cwd={cwd} />}
-      {section === "permissions" && <Permissions key={cwd} cwd={cwd} />}
-      {section === "extensions" && <Extensions key={cwd} cwd={cwd} />}
-      {section === "skills" && <Skills key={cwd} cwd={cwd} />}
-      {section === "mcp" && <Mcp key={cwd} cwd={cwd} />}
-      {section === "memory" && <Memory key={cwd} cwd={cwd} />}
+      {settled && section === "prompts" && <Prompts key={cwd} cwd={cwd} />}
+      {settled && section === "permissions" && <Permissions key={cwd} cwd={cwd} />}
+      {settled && section === "extensions" && <Extensions key={cwd} cwd={cwd} />}
+      {settled && section === "skills" && <Skills key={cwd} cwd={cwd} />}
+      {settled && section === "mcp" && <Mcp key={cwd} cwd={cwd} />}
+      {settled && section === "memory" && <Memory key={cwd} cwd={cwd} />}
       {section === "network" && <Network />}
     </div>
   );
