@@ -27,9 +27,9 @@ export function recordRevision(path: string): string {
     modified: String(s.mtimeNs), changed: String(s.ctimeNs) });
 }
 
-// A disposable local cache; its version goes up when what an index holds changes (v2: a request's purpose). Never store prompts, transcripts, request bodies or blocks.
+// A disposable local cache; its version goes up when what an index holds changes (v3: the latest message's first line). Never store prompts, transcripts, request bodies or blocks.
 function location(path: string) {
-  return join(qmHome(), "cache", "history-v2", Bun.SHA256.hash(path, "hex") + ".json");
+  return join(qmHome(), "cache", "history-v3", Bun.SHA256.hash(path, "hex") + ".json");
 }
 
 export function discardIndex(path: string) {
@@ -150,9 +150,13 @@ export function buildIndex(path: string, revision: string, fact: (event: Session
       if (last?.kind === kind && last.end === offset && end - last.start <= chunk) {
         index.spans[index.spans.length - 1] = { ...last, end };
       } else index.spans.push({ start: offset, end, kind });
-      if (titled && e.type === "user_message") return;
       const event = fact(e);
       if (event) {
+        // The title and the latest message, never the ones between.
+        if (titled && e.type === "user_message") {
+          const at = index.facts.findLastIndex(f => f.type === "user_message");
+          if (at !== index.facts.findIndex(f => f.type === "user_message")) index.facts.splice(at, 1);
+        }
         index.facts.push(event);
         if (e.type === "user_message") titled = true;
       }

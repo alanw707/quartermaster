@@ -356,7 +356,7 @@ test("a session started from a Handoff labels its first message as the Handoff, 
   await page.goto("about:blank");
   await page.goto(core.open);
   // The first session is named in the second's "from" cell too: its own row is found by its own cell.
-  await page.locator(`#sessions tbody tr:has(td:nth-child(2) [data-session-link="${first}"])`).locator(`a[data-session-link="${first}"]`).click();
+  await page.locator(`#sessions tbody tr:has(td:nth-child(2) .record-title [data-session-link="${first}"])`).locator(`a[data-session-link="${first}"]`).click();
   await page.locator("#exchange").waitFor();
   expect(await page.locator('#exchange .item.user[data-source="developer"] .who').first().textContent()).toBe("you");
   expect(await page.locator('#exchange .item.user[data-source="quartermaster"] .who').textContent()).toBe("Handoff requested by Quartermaster");

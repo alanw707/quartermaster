@@ -1,3 +1,4 @@
+import { listEntry, summarise } from "../src/sessions.ts";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -270,4 +271,17 @@ test("a session's title is the first non-blank line of the developer's first mes
   const long = titleOf([user({ message: message("word ".repeat(40)) })])!;
   expect(long.length).toBeLessThanOrEqual(80);
   expect(long.endsWith("…")).toBe(true);
+});
+
+test("a session is listed with its latest message only when it says more than the title", () => {
+  const events = (...texts: string[]) => texts.map((typed, seq) => ({ type: "user_message", typed, seq, time: `2026-01-0${seq + 1}T00:00:00.000Z` })) as any;
+  expect(listEntry(summarise("a.jsonl", events("fix the menu"), 0)).latest).toBeUndefined();
+  expect(listEntry(summarise("a.jsonl", events("fix the menu", "now the footer"), 0))).toMatchObject({
+    title: "fix the menu", latest: "now the footer", askedAt: "2026-01-02T00:00:00.000Z",
+  });
+});
+
+test("a session is listed with when its latest turn was recorded", () => {
+  const events = [{ type: "user_message", typed: "fix the menu", time: "2026-01-01T00:00:00.000Z" }, { type: "turn_usage", time: "2026-01-01T02:00:00.000Z", tokens: {}, cost: null }] as any;
+  expect(listEntry(summarise("a.jsonl", events, 0)).workedAt).toBe("2026-01-01T02:00:00.000Z");
 });

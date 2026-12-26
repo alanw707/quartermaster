@@ -1,0 +1,59 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { chromium, type Browser } from "playwright-core";
+import { sandbox, serve } from "./harness.ts";
+
+/** The Sessions screen over records written by hand: what it hides stays findable. */
+
+let browser: Browser;
+beforeAll(async () => { browser = await chromium.launch({ channel: "msedge" }); });
+afterAll(async () => { await browser.close(); });
+
+async function sessionsScreen(records: Record<string, { from?: object; asks?: string[] }>) {
+  const box = sandbox();
+  mkdirSync(join(box.home, "sessions"), { recursive: true });
+  Object.entries(records).forEach(([id, { from, asks = [] }], day) => {
+    const events = [{ type: "session_start", sessionId: id, cwd: box.work, provider: "anthropic", model: "claude-sonnet-4-5" },
+      ...(from ? [{ type: "started_from", ...from }] : []),
+      ...asks.map(typed => ({ type: "user_message", typed })), { type: "session_end", reason: "user_exit" }];
+    writeFileSync(join(box.home, "sessions", id + ".jsonl"),
+      events.map((e, seq) => JSON.stringify({ ...e, seq, time: `2026-01-0${day + 1}T00:00:0${seq}.000Z` })).join("\n") + "\n");
+  });
+  const core = await serve(box);
+  const page = await browser.newPage();
+  await page.goto(core.open);
+  await page.locator("#home").click();
+  return { page, done: async () => { await page.close(); await core.stop(); box.cleanup(); } };
+}
+
+const names = (page: import("playwright-core").Page) => page.locator("#sessions tbody .record-title").allTextContents();
+
+test("workers, earlier parts and empty sessions are hidden but can be found", async () => {
+  const { page, done } = await sessionsScreen({
+    first: { asks: ["build the importer"] },
+    second: { from: { sessionId: "first", autoContinueCount: 1 }, asks: ["## Goal\ncarry on importing"] },
+    helper: { from: { kind: "brief", chief: "second", toolCallId: "t", job: 1, text: "## Brief\nread the parser" } },
+    silent: {},
+  });
+  try {
+    await page.locator("#sessions").waitFor();
+    expect(await names(page)).toEqual(["build the importer"]);
+    await page.getByRole("button", { name: "1 worker" }).click();
+    expect(await names(page)).toEqual(["read the parser", "build the importer"]);
+    await page.getByLabel("Filter session records").fill("carry on");
+    expect(await names(page)).toEqual(["build the importer"]);
+    await page.getByRole("link", { name: "an earlier part" }).waitFor();
+    await page.getByLabel("Filter session records").fill("");
+    await page.getByRole("button", { name: "Show 1 empty session" }).click();
+    expect((await names(page)).length).toBe(2);
+  } finally { await done(); }
+});
+
+test("a list of only empty sessions says so instead of showing a bare table", async () => {
+  const { page, done } = await sessionsScreen({ silent: {} });
+  try {
+    await page.getByText("Only empty sessions so far.").waitFor();
+    expect(await page.locator("#sessions").count()).toBe(0);
+  } finally { await done(); }
+});

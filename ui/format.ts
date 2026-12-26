@@ -94,6 +94,9 @@ export function tokens(n: number): string {
  * About how many tokens a text of `characters` is, marked as an estimate:
  * the core's local count (src/cost.ts countTokensLocally), one token per four characters.
  */
+/** A number with its noun: "1 session", "2 sessions". */
+export const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+
 export const approxTokens = (characters: number) => `≈ ${tokens(Math.ceil(characters / 4))} tokens`;
 
 /** How long something took: 850ms, 1.2s, 3m 5s. */
