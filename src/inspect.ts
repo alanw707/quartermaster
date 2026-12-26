@@ -8,6 +8,7 @@ import { failedStatement, rebuildRequest, requestEvents, sha256, verifiedStateme
 import { checkMessages, checkMessagesInBody, rebuildFailedStatement, rebuiltStatement, type ExplainedMessage, type MessageCheck } from "./rebuild-check.ts";
 import { handoffMessage, messageSource, type HandoffMessage } from "./exchange.ts";
 import { prefixChangeAt } from "./warnings.ts";
+import { SYSTEM_SPAN_KINDS, type SystemSpan } from "./prompt-provenance.ts";
 
 /**
  * The Inspector (GLOSSARY): pure functions of a session's events that list
@@ -171,7 +172,7 @@ export function allRequests(events: SessionEvent[]): RequestSummary[] {
 export function contextRequests(events: SessionEvent[]) {
   const provenance = provenanceOf(events.find(e => e.type === "session_start"));
   const mcp = mcpRegistrations(provenance);
-  const firstSkill = events.find(e => e.type === "user_message" && e.skill !== undefined)?.seq ?? Infinity;
+  const firstAttributedMessage = events.find(hasUserAttribution)?.seq ?? Infinity;
   const firstMcpEvidence = mcp.size ? events.find(e => e.type === "tool_call" && (e.name === "tool_search" ||
     (e.name === "use_tool" && typeof e.inner === "string" && mcp.has(e.inner)) ||
     (typeof e.name === "string" && mcp.has(e.name))))?.seq ?? Infinity : Infinity;
@@ -185,7 +186,7 @@ export function contextRequests(events: SessionEvent[]) {
       if (!result.ok) return result;
       const seq = place.event.seq;
       const align = firstMcpEvidence < seq;
-      const checked = align || firstSkill < seq ? checkMessagesInBody(events, seq, result.body, align) : undefined;
+      const checked = align || firstAttributedMessage < seq ? checkMessagesInBody(events, seq, result.body, align) : undefined;
       const parts = withBreakdown(events, seq, result, checked);
       return { ok: true as const, parts, split: result.split };
     },
@@ -380,7 +381,7 @@ export function toolResultCosts(events: SessionEvent[]): ToolResultCosts {
 // ------------------------------------------------------------------ parts
 
 /** What a part of a request is, as the Context Usage Report groups them. */
-export type ContextCategory = PartCategory | "base_instructions" | "instruction_file" | "skills_catalogue" | "invoked_skill" | "mcp_definitions" | "mcp_call" | "mcp_result";
+export type ContextCategory = PartCategory | SystemSpan["kind"] | "recalled_memory" | "invoked_skill" | "mcp_definitions" | "mcp_call" | "mcp_result";
 export type PartCategory = "system_prompt" | "tool_definitions" | "user_message" | "model_reply" | "tool_result";
 
 /** The wire format a body was read as, recognised from its shape. */
@@ -798,18 +799,20 @@ function mcpRegistrations(provenance: ReturnType<typeof provenanceOf>): Map<stri
   return mcp;
 }
 
+const hasUserAttribution = (event: SessionEvent) => event.type === "user_message" && (event.by === "memory" || event.skill !== undefined);
+
 /** Optional attribution for verified bytes. Missing or inconsistent evidence leaves the wire part intact. */
 function withBreakdown(events: SessionEvent[], before: number, analysis: Extract<Analysis, { ok: true }>, checked: MessageCheck | undefined): (Omit<SplitPart, "change"> & { item?: number })[] {
   const start = events.find(e => e.type === "session_start" && e.seq < before);
   const provenance = provenanceOf(start);
   const aligned = checked?.ok && checked.messages.some(item => item.tools);
-  const skills = checked?.ok && events.some(e => e.seq < before && e.type === "user_message" && e.skill !== undefined);
-  if (!Array.isArray(provenance?.system) && !hasMcp(provenance) && !skills) {
+  const attributed = checked?.ok && events.some(e => e.seq < before && hasUserAttribution(e));
+  if (!Array.isArray(provenance?.system) && !hasMcp(provenance) && !attributed) {
     return analysis.parts.map((part, i) => ({ ...part, ...analysis.cache[i]! }));
   }
   const wire = bodyParts(analysis.body);
-  const bySeq = new Map(aligned || skills ? events.filter(e => e.seq < before).map(e => [e.seq, e] as const) : []);
-  const explained = new Map((aligned || skills) && checked?.ok ? checked.messages.map(m => [m.position, m] as const) : []);
+  const bySeq = new Map(aligned || attributed ? events.filter(e => e.seq < before).map(e => [e.seq, e] as const) : []);
+  const explained = new Map((aligned || attributed) && checked?.ok ? checked.messages.map(m => [m.position, m] as const) : []);
   const mcp = mcpRegistrations(provenance);
   const tools = toolBreakdown(analysis, start, mcp);
   const resident = new Set(tools?.filter(tool => tool.category === "mcp_definitions").map(tool => tool.name));
@@ -847,7 +850,9 @@ function withBreakdown(events: SessionEvent[], before: number, analysis: Extract
       const seqs = explained.get(part.item)?.events;
       const event = seqs?.length === 1 ? bySeq.get(seqs[0]!) : undefined;
       const skill = event?.skill;
-      if (event?.type === "user_message" && event.by === undefined && typeof event.typed === "string" &&
+      if (event?.type === "user_message" && event.by === "memory") {
+        texts = [{ category: "recalled_memory", text: part.text }];
+      } else if (event?.type === "user_message" && event.by === undefined && typeof event.typed === "string" &&
           isObject(skill) && typeof skill.name === "string" && typeof skill.source === "string" && typeof skill.hash === "string") {
         // The unit is the sent expansion, including any arguments, not SKILL.md in isolation.
         texts = [{ category: "invoked_skill", text: part.text, source: skill.source }];
@@ -883,7 +888,7 @@ function systemBreakdown(raw: Json, recorded: unknown, spans: unknown): Breakdow
   let end = 0;
   for (const span of spans) {
     if (!isObject(span) || span.start !== end || !Number.isInteger(span.end) || span.end <= end || span.end > recorded.length ||
-        !["base_instructions", "instruction_file", "skills_catalogue"].includes(span.kind) || typeof span.source !== "string" || !span.source) return undefined;
+        !SYSTEM_SPAN_KINDS.includes(span.kind) || typeof span.source !== "string" || !span.source) return undefined;
     sections.push({ category: span.kind, text: recorded.slice(end, span.end), source: span.source });
     end = span.end;
   }

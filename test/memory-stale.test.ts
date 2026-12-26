@@ -155,13 +155,13 @@ test("a conflict proposal flags the memory once accepted, both memories are reca
 
   // Nothing is flagged until the developer accepts; the acceptance changes nothing else (no approval stamp).
   const session = () => new SessionMemory({ cwd: work, home, recall: true, recallCount: 3 });
-  expect(session().start(NOW).recorded.index.every((ref) => ref.marks === undefined)).toBe(true);
+  expect(session().selectStartup(NOW).recorded.index.every((ref) => ref.marks === undefined)).toBe(true);
   applyProposal({ ...withOther!, id: "p1", by: "retro" } as Proposal, undefined, { approvedOn: "2026-12-11" });
   const read = parseMemory(readFileSync(projectFile("use-npm-4d5e6f"), "utf8"), { path: projectFile("use-npm-4d5e6f"), layer: "project" });
   expect("memory" in read && read.memory).toMatchObject({ approved: "2026-12-10", conflict: { with: "use-bun-1a2b3c", session: "s-retro" } });
 
   // Both are listed and recalled in conflict.
-  const start = session().start(NOW);
+  const start = session().selectStartup(NOW);
   expect(start.text).toContain("- use-bun-1a2b3c [project] Run the widget tests with bun (in conflict)");
   expect(start.text).toContain("- use-npm-4d5e6f [project] Run the widget tests with npm (in conflict)");
   const recall = session().recall("run the widget tests with bun or npm", NOW)!;
@@ -175,7 +175,7 @@ test("a conflict proposal flags the memory once accepted, both memories are reca
 
   // The developer verifies the one that holds: its conflict is cleared, and neither is flagged.
   verifyMemory("project", "use-npm-4d5e6f", work, NOW);
-  expect(session().start(NOW).recorded.index.every((ref) => ref.marks === undefined)).toBe(true);
+  expect(session().selectStartup(NOW).recorded.index.every((ref) => ref.marks === undefined)).toBe(true);
 });
 
 // ------------------------------------------------------------ at recall, and in the retrospective
@@ -185,10 +185,10 @@ test("a memory whose file changed is recalled 'may be stale', and the retrospect
   write(join(work, "src", "w.ts"), "one\n");
   write(projectFile("widgets-1a2b3c"), `---\ndescription: Widgets are built in src/w.ts\ntype: project\napproved: 2026-12-10\nverified: 2026-12-10\nfiles: {"src/w.ts": "${sha256("one\n")}"}\n---\nw\n`);
   const session = () => new SessionMemory({ cwd: work, home, recall: true, recallCount: 3 });
-  expect(session().start(NOW).text.endsWith("- widgets-1a2b3c [project] Widgets are built in src/w.ts")).toBe(true);
+  expect(session().selectStartup(NOW).text.endsWith("- widgets-1a2b3c [project] Widgets are built in src/w.ts")).toBe(true);
 
   write(join(work, "src", "w.ts"), "two\n");
-  expect(session().start(NOW).text).toContain("- widgets-1a2b3c [project] Widgets are built in src/w.ts (may be stale)");
+  expect(session().selectStartup(NOW).text).toContain("- widgets-1a2b3c [project] Widgets are built in src/w.ts (may be stale)");
   const recall = session().recall("where are widgets built", NOW)!;
   expect(recall.memories).toEqual([{ id: "widgets-1a2b3c", path: projectFile("widgets-1a2b3c"), hash: expect.any(String), marks: ["may be stale"] }]);
 
@@ -215,7 +215,7 @@ test("tools show current warnings even without recall and stop returning retired
   const header = "---\ndescription: Quokka validator\ntype: project\nfiles: " + JSON.stringify({ "build.ts": sha256("before") }) + "\n";
   write(projectFile(id), header + "---\nFirst recipe\n");
   const session = new SessionMemory({ cwd: work, home, recall: false, recallCount: 0 });
-  expect(session.start().recorded.index[0]?.marks).toEqual(["unapproved"]);
+  expect(session.selectStartup().recorded.index[0]?.marks).toEqual(["unapproved"]);
   const read = () => memoryGetTool(session).execute("read", { id });
   const search = () => memorySearchTool(session).execute("search", { query: "quokka" });
   write(script, "after!");
@@ -246,14 +246,14 @@ test("a same-size edit with the original modified time does not serve the previo
   const start = () => new SessionMemory({ cwd: work, home, recall: true, recallCount: 1 });
   change("alpha");
   const session = start();
-  expect(session.start().text).toContain("Quokka validator alpha");
+  expect(session.selectStartup().text).toContain("Quokka validator alpha");
   change("bravo");
   // An ordinary message must not resurrect obsolete text. Explicit search
   // discovers the change, even though the size and mtime still match.
   expect(session.recall("quokka validator alpha")?.text ?? "").not.toContain("validator alpha");
   expect(session.search("quokka validator bravo")[0]?.description).toBe("Quokka validator bravo");
   change("delta");
-  expect(start().start().text).toContain("Quokka validator delta");
+  expect(start().selectStartup().text).toContain("Quokka validator delta");
   change("omega");
   expect(session.get(id)).toMatchObject({ doc: { body: "Run omega" } });
 });

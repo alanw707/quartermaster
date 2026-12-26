@@ -168,13 +168,16 @@ export class SessionMemory {
     if (!this.usable) throw new Error("Memory is not available in this session: its index could not be opened.");
   }
 
-  /** `{{memory}}` for a new session, and what `session_start.memory` records. Its pinned memories count as seen. */
-  start(now?: Date, pinsOnly = false): { text: string; recorded: StartMemory } {
+  /** Select startup memory without marking anything seen; the system prompt may omit it. */
+  selectStartup(now?: Date, pinsOnly = false): { text: string; recorded: StartMemory } {
     if (!this.usable) return memoryPromptText([]);
     const docs = this.withIndex((index) => index.listed(this.cwd, now));
-    const prompt = memoryPromptText(pinsOnly ? docs.filter(doc => doc.pinned) : docs, this.flags(docs, now));
-    for (const pinned of prompt.recorded.pinned) this.seen.add(pinned.id);
-    return prompt;
+    return memoryPromptText(pinsOnly ? docs.filter(doc => doc.pinned) : docs, this.flags(docs, now));
+  }
+
+  /** Only bodies included in the recorded system prompt count as seen at startup. */
+  commitStartup(memory: StartMemory): void {
+    for (const pinned of memory.pinned) this.seen.add(pinned.id);
   }
 
   /**

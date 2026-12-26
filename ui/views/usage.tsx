@@ -16,13 +16,16 @@ import { hasTree, TreeTotal } from "../components/tree-total.tsx";
 import { totalWords } from "../state/working-line.ts";
 
 const CATEGORIES: [key: string, label: string][] = [
+  ["persona", partLabel("persona")],
   ["base_instructions", partLabel("base_instructions")],
   ["instruction_file", partLabel("instruction_file")],
   ["skills_catalogue", partLabel("skills_catalogue")],
+  ["startup_memory", partLabel("startup_memory")],
   ["system_prompt", "system prompt (unattributed)"],
   ["tool_definitions", "tool definitions"],
   ["mcp_definitions", partLabel("mcp_definitions")],
   ["user_message", "user messages"],
+  ["recalled_memory", partLabel("recalled_memory")],
   ["invoked_skill", partLabel("invoked_skill")],
   ["model_reply", "model replies"],
   ["mcp_call", partLabel("mcp_call")],
