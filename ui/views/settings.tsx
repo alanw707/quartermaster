@@ -6,6 +6,7 @@
  * section reads afresh whenever it is shown. Everything that comes from the
  * project is marked as such.
  */
+import { DefaultModel, draftOf, optionName, shown, type SettingRow } from "./settings-value.tsx";
 import { Loading } from "../components/common.tsx";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { autoCollapseOutput } from "../state/details.ts";
@@ -19,12 +20,6 @@ import { Appearance } from "./settings-appearance.tsx";
 import { ErrorLine, FilePath, Source, useFresh } from "../components/settings-parts.tsx";
 
 const query = (cwd: string) => (cwd ? `?cwd=${encodeURIComponent(cwd)}` : "");
-
-/** A JSON value as one line, `none` for null. */
-const shown = (value: unknown) => (value === null ? "none" : typeof value === "string" ? value : JSON.stringify(value));
-
-
-
 
 export function SettingsView() {
   const [typed, setTyped] = useState(settingsFolder.value);
@@ -152,14 +147,6 @@ export function SettingsView() {
 }
 
 // ---------------------------------------------------------------- General
-
-type SettingRow = {
-  key: string;
-  value: unknown;
-  source: "default" | "user" | "project";
-  layers: { default: unknown; user?: unknown; project?: unknown };
-  input: { kind: "choice"; choices: unknown[] } | { kind: "text" } | { kind: "json" };
-};
 
 const settingNames: Record<string, string> = {
   "desktop.graphics": "Reply rendering", "desktop.autoCollapseOutput": "Keep command output closed", "desktop.suggestions": "Suggest the next message", "models.auto": "Automatic model selection",
@@ -301,6 +288,7 @@ function General({ cwd, search, setSearch, jump }: { cwd: string; search: string
     const name = (settingGroup(row.key) + " " + settingName(row.key) + " " + row.key + (row.key === "desktop.graphics" ? " rendering smooth streaming system default" : "")).toLowerCase();
     return words.every(word => name.includes(word));
   }));
+  const provider = rows.find(row => row.key === "provider");
   const policy = rows.find(row => row.key === "contextPolicy");
   const deep = rows.find(row => row.key === "history.summarise");
   const showFlags = (policy && matches.has(policy)) || (deep && matches.has(deep));
@@ -371,7 +359,7 @@ function General({ cwd, search, setSearch, jump }: { cwd: string; search: string
         </thead>
         <tbody>
           {rows.filter(row => !savingsKeys.has(row.key)).map(row => (
-            <Row key={row.key} row={row} cwd={cwd} onSaved={config.set} hidden={!matches.has(row)} active={view.windowGraphics} />
+            <Row key={row.key} row={row} provider={provider} cwd={cwd} onSaved={config.set} hidden={!matches.has(row)} active={view.windowGraphics} />
           ))}
         </tbody>
       </table>
@@ -379,24 +367,14 @@ function General({ cwd, search, setSearch, jump }: { cwd: string; search: string
   );
 }
 
-function optionName(key: string, value: unknown): string {
-  if (key === "desktop.autoCollapseOutput" || key === "sandbox") return value ? "On" : "Off";
-  if (key === "projectFolder" && value === null) return "Quartermaster in your Documents";
-  if (key === "desktop.graphics") return value === "smooth" ? "Smooth streaming" : "System default";
-  return shown(value);
-}
-
-function draftOf(row: SettingRow) {
-  if (row.input.kind === "text") return row.value === null ? "" : String(row.value);
-  return JSON.stringify(row.value);
-}
-
-function Row({ row, cwd, onSaved, hidden, active }: {
-  row: SettingRow; cwd: string; onSaved: (view: any) => void; hidden: boolean; active?: string;
+function Row({ row, provider, cwd, onSaved, hidden, active }: {
+  row: SettingRow; provider?: SettingRow; cwd: string; onSaved: (view: any) => void; hidden: boolean; active?: string;
 }) {
   const personal = row.key === "memory.integrity" || row.key === "models.auto" || row.key === "projectFolder" || row.key === "sandbox" || row.key.startsWith("desktop.");
   const [draft, setDraft] = useState(() => draftOf(row));
-  const [layer, setLayer] = useState<"user" | "project">(row.source === "project" && cwd ? "project" : "user");
+  const [chosen, setLayer] = useState<"user" | "project">();
+  const project = row.source === "project" || (row.key === "model" && provider?.source === "project");
+  const layer = chosen ?? (cwd && project ? "project" : "user");
   const [problem, setProblem] = useState<string>();
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
@@ -447,6 +425,7 @@ function Row({ row, cwd, onSaved, hidden, active }: {
   };
   const clear = (from: "user" | "project") => void send({ layer: from, clear: true });
   const label = settingName(row.key);
+  const providerName = layer === "user" ? provider?.layers.user : provider?.value;
   return (
     <tr hidden={hidden} data-key={row.key} class={row.source === "project" ? "from-project" : undefined}>
       <td>
@@ -458,7 +437,10 @@ function Row({ row, cwd, onSaved, hidden, active }: {
       </td>
       <td class="change">
         <div class="setting-editor">
-          {toggles ? (
+          {row.key === "model" ? (
+            <DefaultModel key={String(providerName)} provider={providerName} value={layer === "user" ? row.layers.user : row.value}
+              saving={saving} save={value => void send({ value })} />
+          ) : toggles ? (
             <Switch label={settingName(row.key)} on={draft === "true"} onChange={pick} />
           ) : picks ? (
             <select class="change-value" aria-describedby={row.key === "desktop.graphics" ? "graphics-hint" : undefined}
@@ -478,7 +460,7 @@ function Row({ row, cwd, onSaved, hidden, active }: {
               <option value="project">in the project's file</option>
             </select>
           )}
-          {!picks && <button type="button" aria-disabled={saving} aria-description={settingName(row.key)} class={draft !== draftOf(row) ? "changed-value" : undefined} onClick={set}>{saving ? "Saving…" : "Set"}</button>}
+          {!picks && row.key !== "model" && <button type="button" aria-disabled={saving} aria-description={settingName(row.key)} class={draft !== draftOf(row) ? "changed-value" : undefined} onClick={set}>{saving ? "Saving…" : "Set"}</button>}
         </div>
         <div class="setting-actions">
           {row.layers.user !== undefined && (

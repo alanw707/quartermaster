@@ -8,14 +8,7 @@ import { startFakeCopilot, type FakeCopilot } from "./fake-copilot.ts";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
 
-/**
- * The Settings screen (milestone four, ticket 12), driven in the installed
- * Edge through Playwright against the real `qm serve`: a setting changed and
- * written to its file, project values marked, the prompt preview against a
- * real first request, a rule removed, and the network log.
- *
- * `bun run test:ui` runs these with the other page tests.
- */
+// Edge against the real qm serve, with isolated settings files.
 
 const KEY = "sk-ant-test-0000-not-a-real-key";
 
@@ -279,6 +272,34 @@ test("the network log lists a login's calls, newest first", async () => {
   for (const secret of [copilot.githubToken, copilot.deviceCode, ...copilot.copilotTokens]) expect(text).not.toContain(secret);
 }, 30_000);
 
+test("Default model follows the provider and saves the selected ID", async () => {
+  await box.run(["login", "anthropic"], KEY + "\n");
+  write(userConfig(), JSON.stringify({ model: "retired" }));
+  await openSettings("General");
+  const model = row("model").getByRole("combobox", { name: "Default model", exact: true });
+  expect(await model.isDisabled()).toBe(true);
+  const id = "claude-sonnet-4-5";
+  const load = async () => {
+    await row("provider").locator(".change-value").selectOption({ label: "anthropic" });
+    await row("model").locator(".change-value:enabled").focus();
+    await model.locator(`option[value="${id}"]`).waitFor({ state: "attached" });
+  };
+  await load();
+  expect(await model.inputValue()).toBe("retired");
+  await model.selectOption(id);
+  await row("model").getByText("Saved", { exact: true }).waitFor();
+  expect(JSON.parse(readFileSync(userConfig(), "utf8")).model).toBe(id);
+  await row("provider").locator(".change-value").selectOption({ label: "none" });
+  await row("model").locator("select.change-value:disabled").waitFor();
+  expect(await model.inputValue()).toBe(id);
+  await row("provider").locator(".change-layer").selectOption("project");
+  await load();
+  await model.selectOption("");
+  await row("model").locator(".source.project").waitFor();
+  expect(JSON.parse(readFileSync(projectConfig(), "utf8")).model).toBeNull();
+  expect(JSON.parse(readFileSync(userConfig(), "utf8")).model).toBe(id);
+}, 30000);
+
 test("General fits narrow and wide panes, keeps edits through search and shows the next graphics mode", async () => {
   write(projectConfig(), JSON.stringify({ tools: { ls: false }, desktop: { graphics: "system" } }));
   await openSettings("General", { QM_APP_PID: String(process.pid), QM_WINDOW_GRAPHICS: "smooth" });
@@ -300,8 +321,8 @@ test("General fits narrow and wide panes, keeps edits through search and shows t
   expect(await row("models.auto").locator(".change-layer").count()).toBe(0);
   await expectSettingsFit(page);
   await page.setViewportSize({ width: 360, height: 820 });
-  const model = row("model").getByLabel("Default model", { exact: true });
-  await model.fill("an unsaved draft");
+  const folder = row("projectFolder").getByLabel("Default project folder", { exact: true });
+  await folder.fill("an unsaved draft");
   await search.fill("something-not-here");
   await page.getByText("No matching settings.", { exact: false }).waitFor();
   await search.fill("smooth stream");
@@ -314,8 +335,8 @@ test("General fits narrow and wide panes, keeps edits through search and shows t
   expect(await select.inputValue()).toBe('"smooth"');
   expect(await graphics.getByText(/Close and reopen Quartermaster/).count()).toBe(0);
   await search.press("Escape");
-  await model.waitFor();
-  expect(await model.inputValue()).toBe("an unsaved draft");
+  await folder.waitFor();
+  expect(await folder.inputValue()).toBe("an unsaved draft");
   await page.getByLabel("Show settings").selectOption("Defaults");
   const collapse = row("desktop.autoCollapseOutput");
   const choice = collapse.getByRole("switch", { name: "Keep command output closed" });
