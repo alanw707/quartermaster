@@ -1,11 +1,3 @@
-/**
- * The Settings screen (milestone four, ticket 12): the settings in effect and
- * where each came from, the prompt preview, the "always allow" rules and the
- * network log. It edits the files the engine reads (`config.json`, the prompt
- * files, `permissions.json`) through the core and keeps nothing itself: each
- * section reads afresh whenever it is shown. Everything that comes from the
- * project is marked as such.
- */
 import { DefaultModel, draftOf, optionName, shown, type SettingRow } from "./settings-value.tsx";
 import { Loading } from "../components/common.tsx";
 import { useEffect, useRef, useState } from "preact/hooks";
@@ -267,6 +259,7 @@ function useNestedItems(cwd: string, active: boolean): NestedItem[] {
 }
 
 function General({ cwd, search, setSearch, jump }: { cwd: string; search: string; setSearch: (value:string) => void; jump: (selector:string) => void }) {
+  const [providerBusy, setProviderBusy] = useState(false);
   const [group, setGroup] = useState("Everyday");
   const config = useFresh<any>(`/api/config${query(cwd)}`);
   const nested = useNestedItems(cwd, !!search.trim());
@@ -359,7 +352,7 @@ function General({ cwd, search, setSearch, jump }: { cwd: string; search: string
         </thead>
         <tbody>
           {rows.filter(row => !savingsKeys.has(row.key)).map(row => (
-            <Row key={row.key} row={row} provider={provider} cwd={cwd} onSaved={config.set} hidden={!matches.has(row)} active={view.windowGraphics} />
+            <Row key={row.key} row={row} provider={provider} providerBusy={providerBusy} onBusy={row.key === "provider" ? setProviderBusy : undefined} cwd={cwd} onSaved={config.set} hidden={!matches.has(row)} active={view.windowGraphics} />
           ))}
         </tbody>
       </table>
@@ -367,8 +360,8 @@ function General({ cwd, search, setSearch, jump }: { cwd: string; search: string
   );
 }
 
-function Row({ row, provider, cwd, onSaved, hidden, active }: {
-  row: SettingRow; provider?: SettingRow; cwd: string; onSaved: (view: any) => void; hidden: boolean; active?: string;
+function Row({ row, provider, providerBusy, onBusy, cwd, onSaved, hidden, active }: {
+  row: SettingRow; provider?: SettingRow; providerBusy: boolean; onBusy?: (busy: boolean) => void; cwd: string; onSaved: (view: any) => void; hidden: boolean; active?: string;
 }) {
   const personal = row.key === "memory.integrity" || row.key === "models.auto" || row.key === "projectFolder" || row.key === "sandbox" || row.key.startsWith("desktop.");
   const [draft, setDraft] = useState(() => draftOf(row));
@@ -386,6 +379,7 @@ function Row({ row, provider, cwd, onSaved, hidden, active }: {
   const send = async (body: Record<string, unknown>) => {
     if (busy.current) { if (picks) queued.current = body; return; }
     busy.current = true;
+    onBusy?.(true);
     setSaving(true);
     setProblem(undefined);
     setNotice("");
@@ -405,6 +399,7 @@ function Row({ row, provider, cwd, onSaved, hidden, active }: {
       const next = queued.current;
       queued.current = undefined;
       if (next) void send(next);
+      else onBusy?.(false);
     }
   };
   const pick = (value: unknown) => { setDraft(JSON.stringify(value)); void send({ layer, value }); };
@@ -439,7 +434,7 @@ function Row({ row, provider, cwd, onSaved, hidden, active }: {
         <div class="setting-editor">
           {row.key === "model" ? (
             <DefaultModel key={String(providerName)} provider={providerName} value={layer === "user" ? row.layers.user : row.value}
-              saving={saving} save={value => void send({ value })} />
+              saving={saving || providerBusy} save={value => void send({ value })} />
           ) : toggles ? (
             <Switch label={settingName(row.key)} on={draft === "true"} onChange={pick} />
           ) : picks ? (

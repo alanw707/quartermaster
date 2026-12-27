@@ -32,16 +32,16 @@ export function DefaultModel({ provider, value, saving, save }: {
   const { data, error, reload } = useFresh<{ models: { id: string; name: string }[] }>(requested ? path : undefined);
   const models = data?.models ?? [];
   const id = typeof value === "string" ? value : "";
-  const hint = !path ? "Choose a default provider first" : !requested ? "Choose a model" : error ? "Models unavailable"
-    : !data ? "Loading models…" : !models.length ? "No models available" : "None";
+  const hint = requested && path && !error && !models.length ? data ? "No models available" : "Loading models…" : "";
   return <>
     <select class="change-value" aria-label="Default model" value={id} disabled={saving || !path}
       onFocus={() => request(true)} onPointerEnter={() => request(true)}
-      onChange={event => { if (models.length) save(event.currentTarget.value || null); }}>
-      <option value="">{hint}</option>
+      onChange={event => save(event.currentTarget.value || null)}>
+      <option value="">{path ? "None" : "Choose a default provider first"}</option>
       {id && !models.some(model => model.id === id) && <option value={id} disabled>{id}{data && " (not listed)"}</option>}
       {models.map(model => <option key={model.id} value={model.id}>{model.name && model.name !== model.id ? `${model.name} · ${model.id}` : model.id}</option>)}
     </select>
+    {hint && <span class="muted" role="status">{hint}</span>}
     {error && <><span role="alert" class="error">{error}</span><button type="button" onClick={reload}>Retry</button></>}
   </>;
 }
