@@ -819,11 +819,7 @@ export class LiveSession {
     this.draft.value = next ? original + "\n\n" + next : original;
   }
 
-  /**
-   * Queue the draft for the running turn (`POST /api/sessions/:id/queue`); its
-   * chip comes with the stream's `queue_changed`. Refused because the turn
-   * ended meanwhile, it is sent as a message instead.
-   */
+  /** Steers jump on submission, not later delivery. A turn ending meanwhile falls back to Send. */
   async enqueue(kind: QueuedMessage["kind"]): Promise<void> {
     const text = this.draft.value.trim();
     const images = this.draftImages.peek();
@@ -833,6 +829,7 @@ export class LiveSession {
     this.draftImages.value = [];
     try {
       await post(`${this.base}/queue`, { text, kind, ...(images.length ? { images } : {}), immediate: kind === "steer" });
+      if (kind === "steer") this.sent.value++;
       if (text) this.remember(text);
     } catch (error) {
       // The turn stopped taking messages as it ended: the text goes as a message once it has.

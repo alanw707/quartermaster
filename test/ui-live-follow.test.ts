@@ -44,6 +44,41 @@ const atBottom = () => page.waitForFunction(() => {
 const frames = () => page.evaluate(() => new Promise<void>(resolve =>
   (globalThis as any).requestAnimationFrame(() => (globalThis as any).requestAnimationFrame(() => (globalThis as any).requestAnimationFrame(() => resolve())))));
 
+test("sending a steer jumps to latest once, then scrolling up still pauses following", async () => {
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  await page.goto(core.open);
+  const response = await core.api("/api/sessions", { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "ask" }) });
+  expect(response.status).toBe(201);
+  const { id } = await response.json() as { id: string };
+  await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
+  const composer = page.getByRole("textbox", { name: "Message", exact: true });
+  const jump = page.getByRole("button", { name: /Jump to latest/ });
+  const live = page.locator("#live");
+  const readBack = async () => {
+    await live.hover();
+    await page.mouse.wheel(0, -500);
+    await jump.waitFor();
+  };
+  const lines = Array.from({ length: 60 }, (_, i) => `Progress ${i}.\n\n`).join("");
+  fake.script({ chunks: [lines, "Finished."], holdLast: true }, { chunks: ["Redirected."] });
+  await composer.fill("Start");
+  await composer.press("Enter");
+  await live.getByText("Progress 59.").waitFor();
+  await atBottom();
+  await readBack();
+  await composer.fill("Change direction");
+  const queued = page.waitForResponse(r => r.url().endsWith(`/sessions/${id}/queue`));
+  await composer.press("Enter");
+  expect((await queued).ok()).toBe(true);
+  await jump.waitFor({ state: "hidden", timeout: 5000 });
+  expect(await bottomGap()).toBeLessThanOrEqual(2);
+  await readBack();
+  fake.release();
+  await live.getByText("Redirected.").waitFor();
+  expect(await bottomGap()).toBeGreaterThan(2);
+}, 30000);
+
 const jobs = [1, 2].map(n => ({ brief: `Review area ${n} independently.` }));
 
 /** A finished first turn taller than the view, then a goal whose delegated workers are running and holding. */

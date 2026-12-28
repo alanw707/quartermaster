@@ -96,7 +96,12 @@ test("cross-repo delegation requires target selection and separate acceptance on
     git(other, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "--amend", "--allow-empty", "-m", "rewritten");
     expect((await post(group + "/accept", { ...third, confirmTarget: target })).status).toBe(409);
     git(other, "reset", "-q", "--soft", head);
+    const stale = await preview();
     git(other, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "added");
+    const refused = await post(group + "/accept", { ...stale, confirmTarget: target });
+    expect(refused.status).toBe(409);
+    expect(await refused.text()).toContain("Preview");
+    expect(readFileSync(join(other, "shared.txt"), "utf8").trim()).toBe("original");
     const final = await preview();
     expect((await post(group.replace(target, source) + "/accept", { ...final, confirmTarget: source })).status).toBe(409);
     await page.getByRole("button", { name: "Reports", exact: true }).click();

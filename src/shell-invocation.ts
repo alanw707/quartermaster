@@ -1,5 +1,6 @@
 import { statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
+import { delimiter, isAbsolute, join } from "node:path";
 import { openFor, sandboxEnv } from "./sandbox.ts";
 import { startProcess, type ShellProcess } from "./shell-process.ts";
 import type { ShellChoice } from "./tools/shell-types.ts";
@@ -94,7 +95,21 @@ const waitingPids = new Set<number>();
 let exitHooked = false;
 const spareKey = (argv: readonly string[], env: Record<string, string | undefined>, sandbox: boolean) => JSON.stringify([argv, env, sandbox]);
 /** The environment as it is now, with the sandbox's own folders in it when it is for that. */
-const environment = (sandbox: boolean): Record<string, string | undefined> => ({ ...process.env, ...(sandbox ? sandboxEnv() : {}) });
+function environment(sandbox: boolean): Record<string, string | undefined> {
+  const env = { ...process.env, ...(sandbox ? sandboxEnv() : {}) };
+  // A desktop launch may predate Bun's PATH update. Keep existing commands first.
+  const key = Object.keys(env).find(k => k.toUpperCase() === "PATH") ?? "PATH";
+  const executable = process.platform === "win32" ? "bun.exe" : "bun";
+  for (const root of [env.BUN_INSTALL, join(homedir(), ".bun")]) {
+    if (!root || !isAbsolute(root) || root.includes(delimiter)) continue;
+    const bin = join(root, "bin");
+    if (env[key]?.split(delimiter).includes(bin)) break;
+    if (!statSync(join(bin, executable), { throwIfNoEntry: false })?.isFile()) continue;
+    env[key] = env[key] ? env[key] + delimiter + bin : bin;
+    break;
+  }
+  return env;
+}
 
 /**
  * What a spare runs while it waits: the preamble every invocation starts with, then a parse and a script block

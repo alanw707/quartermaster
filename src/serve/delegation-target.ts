@@ -64,12 +64,17 @@ async function send(sessions: LiveSessions, source: LiveSession, target: LiveSes
   }
 }
 
+export function confirmDestination(target: Pick<DelegationTarget, "sessionId" | "head"> | undefined, previewHead: string | undefined, confirmed: unknown): void {
+  if (target?.head !== previewHead) throw new ApiError(409, "The destination commit changed. Preview the changes again before accepting.");
+  if (target && confirmed !== target.sessionId) throw new ApiError(409, "Confirm the destination repository before accepting.");
+}
+
 export async function reviewTarget(events: readonly SessionEvent[], callId: string, id: string, cwd: string, startHead: string) {
   const assignment = events.find(e => e.type === "desktop_assignment" && e.toolCallId === callId);
   const target = assignment?.target as DelegationTarget | undefined;
   if (!target) return;
   const current = await delegationCheckout(cwd).catch(error => { throw new ApiError(409, error.message); });
-  // Commits added since, such as another worker's accepted changes, are fine: each file is checked again as it is applied.
+  // New commits between workers are fine, but not between preview and confirmation.
   if (target.sessionId !== id || target.head !== startHead || current.root !== target.root || current.branch !== target.branch || !(await buildsOn(cwd, target.head, current.head))) {
     throw new ApiError(409, "The target branch changed or its history was rewritten. Return to the original branch before accepting.");
   }

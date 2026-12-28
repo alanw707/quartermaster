@@ -27,7 +27,7 @@ import { SessionEnded, TurnRunning, type LiveSessions } from "./live-sessions.ts
 import { ApiError, json, type Router } from "./router.ts";
 import { openRecord } from "./sessions-api.ts";
 
-import { reviewTarget } from "./delegation-target.ts";
+import { confirmDestination, reviewTarget } from "./delegation-target.ts";
 import type { DelegationTarget } from "../studio.ts";
 
 /** A worker's file in the view: its path in the worktree, its text at the start head and now (null: no file). */
@@ -97,7 +97,7 @@ type DetailsWorker = {
 const PLAN_LIFETIME_MS = 30 * 60 * 1000;
 const MAX_PLANS = 50;
 
-type HeldPlan = { sessionId: string; toolCallId: string; workerId: string; job: number; plan: AcceptPlan; revision: string; made: number };
+type HeldPlan = { sessionId: string; toolCallId: string; workerId: string; job: number; plan: AcceptPlan; revision: string; head?: string; made: number };
 
 /** The workers a `delegate` call's result names (`details.workers`); undefined while the call has no result. */
 export function delegateWorkers(events: readonly SessionEvent[], toolCallId: string): DetailsWorker[] | undefined {
@@ -345,7 +345,7 @@ export function addCombinedRoutes(router: Router, live: LiveSessions): void {
     const plan = planAccept(files, cwdOf(record.events));
     forgetOld(plans);
     const planToken = randomBytes(16).toString("hex");
-    plans.set(planToken, { sessionId: record.session.id, toolCallId: params.callId!, workerId: worker.sessionId, job: worker.job, plan, revision: revisionOf(files), made: Date.now() });
+    plans.set(planToken, { sessionId: record.session.id, toolCallId: params.callId!, workerId: worker.sessionId, job: worker.job, plan, head: target?.head, revision: revisionOf(files), made: Date.now() });
     return json({ ...(target && { target }), planToken, workerId: worker.sessionId, job: worker.job, files: plan.files } satisfies AcceptPlanView);
   });
 
@@ -362,7 +362,7 @@ export function addCombinedRoutes(router: Router, live: LiveSessions): void {
     return withReviewedChanges(record.session.id, worker, held.revision, async () => {
       const cwd = cwdOf(record.events);
       const target = await reviewTarget(record.events, held.toolCallId, record.session.id, cwd, worker.worktree.startHead);
-      if (target && body.confirmTarget !== target.sessionId) throw new ApiError(409, "Confirm the destination repository before accepting.");
+      confirmDestination(target, held.head, body.confirmTarget);
       const running = live.get(record.session.id);
       if (target && (!running || running.busy || running.background || running.permissionLevel !== target.permission || running.cwd !== cwd)) throw new ApiError(409, "Reopen the target session and wait for its commands before accepting.");
       const done: AcceptDone = await acceptWorker(

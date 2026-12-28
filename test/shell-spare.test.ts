@@ -88,6 +88,31 @@ test.skipIf(!hasPowerShell)("a spare started in another environment is stopped, 
   }
 });
 
+test.skipIf(!hasPowerShell || process.platform !== "win32")("child shells find Bun without replacing the inherited PATH or an existing Bun", async () => {
+  const cwd = folder();
+  const bin = join(cwd, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "bun.exe"), "");
+  const original = process.env.PATH!;
+  const install = process.env.BUN_INSTALL;
+  try {
+    process.env.BUN_INSTALL = cwd;
+    process.env.PATH = [join(process.env.SystemRoot!, "System32"), join(Bun.which(shell.program)!, "..")].join(";");
+    const inherited = process.env.PATH;
+    const locate = "(Get-Command bun).Source";
+    expect((await run(cwd, locate)).out).toBe(join(bin, "bun.exe"));
+    expect(process.env.PATH).toBe(inherited);
+    const first = folder();
+    writeFileSync(join(first, "bun.exe"), "");
+    process.env.PATH = first + ";" + inherited;
+    expect((await run(cwd, locate)).out).toBe(join(first, "bun.exe"));
+  } finally {
+    process.env.PATH = original;
+    if (install === undefined) delete process.env.BUN_INSTALL;
+    else process.env.BUN_INSTALL = install;
+  }
+});
+
 test.skipIf(!hasPowerShell)("discarding stops the spare", async () => {
   await run(folder(), "Write-Output one");
   const waiting = (await spare())!;
