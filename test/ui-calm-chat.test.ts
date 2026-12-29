@@ -101,6 +101,8 @@ test("the strip tells how many more run, and that one failed", async () => {
   const message = page.locator("#composer textarea");
   await message.fill("Start four");
   await message.press("Enter");
+  // Four sequential PowerShell launches: check progress before waiting for the last pair.
+  await page.getByRole("button", { name: /^Activity · [2-4] active/ }).waitFor();
   await page.getByRole("button", { name: /^Activity · 4 active/ }).waitFor();
   const link = page.locator(".activity-card .activity-link");
   await link.filter({ hasText: "+2 more" }).waitFor();
