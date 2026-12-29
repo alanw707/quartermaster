@@ -51,7 +51,7 @@ afterEach(async () => {
 });
 
 /** A chief as `qm serve` runs one: the folder's extensions loaded, so its tool set is a real session's. */
-async function chief(options: { desktop?: boolean; permissionLevel?: "ask" | "allow-edits" | "yolo" } = {}) {
+async function chief(options: { answers?: string[]; desktop?: boolean; permissionLevel?: "ask" | "allow-edits" | "yolo" } = {}) {
   const events: RunnerEvent[] = [];
   const sessionId = newSessionId();
   const settings = loadSettings(work);
@@ -60,6 +60,7 @@ async function chief(options: { desktop?: boolean; permissionLevel?: "ask" | "al
     cwd: work,
     settings,
     onEvent: (event) => events.push(event),
+    readAnswer: async () => options.answers?.shift(),
     ...(options.desktop ? { onWorker: () => {} } : {}),
     extensions: await loadExtensions({ cwd: work, settings, model: "claude-sonnet-4-5", sessionId }),
     ...(options.permissionLevel ? { permissionLevel: options.permissionLevel } : {}),
@@ -138,7 +139,7 @@ test("a chief delegates one read-only job: the worker starts from a brief, witho
   expect(firstText).toContain("This is a read-only job");
   expect(worker![1]!.text).toBe(firstText);
   // Its tools are the chief's minus `delegate`.
-  expect(toolNames(worker!)).toEqual(toolNames(chiefRecord).filter((name) => name !== "delegate" && name !== "web_search"));
+  expect(toolNames(worker!)).toEqual(toolNames(chiefRecord).filter((name) => name !== "delegate"));
   expect(worker!.find((e) => e.type === "turn_usage")).toMatchObject({ tokens: { input: 30, output: 6 } });
   expect(worker!.at(-1)).toMatchObject({ type: "session_end", reason: "reported" });
   // The worker's request carried no delegate tool.
@@ -368,3 +369,17 @@ test("a detached worker's report reaches the next request after a tool, not afte
   expect(fake.requests).toHaveLength(4);
   expect(recordOf(s.record.sessionId).filter(e => e.type === "desktop_workers")).toHaveLength(1);
 }, 15000);
+
+for (const [name, answer] of [["shell", "y"], ["shell", "n"], ["web_search", "n"]] as const) test(`read worker asks chief for ${name} even under yolo: ${answer}`, async () => {
+  fake.script(
+    { chunks: [], toolUse: { id: "d", name: "delegate", input: { jobs: [{ brief: "JOB-SHELL: check output" }] } } },
+    { chunks: [], match: "JOB-SHELL", toolUse: { id: "cmd", name, input: name === "web_search" ? { query: "Bun docs" } : { command: "echo approved", summary: "Check worker output" } } },
+    { chunks: ["Finished"], match: "JOB-SHELL" },
+    { chunks: ["OK"] },
+  );
+  const { s, events } = await chief({ desktop: true, permissionLevel: "yolo", answers: [answer] });
+  await s.turn("go");
+  s.end("user_exit");
+  expect(events.find(e => e.type === "permission_asked")).toMatchObject({ toolCallId: "cmd", name, worker: { job: 1 } });
+  expect(workers()[0]!.find(e => e.type === "permission")).toMatchObject({ decision: answer === "y" ? "allowed" : "denied", by: "user" });
+});

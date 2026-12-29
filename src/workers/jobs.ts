@@ -54,7 +54,7 @@ export function readJobs(args: unknown): Job[] {
 
 /** What `WORKER.md`'s `{{access}}` stands for; a writing job names its worktree and branch. */
 export function accessText(access: Access, worktree?: { path: string; branch: string }): string {
-  if (access === "read") return "This is a read-only job: you cannot write or edit files, and a shell command runs only when the user's always-allow rules allow it.";
+  if (access === "read") return "This is a read-only job: you cannot write or edit files, but you can request approval for read-only shell commands and web searches.";
   const where = worktree ? ` (${worktree.path}, on branch ${worktree.branch})` : "";
   return `This job writes. You work in a git worktree of your own${where}, made from the chief's HEAD: nothing you change reaches the chief's folder unless the developer accepts it. Your writes, edits and commands are asked about as the chief's would be. Quartermaster reports your changes as a diff, and the project's checks, with your reply.`;
 }
@@ -67,7 +67,7 @@ export function briefText(job: Pick<Job, "brief" | "files">): string {
 
 /** The reason a read-only job's worker is given for a call it may not make. */
 export const READ_JOB_REFUSAL =
-  "This is a read-only job: the worker cannot write or edit files, or run a command the user's always-allow rules do not allow. It did not run and nothing was changed. Report what is needed instead.";
+  "This is a read-only job: the worker cannot write or edit files or run this call without permission. It did not run and nothing was changed. Report what is needed instead.";
 
 /** One worker's outcome, as the chief's result reports it. */
 export type JobReport = {

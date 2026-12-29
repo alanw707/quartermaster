@@ -43,11 +43,30 @@ export class SessionRecord {
    * the line is in the file, so callers may act on the event.
    */
   append(type: string, fields: Record<string, unknown> = {}): SessionEvent {
-    const event: SessionEvent = { seq: this.seq++, time: new Date().toISOString(), type, ...fields };
-    const line = JSON.stringify(event) + "\n";
-    observeAppend(this.path, () => appendFileSync(this.path, line));
-    this.notify(event);
+    const event: SessionEvent = { seq: this.seq, time: new Date().toISOString(), type, ...fields };
+    this.persist([event]);
     return event;
+  }
+
+  /** A resumed request can introduce thousands of blocks. Avoid opening the file once per block. */
+  appendBlocks(blocks: ReadonlyMap<string, unknown>): void {
+    let batch: SessionEvent[] = [];
+    for (const [id, value] of blocks) {
+      batch.push({ seq: this.seq + batch.length, time: new Date().toISOString(), type: "block", id, value });
+      if (batch.length === 256) {
+        this.persist(batch);
+        batch = [];
+      }
+    }
+    if (batch.length) this.persist(batch);
+  }
+
+  private persist(events: SessionEvent[]): void {
+    const lines = events.map(event => JSON.stringify(event) + "\n").join("");
+    observeAppend(this.path, () => appendFileSync(this.path, lines));
+    this.seq += events.length;
+    this.unheard.push(...events);
+    this.notify();
   }
 
   private readonly watchers = new Set<(event: SessionEvent) => void>();
@@ -63,8 +82,7 @@ export class SessionRecord {
    * A watcher that throws does not keep the others from hearing; the first
    * error is thrown once every event has been heard.
    */
-  private notify(event: SessionEvent): void {
-    this.unheard.push(event);
+  private notify(): void {
     if (this.notifying) return;
     this.notifying = true;
     let failure: { error: unknown } | undefined;

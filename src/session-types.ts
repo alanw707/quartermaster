@@ -60,4 +60,7 @@ export type RequestTokens = { sent: number; input: number; cached: number; writt
 export type RequestCall = { name: string; arguments: unknown };
 
 /** What writes to a session record: `SessionRecord` in record.ts, for a module the record itself imports. */
-export type RecordAppender = { append(type: string, fields?: Record<string, unknown>): SessionEvent };
+export type RecordAppender = {
+  append(type: string, fields?: Record<string, unknown>): SessionEvent;
+  appendBlocks?(blocks: ReadonlyMap<string, unknown>): void;
+};

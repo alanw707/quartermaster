@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appendToIdleRecord, newSessionId, readEvents, readRecord, SessionRecord, type SessionEvent } from "../src/record.ts";
+import { RequestLog, rebuildRequest } from "../src/requests.ts";
 
 let home: string;
 const saved = process.env.QM_HOME;
@@ -14,6 +15,27 @@ afterAll(() => {
   if (saved === undefined) delete process.env.QM_HOME;
   else process.env.QM_HOME = saved;
   rmSync(home, { recursive: true, force: true });
+});
+
+test("a fresh request writes its blocks together before notifying watchers in file order", () => {
+  const record = new SessionRecord(newSessionId());
+  const heard: number[] = [];
+  let persisted = 0;
+  record.watch(event => {
+    heard.push(event.seq);
+    if (event.seq === 0) {
+      persisted = readEvents(record.path).length;
+      record.append("nested");
+    }
+  });
+  const bytes = new TextEncoder().encode(JSON.stringify({ messages: Array.from({ length: 600 }, (_, i) => ({ role: "user", content: `message ${i}` })) }));
+  new RequestLog(record).write({ method: "POST", url: "https://example.test", headers: {}, bytes });
+  const events = readEvents(record.path);
+  expect(persisted).toBeGreaterThan(1);
+  expect(heard).toEqual(Array.from({ length: 602 }, (_, i) => i));
+  expect(heard).toEqual(events.map(e => e.seq));
+  const rebuilt = rebuildRequest(events, 1);
+  expect(rebuilt.ok && rebuilt.bytes).toEqual(bytes);
 });
 
 test("an event a watcher appends is heard by every watcher after the event that caused it, in file order", () => {

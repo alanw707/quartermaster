@@ -120,3 +120,18 @@ test("each tasks call's card says how far along the list is and what is being wo
   await cards().nth(1).locator(".task").first().waitFor({ state: "attached" });
   expect(await itemsOf(1)).toEqual(["done Find the widget", "done Rename it", "done Run the tests"]);
 });
+
+test("a running turn shows only the current plan after a progress update", async () => {
+  fake.script(
+    { chunks: [], toolUse: { id: "first", name: "tasks", input: { items: PLAN } } },
+    { chunks: ["Renamed it."], toolUse: { id: "second", name: "tasks", input: { items: [...ALL_DONE.slice(0, 2), { content: "Run the tests", status: "in_progress" }] } } },
+    { chunks: ["Testing now.", " Done."], holdLast: true },
+  );
+  await openLive();
+  await composer().fill("rename the widget");
+  await composer().press("Enter");
+  await page.locator("#live .turn.running").getByText("Testing now.").waitFor();
+  expect(await cards().locator("summary .does").allTextContents()).toEqual(["2 of 3 done · Run the tests"]);
+  fake.release();
+  await page.locator("#live").getByText("Testing now. Done.").waitFor();
+});
