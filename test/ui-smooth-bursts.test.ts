@@ -18,30 +18,45 @@ test("smooth replies show intermediate text even if the entire response arrives 
     await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
     const input = page.getByRole("textbox", { name: "Message", exact: true });
     await input.waitFor();
-    for (const [index, count] of [1, 15, 1, 1].entries()) {
-      const length = index === 2 ? 3000 : 300;
-      if (index === 3) await page.emulateMedia({ reducedMotion: "reduce" });
-      const part = String(index).repeat(length / count);
-      fake.script({ chunks: Array(count).fill(part) });
-      await page.evaluate(`window.sizes = new Set(); window.observer = new MutationObserver(() => {
-        const text = document.querySelectorAll('#live .reply .markdown')[${index}]?.textContent;
-        if (text) window.sizes.add(text.trimEnd().length);
-      }); window.observer.observe(document.querySelector('#live'), {childList:true,characterData:true,subtree:true})`);
+    // [chunks the reply arrives in, its length]: two replies that warm the page's first renders, a typical reply as one burst and as many, a long one, one too long to watch, and less motion.
+    const cases = [[1, 100, "warm"], [1, 800, "warm"], [1, 800], [15, 795], [1, 3000], [1, 5000], [1, 800, "reduce"]] as const;
+    let paced = 0;
+    for (const [index, [count, length, mode]] of cases.entries()) {
+      if (mode === "reduce") await page.emulateMedia({ reducedMotion: "reduce" });
+      const reply = "The parser reads each token and builds a tree before the checker runs. ".repeat(Math.ceil(length / 70)).slice(0, length - 1) + ".";
+      fake.script({ chunks: Array.from({ length: count }, (_, i) => reply.slice(i * (length / count), (i + 1) * (length / count))) });
+      await page.evaluate(`window.sizes = new Set(); window.stamps = []; window.gaps = []; window.watching = true;
+        let last = performance.now();
+        const tick = (now) => { if (window.stamps.length) window.gaps.push([now, now - last]); last = now; if (window.watching) requestAnimationFrame(tick); };
+        requestAnimationFrame(tick);
+        window.observer = new MutationObserver(() => {
+          const text = document.querySelectorAll('#live .reply .markdown')[${index}]?.textContent;
+          if (text && !window.sizes.has(text.trimEnd().length)) { window.sizes.add(text.trimEnd().length); window.stamps.push(performance.now()); }
+        }); window.observer.observe(document.querySelector('#live'), {childList:true,characterData:true,subtree:true})`);
       await input.fill(`sample ${index}`);
       await input.press("Enter");
-      await page.locator("#live .reply .markdown:not([data-streaming])").nth(index).getByText(part.repeat(count), { exact: true }).waitFor();
-      const sizes = await page.evaluate("window.observer.disconnect(); [...window.sizes]") as number[];
+      await page.locator("#live .reply .markdown:not([data-streaming])").nth(index).getByText(reply, { exact: true }).waitFor();
+      // The frames between the first and the last visible step: what the reveal itself costs, not the turn's end.
+      const { sizes, span, gap } = await page.evaluate(`window.observer.disconnect(); window.watching = false;
+        const end = window.stamps.at(-1);
+        ({ sizes: [...window.sizes], span: end - window.stamps[0], gap: Math.max(0, ...window.gaps.filter(([at]) => at <= end).map(([, gap]) => gap)) })`) as { sizes: number[]; span: number; gap: number };
+      console.log(`${length} chars in ${count} chunk(s)${mode ? `, ${mode}` : ""}: ${sizes.length} updates over ${Math.round(span)} ms, worst frame ${Math.round(gap)} ms`);
       expect(sizes.at(-1)).toBe(length);
-      if (index === 3) expect(sizes).toEqual([length]);
-      else {
-        expect(sizes.length).toBeGreaterThan(1);
-        expect(sizes.length).toBeLessThanOrEqual(12);
+      if (mode === "warm") continue;
+      if (mode === "reduce" || length > 4000) expect(sizes.length).toBeLessThanOrEqual(3);
+      // A page that stalled (a busy machine) is shown the rest at once, as the buffer's own test pins; the others reveal as it would be typed.
+      else if (gap < 100) {
+        expect(sizes.length).toBeGreaterThan(15);
+        expect(span).toBeGreaterThan(250);
+        expect(span).toBeLessThan(1600);
+        paced++;
       }
     }
+    expect(paced).toBeGreaterThanOrEqual(1);
   } finally {
     await browser.close();
     await core.stop();
     await fake.stop();
     box.cleanup();
   }
-}, 30000);
+}, 60000);

@@ -51,14 +51,13 @@ test("an open code fence is drawn as code while it streams", () => {
   expect(settledMarkdown(text)).toBe(text);
 });
 
-test("smooth reveal paces bursts without splitting graphemes or delaying large pastes", () => {
-  expect(revealLength("Hello world")).toBe(2);
-  expect(revealLength("a👩🏽‍💻b")).toBe("a👩🏽‍💻".length);
-  expect(revealLength("ab\u0301c")).toBe(3);
-  expect(revealLength("x".repeat(3000))).toBe(128);
-  const burst = "- **Status**: ready for review.\n".repeat(3);
-  expect(revealLength(burst)).toBe(Math.ceil(burst.length / 6));
-  expect(revealLength(burst, 1)).toBe(burst.length);
+test("smooth reveal shows a fixed number of characters a frame without splitting graphemes", () => {
+  expect(revealLength("Hello world")).toBe(11);
+  expect(revealLength("x".repeat(3000))).toBe(20);
+  expect(revealLength("x".repeat(3000), 50)).toBe(50);
+  expect(revealLength("a👩🏽‍💻b", 2)).toBe("a👩🏽‍💻".length);
+  expect(revealLength("ab\u0301c", 2)).toBe(3);
+  expect(revealLength("ab", 1)).toBe(1);
 });
 
 test("a partial closing fence never adds a temporary line to streaming code", () => {
