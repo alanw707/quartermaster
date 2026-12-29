@@ -35,7 +35,7 @@ import { memo } from "../memo.ts";
  * `callId`: a tool call's id, by which a turn that changed files is found (milestone nine's "Not verified" mark).
  */
 export type Role = "developer" | "reply" | "work" | "keep" | "apart";
-export type Row = { key: string | number; role: Role; ends?: boolean; tool?: boolean; failed?: boolean; thought?: boolean; pending?: string; time?: number; toolName?: string; subject?: string; silent?: boolean; note?: boolean; steer?: boolean; callId?: string; jobActivity?: boolean; quietPollFor?: string; node: ComponentChildren };
+export type Row = { key: string | number; role: Role; ends?: boolean; tool?: boolean; failed?: boolean; thought?: () => { ms?: number; text: string }; pending?: string; time?: number; toolName?: string; subject?: string; silent?: boolean; note?: boolean; steer?: boolean; callId?: string; jobActivity?: boolean; quietPollFor?: string; node: ComponentChildren };
 
 /** A run of reads, lists and searches as one Explored row (milestone six, spec section 5). */
 export const grouped = (rows: readonly Row[]): Row[] =>
@@ -104,6 +104,9 @@ export function groupTurns(rows: readonly Row[]): Turn[] {
   const turns: Turn[] = [];
   let current: Turn | undefined;
   for (const row of rows) {
+    // Retain the live ticker, but don't leave an empty step, count or timestamp after a brief thought.
+    const thought = row.thought?.();
+    if (thought && thought.ms !== undefined && thought.ms < LONG_THOUGHT_MS && !thought.text?.trim()) continue;
     if (row.role === "apart") {
       turns.push({ rows: [row], apart: true });
       current = undefined;
@@ -276,8 +279,13 @@ export function Thinking({ text, ms, since }: { text: string; ms?: number; since
     );
   }
   const label = ms !== undefined ? `Thought for ${elapsed(ms)}` : "Thought";
-  if (!text) return <div class="item thinking meta">{label}</div>;
+  if (!text?.trim()) return <div class="item thinking meta">{label}</div>;
   const about = thoughtLine(text);
+  const [first, ...rest] = text.trim().split("\n");
+  const heading = first!.trim().replace(/^#+\s+/, "").replace(/^(\*\*|__)(.+)\1$/, "$2");
+  // Only lift a complete heading. Keep long lines, code and rich Markdown intact.
+  const body = heading === about && !/[\[<>~]/.test(heading) ? rest.join("\n").trimStart() : text;
+  if (!body) return <div class="item thinking">{about}{(ms ?? 0) >= LONG_THOUGHT_MS && ` · ${label}`}</div>;
   return (
     <details class="item thinking">
       <summary>
@@ -285,7 +293,7 @@ export function Thinking({ text, ms, since }: { text: string; ms?: number; since
         {about && <span class="about" title={about}>{about}</span>}
         {(!about || (ms ?? 0) >= LONG_THOUGHT_MS) && <span class="thought-label">{label}</span>}
       </summary>
-      <Markdown text={text} />
+      <Markdown text={body} />
     </details>
   );
 }

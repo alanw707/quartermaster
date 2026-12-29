@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { commit, git } from "../../fixture-git.ts";
+import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
 /**
@@ -30,19 +31,6 @@ export const REVISIONS = {
 
 export type RevisionName = keyof typeof REVISIONS;
 
-const IDENTITY = "Quartermaster evals <evals@quartermaster.invalid> 1764547200 +0000";
-
-function git(cwd: string, args: string[], options: { input?: string | Buffer; env?: Record<string, string> } = {}): string {
-  const run = Bun.spawnSync(["git", "-C", cwd, ...args], {
-    stdin: options.input === undefined ? "ignore" : typeof options.input === "string" ? Buffer.from(options.input) : options.input,
-    stdout: "pipe",
-    stderr: "pipe",
-    env: { ...process.env, ...options.env },
-  });
-  if (run.exitCode !== 0) throw new Error(`git ${args.join(" ")} in ${cwd}: ${run.stderr.toString().trim() || `exit code ${run.exitCode}`}`);
-  return run.stdout.toString().trim();
-}
-
 /** A layer's files by their path in the repository, with LF line endings. */
 function layerFiles(dir: string): Map<string, Buffer> {
   const files = new Map<string, Buffer>();
@@ -60,21 +48,6 @@ function layerFiles(dir: string): Map<string, Buffer> {
   };
   walk(dir);
   return files;
-}
-
-/** Write a commit of these files, with this parent, through a temporary index; its hash. */
-function commit(repo: string, files: Map<string, Buffer>, message: string, parent?: string): string {
-  const index = join(repo, ".git", "make-repo.index");
-  rmSync(index, { force: true });
-  const env = { GIT_INDEX_FILE: index };
-  for (const [name, content] of [...files].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
-    const blob = git(repo, ["hash-object", "-w", "--no-filters", "--stdin"], { input: content });
-    git(repo, ["update-index", "--add", "--cacheinfo", `100644,${blob},${name}`], { env });
-  }
-  const tree = git(repo, ["write-tree"], { env });
-  rmSync(index, { force: true });
-  const text = `tree ${tree}\n${parent ? `parent ${parent}\n` : ""}author ${IDENTITY}\ncommitter ${IDENTITY}\n\n${message}\n`;
-  return git(repo, ["hash-object", "-t", "commit", "-w", "--stdin"], { input: text });
 }
 
 const hasCommit = (repo: string, hash: string) => Bun.spawnSync(["git", "-C", repo, "cat-file", "-e", `${hash}^{commit}`], { stdout: "ignore", stderr: "ignore" }).exitCode === 0;

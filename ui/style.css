@@ -1742,7 +1742,7 @@ button:is(.welcome-action,.changed-value):hover:not(:disabled) { color: var(--ac
 #new-session-form :is(input[type="text"],select,button), #settings :is(.change-value,.change-layer,.setting-editor button), .settings-search input { min-height: var(--control); box-sizing: border-box; }
 #new-session-form .field { margin-block: var(--s-4); }
 #new-session-form .start-row button { min-width: 7rem; }
-/* Provider, model and thinking on one line: they seldom change between sessions. */
+#work-place { overflow-wrap: anywhere; }
 .start-choices { display: flex; flex-wrap: wrap; align-items: end; gap: var(--s-2) var(--s-4); }
 #new-session-form .start-choices .field { display: grid; grid-template-columns: minmax(0, 1fr); max-width: 100%; justify-items: start; gap: var(--s-1); margin: 0; min-width: 0; }
 #new-session-form .start-choices :is(label, .field-name):not(.pill) { min-width: 0; font-size: var(--text-xs); color: var(--muted); }

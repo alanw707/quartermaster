@@ -131,6 +131,18 @@ test("a switch to another provider's model sends the next request there, on its 
   expect(checkRecord(readEvents(s.record.path))).toEqual([]);
 }, 30_000);
 
+test.each([true, false])("Copilot Sonnet 5.5 suggestions use between-tools thinking without a retry (adaptive: %p)", async adaptive => {
+  const { askSuggestion, suggestionIn } = await import("../src/suggest.ts");
+  const id = "claude-sonnet-5.5";
+  copilot.models.push({ id, contextWindow: 328000, maxPrompt: 200000, maxOutput: 128000,
+    endpoints: ["/v1/messages"], supports: { adaptive_thinking: adaptive, reasoning_effort: ["low", "medium", "high"] } });
+  copilot.chat.script({ chunks: ["Run the tests"] });
+  const reply = await askSuggestion(await connect("copilot", id), "Suggest a next step", new AbortController().signal);
+  expect(copilot.chat.requests).toHaveLength(1);
+  expect(copilot.chat.requests[0]!.json.thinking).toEqual({ type: "between_tools" });
+  expect(suggestionIn(reply)).toBe("Run the tests");
+});
+
 test("a Copilot long-context switch sends the catalog tier header through Pi", async () => {
   const { s } = await session();
   copilot.models.push({ id: "claude-sonnet-5.5", contextWindow: 328_000, maxPrompt: 200_000, maxOutput: 128_000, endpoints: ["/v1/messages"] });

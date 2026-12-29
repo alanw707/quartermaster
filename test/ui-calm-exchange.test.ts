@@ -185,6 +185,7 @@ test("reading sideways and selecting backwards in streamed code survives the fin
   expect((await post(`/api/sessions/${id}/messages`, { text: "show code" })).status).toBe(202);
   const pre = page.locator("#live .reply pre");
   await pre.waitFor();
+  expect(await page.locator("#live div.thinking").innerText()).toBe("Inspect files");
   const read = () => pre.evaluate((node: any) => {
     const selection = node.ownerDocument.getSelection();
     return [node.scrollLeft, selection.toString(), selection.getRangeAt(0).endContainer === selection.anchorNode];
@@ -358,7 +359,7 @@ test("Chat nests only quiet polls under the shell activity and keeps failures an
   await inspect(live);
   // After the session ends, the same Chat is rendered from the record alone.
   expect((await post(`/api/sessions/${id}/end`)).ok).toBe(true);
-  await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
+  await page.locator(`#sidebar .ended[data-session="${id}"]`).getByRole("link").click();
   const recorded = page.locator("#exchange");
   await recorded.getByText("The job finished.").waitFor({ timeout: 8000 });
   await inspect(recorded);

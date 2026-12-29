@@ -23,26 +23,49 @@ export class StreamBuffer {
 
   constructor(readonly target: Signal<string>, private readonly pace: () => boolean = () => false) {}
 
+  private framesLeft = 0;
+  private ending?: { streaming: Signal<boolean>; timer: ReturnType<typeof setTimeout> };
+
   /** Text that waits for the next frame. */
   push(text: string): void {
     if (!text) return;
     this.pending += text;
+    this.framesLeft = 3;
     this.frame ??= nextFrame(this.draw);
   }
 
-  /** Everything that waits, published now (the stream ended, or something else follows it). */
+  /** A completed burst can outlive the transport, but never hold up the next turn. */
+  finish(streaming: Signal<boolean>): void {
+    if (this.pending.length >= 32 && this.pace()) {
+      this.framesLeft = 8;
+      this.ending = { streaming, timer: setTimeout(() => this.flush(), 180) };
+    } else {
+      this.flush();
+      streaming.value = false;
+    }
+  }
+
+  /** Publish all remaining text immediately. */
   flush(): void {
     if (this.frame !== undefined) cancelFrame(this.frame);
     this.frame = undefined;
     if (this.pending) this.target.value += this.pending;
     this.pending = "";
+    if (this.ending) {
+      clearTimeout(this.ending.timer);
+      this.ending.streaming.value = false;
+      this.ending = undefined;
+    }
   }
 
   private draw = (): void => {
     this.frame = undefined;
     if (!this.pending) return;
     if (!this.pace()) return this.flush();
-    const n = revealLength(this.pending);
+    // Don't keep re-parsing a long Markdown block to animate a backlog.
+    if (this.pending.length >= 64 && this.target.peek().length >= 512) return this.flush();
+    const n = revealLength(this.pending, this.framesLeft--);
+    if (n === this.pending.length) return this.flush();
     this.target.value += this.pending.slice(0, n);
     this.pending = this.pending.slice(n);
     if (this.pending) this.frame = nextFrame(this.draw);

@@ -55,9 +55,10 @@ test("smooth reveal paces bursts without splitting graphemes or delaying large p
   expect(revealLength("Hello world")).toBe(2);
   expect(revealLength("a👩🏽‍💻b")).toBe("a👩🏽‍💻".length);
   expect(revealLength("ab\u0301c")).toBe(3);
-  expect(revealLength("x".repeat(3000))).toBe(3000);
+  expect(revealLength("x".repeat(3000))).toBe(128);
   const burst = "- **Status**: ready for review.\n".repeat(3);
-  expect(revealLength(burst)).toBe(burst.length);
+  expect(revealLength(burst)).toBe(Math.ceil(burst.length / 6));
+  expect(revealLength(burst, 1)).toBe(burst.length);
 });
 
 test("a partial closing fence never adds a temporary line to streaming code", () => {

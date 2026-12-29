@@ -527,7 +527,7 @@ function WorkingLine({ session }: { session: LiveSession }) {
 
 const itemOf = (entry: LiveEntry | undefined): any => entry?.kind === "exchange" ? entry.item : undefined;
 
-/** What a live entry is to its turn (turns.tsx): a recorded item as the record says, the rest by kind; timed as it arrived. */
+/** Recorded entries keep their timestamps; live ones use arrival time. */
 function rowOf(entry: LiveEntry, node: preact.ComponentChildren): Row {
   const key = keyOf(entry);
   const arrived = addedAt.get(entry);
@@ -542,7 +542,7 @@ function rowOf(entry: LiveEntry, node: preact.ComponentChildren): Row {
     case "tool":
       return { key, role: "work", ...callRow(entry), callId: entry.toolCallId, node, ...time };
     case "thinking":
-      return { key, role: "work", thought: true, node, ...time };
+      return { key, role: "work", thought: () => ({ ms: entry.ms.value, text: entry.text.peek() }), node, ...time };
     case "line":
       // The session's end stands between turns, as the record's does; the turn's usage line closes it; a warning or failure stays shown.
       if (entry.cls.includes("ended")) return { key, role: "apart", node, ...time };

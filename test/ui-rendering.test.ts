@@ -179,8 +179,8 @@ test("a finished turn's line counts the calls that failed, not a search that fou
 test("a finished turn folds its work into one 'Worked for' line between the message and the last reply; thinking shows timed (ADR-0017)", async () => {
   writeFileSync(join(box.work, "notes.txt"), "first\nsecond\n");
   fake.script(
-    { thinking: ["The notes are ", "in notes.txt."], chunks: ["Reading."], toolUse: { id: "toolu_r1", name: "read", input: { path: "notes.txt" } } },
-    { chunks: ["Read them."] },
+    { thinking: ["**Locate notes**\n\nThe notes are ", "in notes.txt."], chunks: ["Reading."], toolUse: { id: "toolu_r1", name: "read", input: { path: "notes.txt" } } },
+    { thinking: [""], chunks: ["Read them."] },
   );
   const id = await session("read the notes\n");
   await openPast(id);
@@ -215,9 +215,7 @@ test("a finished turn folds its work into one 'Worked for' line between the mess
   expect(await card.isVisible()).toBe(true);
   expect(await card.locator(".subject").textContent()).toBe("notes.txt");
   const thinking = worked.locator("details.thinking");
-  // Its line says what it was about: the summary's first line.
-  expect(await thinking.locator("summary").textContent()).toBe("The notes are in notes.txt.");
-  // The thinking opens to its summary.
+  expect(await thinking.locator("summary").textContent()).toBe("Locate notes");
   const thought = thinking.locator(".markdown");
   expect(await thought.isVisible()).toBe(false);
   await thinking.locator("summary").click();
