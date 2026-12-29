@@ -78,14 +78,19 @@ export function settledMarkdown(text: string): string {
   return kept.join("\n");
 }
 
+/** Characters shown a frame: about 1,200 a second, a pace that reads as streaming. */
+export const REVEAL_MIN = 20;
+/** A backlog is shown within this many frames (about a second), however long. */
+export const REVEAL_FRAMES = 60;
+/** Replies longer than this are shown whole: re-drawing them each frame costs more than it shows. */
+export const REVEAL_LIMIT = 4000;
+
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
-/** Pace small deltas and catch up quickly on bursts. Never split a visible character. */
-export function revealLength(text: string, frames = 6): number {
-  if (text.length <= 2 || frames <= 1) return text.length;
-  // Keep previews cheap even when a whole document arrives at once.
-  const target = Math.min(128, Math.max(2, Math.ceil(text.length / frames)));
-  const last = graphemes.segment(text).containing(target - 1)!;
+/** How much of `text` to show this frame, `perFrame` characters, never splitting a visible character. */
+export function revealLength(text: string, perFrame = REVEAL_MIN): number {
+  if (text.length <= perFrame) return text.length;
+  const last = graphemes.segment(text).containing(perFrame - 1)!;
   return last.index + last.segment.length;
 }
 
