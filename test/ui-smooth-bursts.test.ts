@@ -53,6 +53,22 @@ test("smooth replies show intermediate text even if the entire response arrives 
       }
     }
     expect(paced).toBeGreaterThanOrEqual(1);
+
+    // Thinking is streamed text too: its summary types out, and then its row settles to the collapsed "Thought for" line.
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    const thought = "Checking the parser first. " + "It reads each token and builds a tree before the checker runs. ".repeat(6);
+    fake.script({ thinking: [thought], chunks: ["Done."] });
+    await page.evaluate(`window.thoughts = new Set(); window.watchThought = new MutationObserver(() => {
+      const all = document.querySelectorAll('#live .item.thinking'); const text = all[all.length - 1]?.textContent;
+      if (text) window.thoughts.add(text.length);
+    }); window.watchThought.observe(document.querySelector('#live'), {childList:true,characterData:true,subtree:true})`);
+    await input.fill("think about it");
+    await input.press("Enter");
+    await page.locator("#live .reply .markdown", { hasText: "Done." }).last().waitFor();
+    await page.locator("#live details.item.thinking").last().waitFor({ state: "attached" });
+    const steps = await page.evaluate("window.watchThought.disconnect(); window.thoughts.size") as number;
+    console.log(`${thought.length} characters of thinking: ${steps} visible steps`);
+    expect(steps).toBeGreaterThan(5);
   } finally {
     await browser.close();
     await core.stop();

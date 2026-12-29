@@ -10,10 +10,17 @@ import { REVEAL_FRAMES, REVEAL_LIMIT, REVEAL_MIN, revealLength } from "./streami
  * without it all that waited is published at the next frame.
  */
 
-/** A frame this long after the one before means the page is busy (the repo's own frame budget): stop animating and show the rest. */
+/** A frame this long after the one before is a late one (the repo's own frame budget). */
 const JANK_MS = 100;
-/** The first frames of a reveal mount the reply, which is slow once and no sign of a busy page. */
-const MOUNT_FRAMES = 2;
+/** One late frame is a card mounting or a layout; this many in a row is a busy page: stop animating and show the rest. */
+const JANK_FRAMES = 3;
+/** However it goes, a finished reply is whole by then. */
+const BACKSTOP_MS = 5000;
+/** Whether streamed text is animated: smooth mode (the desktop app's), a page being looked at, and no wish for less motion. */
+const page = globalThis as { document?: { documentElement: { hasAttribute(name: string): boolean }; hidden: boolean }; matchMedia?: (query: string) => { matches: boolean } };
+export const smooth = (): boolean =>
+  !!page.document?.documentElement.hasAttribute("data-smooth") && !page.document.hidden && !page.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+
 /** The page's frames, absent outside a page (a test). */
 const frames = globalThis as { requestAnimationFrame?: (draw: () => void) => number; cancelAnimationFrame?: (frame: number) => void };
 
@@ -29,7 +36,7 @@ export class StreamBuffer {
   /** Characters revealed a frame, set as text arrives so a backlog is shown within `REVEAL_FRAMES` frames. */
   private rate = REVEAL_MIN;
   private lastFrame: number | undefined;
-  private drawn = 0;
+  private late = 0;
   private ending?: { streaming: Signal<boolean>; timer: ReturnType<typeof setTimeout> };
 
   constructor(readonly target: Signal<string>, private readonly pace: () => boolean = () => false) {}
@@ -41,20 +48,20 @@ export class StreamBuffer {
     this.rate = Math.max(REVEAL_MIN, Math.ceil(this.pending.length / REVEAL_FRAMES));
     if (this.frame === undefined) {
       this.lastFrame = undefined;
-      this.drawn = 0;
+      this.late = 0;
     }
     this.frame ??= nextFrame(this.draw);
   }
 
-  /** The stream ended: what waits is still revealed, but within about a second and never past the next turn. */
+  /** The stream ended: what waits is still revealed, frame by frame, and then the reply stops streaming. */
   finish(streaming: Signal<boolean>): void {
     if (!this.pending || !this.pace()) {
       this.flush();
       streaming.value = false;
       return;
     }
-    // A timer as well as frames: a page nobody looks at draws none.
-    this.ending = { streaming, timer: setTimeout(() => this.flush(), Math.min(1500, (Math.ceil(this.pending.length / this.rate) + 4) * 17)) };
+    // Frames end it; the timer is for a page that draws none.
+    this.ending = { streaming, timer: setTimeout(() => this.flush(), BACKSTOP_MS) };
   }
 
   /** Publish all remaining text immediately. */
@@ -74,10 +81,10 @@ export class StreamBuffer {
     this.frame = undefined;
     if (!this.pending) return;
     const now = performance.now();
-    const late = this.drawn++ >= MOUNT_FRAMES && this.lastFrame !== undefined && now - this.lastFrame > JANK_MS;
+    this.late = this.lastFrame !== undefined && now - this.lastFrame > JANK_MS ? this.late + 1 : 0;
     this.lastFrame = now;
     // Long replies are read, not watched: they are not animated.
-    if (!this.pace() || late || this.target.peek().length + this.pending.length > REVEAL_LIMIT) return this.flush();
+    if (!this.pace() || this.late >= JANK_FRAMES || this.target.peek().length + this.pending.length > REVEAL_LIMIT) return this.flush();
     const n = revealLength(this.pending, this.rate);
     if (n >= this.pending.length) return this.flush();
     this.target.value += this.pending.slice(0, n);
