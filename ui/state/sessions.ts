@@ -1,5 +1,5 @@
 import { revealLength } from "./streaming-markdown.ts";
-import { cancelFrame, nextFrame, StreamBuffer } from "./stream-buffer.ts";
+import { cancelFrame, nextFrame, smooth, StreamBuffer } from "./stream-buffer.ts";
 import { reduceLiveEvent, type LiveEffect, type LiveState, type ModelChoice, type WorkerView } from "./live-events.ts";
 export type { ContextWindow, ModelChoice, WorkerView } from "./live-events.ts";
 import type { SessionDetail } from "../../src/serve/sessions-api.ts";
@@ -363,14 +363,9 @@ export class LiveSession {
     this.add({ kind: "line", cls, text });
   }
 
-  private smooth(): boolean {
-    return typeof document !== "undefined" && document.documentElement.hasAttribute("data-smooth")
-      && !document.hidden && !matchMedia("(prefers-reduced-motion: reduce)").matches;
-  }
-
   /** A reply begins with `text` drawn at once; `rest` follows a frame at a time. */
   private streamReply(text: string, rest = ""): void {
-    this.reply = new StreamBuffer(signal(text), () => this.smooth());
+    this.reply = new StreamBuffer(signal(text), smooth);
     this.replyStreaming = signal(true);
     this.add({ kind: "reply", text: this.reply.target, streaming: this.replyStreaming, goalReview: this.run.value?.status === "running" && this.run.value.review });
     this.reply.push(rest);
@@ -586,20 +581,23 @@ export class LiveSession {
       case "thinking_start":
         this.flushThinking();
         this.thinking = { kind: "thinking", text: signal(""), ms: signal(undefined), since: Date.now() };
-        this.thinkingText = new StreamBuffer(this.thinking.text);
+        this.thinkingText = new StreamBuffer(this.thinking.text, smooth);
         return this.add(this.thinking);
       case "thinking_delta":
         this.thinkingText?.push(event.text);
         return;
-      case "thinking_end":
-        this.flushThinking();
-        if (this.thinking) this.thinking.ms.value = event.ms;
-        this.thinking = undefined;
-        this.thinkingText = undefined;
+      case "thinking_end": {
+        // Its summary types out, then the row settles.
+        const { thinking, thinkingText } = this;
+        const typing = signal(true);
+        typing.subscribe((on) => { if (!on && thinking) thinking.ms.value = event.ms; });
+        if (thinkingText) thinkingText.finish(typing); else typing.value = false;
+        this.thinking = this.thinkingText = undefined;
         return;
+      }
       case "text_delta":
         if (!this.reply) {
-          const n = this.smooth() ? revealLength(event.text) : event.text.length;
+          const n = smooth() ? revealLength(event.text) : event.text.length;
           this.streamReply(event.text.slice(0, n), event.text.slice(n));
         } else {
           this.reply.push(event.text);
