@@ -88,8 +88,10 @@ if (import.meta.main) {
       throw new Error("All tests affected. Use bun run test when a full run is intended.");
     // Files run side by side, as `bun run test` and each CI shard run them.
     const parallel = `--parallel=${process.env.CI ? 3 : 6}`;
+    // Bun on Windows inherits the startup environment for Git, so isolate fixtures before test preload.
+    const env = { ...process.env, GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL ?? (process.platform === "win32" ? "NUL" : "/dev/null") };
     const child = Bun.spawn([process.execPath, "test", "--timeout", "30000", parallel, ...selected.map(t => "./" + t)],
-      { stdout: "inherit", stderr: "inherit", stdin: "inherit" });
+      { env, stdout: "inherit", stderr: "inherit", stdin: "inherit" });
     process.exitCode = await child.exited;
   }
 }

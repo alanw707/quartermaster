@@ -81,11 +81,10 @@ export function settledMarkdown(text: string): string {
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 /** Pace small deltas and catch up quickly on bursts. Never split a visible character. */
-export function revealLength(text: string): number {
-  // Re-parsing a streaming Markdown block on every animation frame can cost
-  // more than the frame budget. Publish a queued line-sized burst in one go.
-  if (text.length <= 2 || text.length >= 64) return text.length;
-  const target = Math.max(2, Math.ceil(text.length / 6));
+export function revealLength(text: string, frames = 6): number {
+  if (text.length <= 2 || frames <= 1) return text.length;
+  // Keep previews cheap even when a whole document arrives at once.
+  const target = Math.min(128, Math.max(2, Math.ceil(text.length / frames)));
   const last = graphemes.segment(text).containing(target - 1)!;
   return last.index + last.segment.length;
 }

@@ -3,19 +3,7 @@ import { cancelFrame, nextFrame, StreamBuffer } from "./stream-buffer.ts";
 import { reduceLiveEvent, type LiveEffect, type LiveState, type ModelChoice, type WorkerView } from "./live-events.ts";
 export type { ContextWindow, ModelChoice, WorkerView } from "./live-events.ts";
 import type { SessionDetail } from "../../src/serve/sessions-api.ts";
-/**
- * The open sessions and their event streams: the page's one place for a
- * running session's state. A session is opened by id (its record fetched, and
- * its stream followed while this core runs it) and stays open, its stream
- * connected, until it is closed; views only render what is here and call its
- * actions. Several can be open at once (`openSessions`): they are the page's
- * tabs, and a tab not shown keeps its stream, so switching back to it shows
- * what arrived meanwhile.
- *
- * The stream's events become entries in the order they arrive: reply text as
- * it streams, tool calls and their results, permission prompts and decisions,
- * the usage lines, warnings and failure lines in the command line's words.
- */
+/** Each open tab keeps its own session and event stream, even when hidden. */
 import { answerableDecisionKey, goalRequest, quickGoal } from "../../src/studio.ts";
 import { pickLabel, pickWords, type PlanPick } from "../../src/plan-draft.ts";
 import type { LiveWireEvent } from "../../src/serve/live-api.ts";
@@ -96,12 +84,7 @@ function decodeLiveEvent(value: unknown): LiveWireEvent {
   return value as LiveWireEvent;
 }
 
-/**
- * The detail fetch and the opening stream snapshot usually contain the same
- * recorded exchange. Reuse its identical prefix so the view keeps the keys
- * of already mounted turns. A changed, removed or live-only row ends reuse.
- * Both sources are decoded JSON, never component or provider objects.
- */
+/** Reuse identical recorded rows so mounted turns keep their keys. */
 function reconcileExchange(previous: LiveEntry[], items: readonly unknown[]): LiveEntry[] {
   let common = 0;
   while (common < previous.length && common < items.length) {
@@ -326,6 +309,7 @@ export class LiveSession {
 
   close(): void {
     this.stop.abort();
+    this.awaitingSnapshot.value = false;
     if (this.progressFrame !== undefined) cancelFrame(this.progressFrame);
     clearTimeout(this.recoveryTimer);
     clearTimeout(this.verdictTimer);
@@ -349,6 +333,14 @@ export class LiveSession {
 
   private say(error: unknown): void {
     this.problem.value = messageOf(error);
+  }
+
+  private openingSend?: LiveEntry;
+  private showSent(mine: LiveEntry): void {
+    this.endReply();
+    if (this.awaitingSnapshot.peek()) this.openingSend = mine;
+    this.add(mine);
+    this.sent.value++;
   }
 
   private add(entry: LiveEntry): void {
@@ -389,10 +381,8 @@ export class LiveSession {
     this.thinkingText?.flush();
   }
 
-  /** The reply streaming now, if any, has ended: it is drawn whole. */
   private endReply(): void {
-    this.reply?.flush();
-    if (this.replyStreaming) this.replyStreaming.value = false;
+    if (this.replyStreaming) this.reply?.finish(this.replyStreaming);
     this.reply = undefined;
     this.replyStreaming = undefined;
   }
@@ -569,7 +559,8 @@ export class LiveSession {
     switch (event.type) {
       case "stream_opened": {
         this.awaitingSnapshot.value = false;
-        // The exchange so far, as the stream opened: nothing said since the session was fetched is missed.
+        const mine = this.openingSend;
+        this.openingSend = undefined;
         this.waiting.clear();
         this.asking.value = false;
         this.budgetWaiting.value = false;
@@ -578,12 +569,16 @@ export class LiveSession {
           ? items.findLastIndex(item => item.kind === "warning" && item.warning === "budget_reached") : -1;
         this.thinking = undefined;
         this.thinkingText = undefined;
-        this.setEntries(reconcileExchange(this.entries.peek(), held < 0 ? items : items.filter((_, i) => i !== held)));
-        // A reply streaming as the page opened, not yet recorded: its next pieces add to it.
+        const previous = this.entries.peek();
+        const snapshot = held < 0 ? items : items.filter((_, i) => i !== held);
+        const next = reconcileExchange(previous, snapshot);
+        // An idle snapshot may predate just the local send. Keep it without replaying it.
+        if (mine && !event.session.busy && previous.at(-1) === mine && next.length + 1 === previous.length &&
+            next.every((entry, i) => entry === previous[i])) this.busy.value = true;
+        else this.setEntries(next);
         if (event.replying && !this.refreshing.peek()) this.streamReply(event.replying);
-        // A prompt asked before this page opened is still waiting for its answer.
+        // Restore outstanding prompts.
         if (event.session.permission) this.ask(event.session.permission);
-        // So is a budget's question (milestone twelve, ticket 03).
         if (event.session.budget) this.askBudget(event.session.budget);
         this.loadVerdict(0);
         return;
@@ -768,13 +763,18 @@ export class LiveSession {
     if (!text) return;
     const goal = this.start?.chatOnly ? undefined : goalRequest(text);
     if (goal !== undefined) {
+      if (!goal || goal.length > 12000) {
+        this.problem.value = "Enter a goal of 1–12,000 characters after the prefix.";
+        return;
+      }
+      // The goal role arrives with the first stream snapshot.
+      if (!this.modelChoice.peek() && this.awaitingSnapshot.peek()) {
+        await this.waitWhile(this.awaitingSnapshot);
+        if (!this.modelChoice.peek() || this.stop.signal.aborted || this.draft.peek().trim() !== text) return;
+      }
       const current = this.run.peek();
       if (this.busy.peek() || (current && !["stopped", "complete"].includes(current.status))) {
         this.problem.value = "Finish or stop the current run first. To add work to it, remove the goal prefix and steer instead.";
-        return;
-      }
-      if (!goal || goal.length > 12000) {
-        this.problem.value = "Enter a goal of 1–12,000 characters after the prefix.";
         return;
       }
       const original = this.takeDraft();
@@ -834,7 +834,7 @@ export class LiveSession {
     } catch (error) {
       // The turn stopped taking messages as it ended: the text goes as a message once it has.
       if (messageOf(error).startsWith("no turn is running")) {
-        if (this.busy.value) await this.turnOver();
+        if (this.busy.value) await this.waitWhile(this.busy);
         return this.send(original, images);
       }
       if (images.length) this.draftImages.value = images;
@@ -843,10 +843,10 @@ export class LiveSession {
     }
   }
 
-  /** Resolves once no turn runs (`turn_ended` has come). */
-  private turnOver(): Promise<void> {
+
+  private waitWhile(flag: Signal<boolean>): Promise<void> {
     return new Promise((resolve) => {
-      const stop = this.busy.subscribe((busy) => {
+      const stop = flag.subscribe((busy) => {
         if (busy) return;
         queueMicrotask(() => stop());
         resolve();
@@ -881,9 +881,7 @@ export class LiveSession {
       this.problem.value = undefined;
       if (command.startsTurn) this.busy.value = true;
       if (mine) {
-        this.endReply();
-        this.add(mine);
-        this.sent.value++;
+        this.showSent(mine);
       }
     });
     try {
@@ -911,9 +909,7 @@ export class LiveSession {
       this.pick.value = undefined;
       this.problem.value = undefined;
       this.busy.value = true;
-      this.endReply();
-      this.add(mine);
-      this.sent.value++;
+      this.showSent(mine);
     });
     try {
       await post(`${this.base}/plan`, { ...pick, request: text });
@@ -947,9 +943,7 @@ export class LiveSession {
       this.draftImages.value = [];
       this.problem.value = undefined;
       this.busy.value = true;
-      this.endReply();
-      this.add(mine);
-      this.sent.value++;
+      this.showSent(mine);
     });
     try {
       await post(`${this.base}/messages`, { text, answerGoal, ...(images.length ? { images } : {}) });

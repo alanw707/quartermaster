@@ -196,9 +196,7 @@ const WIRE_COMPAT: Partial<Record<Api, Model<Api>["compat"]>> = {
  */
 export function copilotModel(modelId: string, baseUrl: string, listed: CopilotModel): Model<Api> {
   const known = getModels("github-copilot").find((m) => m.id === modelId) as Model<Api> | undefined;
-  // The listing says which endpoints serve the model; Pi's table only guesses
-  // from the name, and lags behind (ticket 13). The table decides only when
-  // the listing names no endpoint.
+  // Prefer advertised endpoints to Pi's name-based defaults.
   const api = copilotWire(listed.endpoints) ?? known?.api ?? "openai-completions";
   const model: Model<Api> =
     known && known.api === api
@@ -235,9 +233,11 @@ export function copilotModel(modelId: string, baseUrl: string, listed: CopilotMo
   return { ...model, reasoning, input: images ? ["text", "image"] : ["text"], thinkingLevelMap, compat, baseUrl, headers: { ...COPILOT_HEADERS } };
 }
 
-// Pi uses budget thinking for Claude names it doesn't recognise. Adapt before
-// SDK serialization so capture and every retry see the same bytes.
+// Normalize before capture so retries send identical bytes.
 function adaptiveCopilotPayload(payload: any, effort?: string | null) {
+  if (payload.model === "claude-sonnet-5.5" && payload.thinking?.type === "disabled") {
+    payload.thinking = { type: "between_tools" };
+  }
   if (payload.thinking?.type !== "enabled") return payload;
   payload.thinking = { type: "adaptive", ...(payload.thinking.display ? { display: payload.thinking.display } : {}) };
   if (effort) payload.output_config = { ...payload.output_config, effort };
@@ -387,7 +387,7 @@ function connection(provider: ProviderName, model: Model<Api>, access: Access, c
       const effort = level && m.thinkingLevelMap?.[level];
       return streamSimple(m, context, {
         ...options, sessionId: undefined, ...access.streamOptions?.(options), apiKey: key,
-        ...(access.adaptiveThinking && m.api === "anthropic-messages"
+        ...(m.api === "anthropic-messages" && (access.adaptiveThinking || (provider === COPILOT && m.id === "claude-sonnet-5.5" && !level))
           ? { onPayload: (payload: unknown) => adaptiveCopilotPayload(payload, effort) }
           : {}),
       });

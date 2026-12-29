@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { commit, git } from "../../fixture-git.ts";
+import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
 /**
@@ -21,19 +22,6 @@ export const PROJECT = join(SUITE, "project");
 /** The commit the tasks start from. */
 export const REVISION = "c59a834c11e5a004c434d0e1e3fa61a079b17363";
 
-const IDENTITY = "Quartermaster evals <evals@quartermaster.invalid> 1764547200 +0000";
-
-function git(cwd: string, args: string[], options: { input?: string | Buffer; env?: Record<string, string> } = {}): string {
-  const run = Bun.spawnSync(["git", "-C", cwd, ...args], {
-    stdin: options.input === undefined ? "ignore" : typeof options.input === "string" ? Buffer.from(options.input) : options.input,
-    stdout: "pipe",
-    stderr: "pipe",
-    env: { ...process.env, ...options.env },
-  });
-  if (run.exitCode !== 0) throw new Error(`git ${args.join(" ")} in ${cwd}: ${run.stderr.toString().trim() || `exit code ${run.exitCode}`}`);
-  return run.stdout.toString().trim();
-}
-
 /** The project's files by their path in the repository, with LF line endings. */
 function projectFiles(dir: string): Map<string, Buffer> {
   const files = new Map<string, Buffer>();
@@ -51,21 +39,6 @@ function projectFiles(dir: string): Map<string, Buffer> {
   };
   walk(dir);
   return files;
-}
-
-/** Write a commit of these files through a temporary index; its hash. */
-function commit(repo: string, files: Map<string, Buffer>, message: string): string {
-  const index = join(repo, ".git", "make-repo.index");
-  rmSync(index, { force: true });
-  const env = { GIT_INDEX_FILE: index };
-  for (const [name, content] of [...files].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
-    const blob = git(repo, ["hash-object", "-w", "--no-filters", "--stdin"], { input: content });
-    git(repo, ["update-index", "--add", "--cacheinfo", `100644,${blob},${name}`], { env });
-  }
-  const tree = git(repo, ["write-tree"], { env });
-  rmSync(index, { force: true });
-  const text = `tree ${tree}\nauthor ${IDENTITY}\ncommitter ${IDENTITY}\n\n${message}\n`;
-  return git(repo, ["hash-object", "-t", "commit", "-w", "--stdin"], { input: text });
 }
 
 /** Whether `repo` is made: its `base` tag is the pinned commit (a run stopped half way has the commit and not the tag). */

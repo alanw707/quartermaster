@@ -148,8 +148,12 @@ test("accepting two workers whose changes do not conflict patches both into the 
   expect(await s.turn("split it")).toBe(true);
   const [one, two] = workersOf(s);
 
-  // The Combined view: both workers' files, no conflicts.
-  const view = await combinedView(readEvents(s.record.path), "call_c");
+  // The worktrees are finished and independent. Plan each accept against the chief only when it is its turn.
+  const [view, firstFiles, secondFiles] = await Promise.all([
+    combinedView(readEvents(s.record.path), "call_c"),
+    workerFiles(one.worktree.path, one.worktree.startHead),
+    workerFiles(two.worktree.path, two.worktree.startHead),
+  ]);
   expect(view.pending).toBe(false);
   expect(view.conflicts).toEqual([]);
   expect(view.workers.map((w) => [w.job, w.state, w.files.map((f) => f.path)])).toEqual([
@@ -160,7 +164,7 @@ test("accepting two workers whose changes do not conflict patches both into the 
   expect(view.workers[0]!.cost).not.toBe("");
 
   // Worker 1: the chief's files are as at the start, so they take its whole.
-  const plan1 = planAccept(await workerFiles(one.worktree.path, one.worktree.startHead), work);
+  const plan1 = planAccept(firstFiles, work);
   expect(plan1.files.map((f) => [f.path, f.result])).toEqual([
     ["a.txt", "applied"],
     ["app.txt", "applied"],
@@ -175,7 +179,7 @@ test("accepting two workers whose changes do not conflict patches both into the 
   expect(checksRan).toBe(1);
 
   // Worker 2: its hunk is patched into the chief's file around worker 1's.
-  const plan2 = planAccept(await workerFiles(two.worktree.path, two.worktree.startHead), work);
+  const plan2 = planAccept(secondFiles, work);
   const done2 = await acceptWorker(plan2, { workerId: two.sessionId, job: 2, toolCallId: "call_c" }, target(s, () => s.runChecks()));
   expect(done2.files.map((f) => [f.path, f.result])).toEqual([
     ["app.txt", "applied"],

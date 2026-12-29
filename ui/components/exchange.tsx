@@ -133,7 +133,7 @@ export function itemRow(item: any, key: string | number, node: preact.ComponentC
     ...(item?.kind === "user" && item.by ? { note: true } : {}),
     ...(item?.kind === "user" && !item.by && item.delivery === "steer" ? { steer: true } : {}),
     ...(item?.kind === "tool_call" ? { ...callRow(item), callId: String(item.toolCallId) } : {}),
-    ...(item?.kind === "thinking" ? { thought: true } : {}),
+    ...(item?.kind === "thinking" ? { thought: () => item } : {}),
     // Shown in its card, or saying nothing its card does not: it renders nothing (milestone six's Explored runs pass over it).
     ...(item?.kind === "tool_result" && !item.changedBy ? { silent: true } : {}),
     ...(item?.kind === "permission" && quietDecision(item.how) ? { silent: true } : {}),
