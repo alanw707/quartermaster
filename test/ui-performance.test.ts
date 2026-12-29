@@ -139,7 +139,8 @@ test(`a session of ${TURNS * 10} entries opens to its last turn in under a secon
   if ("open" in core) await page.goto(core.open);
   const link = page.locator(`#sidebar [data-session="${big}"]`).getByRole("link");
   await link.waitFor();
-  await page.evaluate("window.qmOpenedAt = performance.now()");
+  // Count input queueing and rendering, not Playwright waiting for the link to become actionable.
+  await page.evaluate(`document.addEventListener("pointerdown", event => { window.qmOpenedAt = event.timeStamp; }, { capture: true, once: true })`);
   await link.click();
   // The last turn painted: its message in the page, then the next frame.
   await page.locator(".exchange-content > .turn:last-of-type .item.user", { hasText: `Step ${TURNS - 1}:` }).waitFor();

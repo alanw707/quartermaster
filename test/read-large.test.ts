@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { textSha256 } from "../src/checkpoints/seen.ts";
@@ -71,4 +71,24 @@ test("a large file with bytes that are not UTF-8 is hashed as its decoded text, 
   const result = await readTool({ cwd: root }).execute("r", { path: "bad.txt", offset: 800_001, limit: 5 });
   expect(result.details).toEqual({ fileSha256: textSha256(bytes) });
   expect(textOf(result)).toBe(linesOf(bytes.toString("utf8"), 800_001, 5));
+});
+
+test("read allows only top-level user .github Markdown outside the project", async () => {
+  const saved = process.env.QM_COPILOT_HOME;
+  process.env.QM_COPILOT_HOME = join(root, ".copilot");
+  try {
+    const folder = join(root, ".github");
+    mkdirSync(join(folder, "notes"), { recursive: true });
+    const read = readTool({ cwd: join(root, "work") });
+    for (const name of ["coding-standards.md", "AGENTS.md", "secret.txt", "notes/private.md"]) {
+      const path = join(folder, name);
+      writeFileSync(path, "instructions");
+      const result = read.execute("r", { path });
+      if (name === "secret.txt" || name.includes("/")) await expect(result).rejects.toThrow("outside");
+      else expect(textOf(await result)).toBe("instructions");
+    }
+  } finally {
+    if (saved === undefined) delete process.env.QM_COPILOT_HOME;
+    else process.env.QM_COPILOT_HOME = saved;
+  }
 });

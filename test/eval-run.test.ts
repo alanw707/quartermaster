@@ -208,7 +208,7 @@ test("a session past its time limit is a timeout; a revision not in the reposito
   expectNoWorktrees();
 });
 
-test("a paid run prints an estimate from earlier runs and asks: no runs nothing, --yes does not ask", async () => {
+test("a paid run prints an estimate from earlier runs and asks: no runs nothing", async () => {
   fake.script(...writesThenDone("fixed.txt", "fixed"), ...writesThenDone("answer.txt", "wrong"));
   const free = await runEvaluation({ suite, provider: "anthropic", model: MODEL, runsDir, ...io() });
   expect(free.ran).toBe(true);
@@ -228,9 +228,15 @@ test("a paid run prints an estimate from earlier runs and asks: no runs nothing,
   await runEvaluation({ suite, provider: "anthropic", model: "claude-opus-4-1", runsDir, paid: true, say: other.say, ask: other.ask });
   expect(other.said[0]).toContain("estimated cost unknown (no earlier priced run on this model of 1-fixes, 2-claims); about 720 tokens from earlier runs of 2 of the 2 tasks");
 
+});
+
+test("a paid run prints an estimate with --yes but does not ask", async () => {
+  const options = { suite: join(suite, "1-fixes"), provider: "anthropic", model: MODEL, runsDir } as const;
+  fake.script(...writesThenDone("fixed.txt", "fixed"), ...writesThenDone("fixed.txt", "fixed"));
+  await runEvaluation({ ...options, ...io() });
   const yes = io();
-  fake.script(...writesThenDone("fixed.txt", "fixed"), ...writesThenDone("answer.txt", "wrong"));
-  const ran = await runEvaluation({ suite, provider: "anthropic", model: MODEL, runsDir, paid: true, yes: true, say: yes.say, ask: yes.ask });
+  const ran = await runEvaluation({ ...options, paid: true, yes: true, ...yes });
+  expect(yes.said[0]).toContain("estimated cost");
   expect(yes.asked).toEqual([]);
   expect(ran.ran && ran.run.paid).toBe(true);
   expect(ran.ran && ran.run.estimate?.cost?.[0]?.unit).toBe("USD");

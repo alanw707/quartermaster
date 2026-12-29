@@ -52,8 +52,8 @@ test("an open code fence is drawn as code while it streams", () => {
 });
 
 test("smooth reveal shows a fixed number of characters a frame without splitting graphemes", () => {
-  expect(revealLength("Hello world")).toBe(11);
-  expect(revealLength("x".repeat(3000))).toBe(20);
+  expect(revealLength("Hello")).toBe(5);
+  expect(revealLength("x".repeat(3000))).toBe(5);
   expect(revealLength("x".repeat(3000), 50)).toBe(50);
   expect(revealLength("a👩🏽‍💻b", 2)).toBe("a👩🏽‍💻".length);
   expect(revealLength("ab\u0301c", 2)).toBe(3);

@@ -221,6 +221,15 @@ const TurnView = memo(function TurnView({ rows, finished, mark, recent, workPosi
   // Group before moving warnings and the final reply into the tail. Removing
   // either boundary first can turn inspected reads into a closed Explored row.
   const outside = new Set([...developers, ...tail]);
+  // Show the current plan during work; keep failures and the full history under Worked.
+  if (!finished) {
+    let latest: Row | undefined;
+    for (const row of rows) {
+      if (row.toolName !== "tasks" || row.failed) continue;
+      if (latest) outside.add(latest);
+      latest = row;
+    }
+  }
   const folded = rows.filter(row => !outside.has(row));
   const start = rows.find((row) => row.time !== undefined)?.time;
   const end = (rows.find((row) => row.ends) ?? rows.findLast((row) => row.time !== undefined))?.time;

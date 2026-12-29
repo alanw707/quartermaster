@@ -35,6 +35,7 @@ export class StreamBuffer {
   private frame: number | undefined;
   /** Characters revealed a frame, set as text arrives so a backlog is shown within `REVEAL_FRAMES` frames. */
   private rate = REVEAL_MIN;
+  private revealBy = 0;
   private lastFrame: number | undefined;
   private late = 0;
   private ending?: { streaming: Signal<boolean>; timer: ReturnType<typeof setTimeout> };
@@ -46,6 +47,7 @@ export class StreamBuffer {
     if (!text) return;
     this.pending += text;
     this.rate = Math.max(REVEAL_MIN, Math.ceil(this.pending.length / REVEAL_FRAMES));
+    this.revealBy = performance.now() + REVEAL_FRAMES * (1000 / 60);
     if (this.frame === undefined) {
       this.lastFrame = undefined;
       this.late = 0;
@@ -85,7 +87,9 @@ export class StreamBuffer {
     this.lastFrame = now;
     // Long replies are read, not watched: they are not animated.
     if (!this.pace() || this.late >= JANK_FRAMES || this.target.peek().length + this.pending.length > REVEAL_LIMIT) return this.flush();
-    const n = revealLength(this.pending, this.rate);
+    // Spread catch-up across the remaining frames instead of jumping after one slow paint.
+    const remaining = Math.max(1, Math.ceil((this.revealBy - now) / (1000 / 60)));
+    const n = revealLength(this.pending, Math.max(this.rate, Math.ceil(this.pending.length / remaining)));
     if (n >= this.pending.length) return this.flush();
     this.target.value += this.pending.slice(0, n);
     this.pending = this.pending.slice(n);

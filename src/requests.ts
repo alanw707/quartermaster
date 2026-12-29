@@ -301,9 +301,7 @@ export class RequestLog {
   private lastRefs: { index: number; lists: Map<string, Json[]>; span: number } | undefined;
 
   /**
-   * `earlier`: the events already in a reopened record (a continued session).
-   * Its blocks are known, so they are not written again, and its requests are
-   * counted, so the next request's number follows on from them.
+   * A continued session reuses earlier blocks and resumes request numbering.
    * `options.delta`: write a request's messages as a continuation of the
    * request before (ADR-0030). Off unless set (a session sets it from `record.requestDeltas`,
    * on by default); `QM_RECORD_DELTA=1` turns it on and `QM_RECORD_DELTA=0` off, whatever the setting.
@@ -343,10 +341,9 @@ export class RequestLog {
       this.record.append("request", { ...base, ...sent, encoding: "raw", body: text });
       return encoded.parsed;
     }
-    for (const [id, value] of encoded.fresh) {
-      this.blocks.set(id, encoded.digests.get(id)!);
-      this.record.append("block", { id, value });
-    }
+    if (this.record.appendBlocks) this.record.appendBlocks(encoded.fresh);
+    else for (const [id, value] of encoded.fresh) this.record.append("block", { id, value });
+    for (const id of encoded.fresh.keys()) this.blocks.set(id, encoded.digests.get(id)!);
     const body = this.continued(base.index, encoded.body as Record<string, Json>);
     this.record.append("request", { ...base, ...sent, encoding: "refs", body });
     return encoded.parsed;

@@ -39,6 +39,12 @@ test("a wait on a third command is told in Activity, and by nothing in the chat"
   await page.locator("#composer textarea").press("Enter");
   const awaited = page.locator(".activity-task", { hasText: "Wait for three to appear" });
   await awaited.filter({ hasText: "Waiting for command #3" }).waitFor();
+  await page.evaluate(`document.documentElement.setAttribute("data-marks", "dots")`);
+  expect(await awaited.locator(".activity-dot:visible").count()).toBe(1);
+  expect(await awaited.locator(".task-mark:visible").count()).toBe(0);
+  expect(await awaited.locator(".activity-label").getAttribute("title")).toContain("#3");
+  expect(await awaited.locator("small .spoken").textContent()).toBe(" #3");
+  await page.evaluate(`document.documentElement.removeAttribute("data-marks")`);
   expect(await page.locator(".activity-task").count()).toBe(2);
   expect(await page.locator('#live .card[data-tool="job"]').count()).toBe(0);
   for (const file of ["one", "two", "three"]) await Bun.write(`${box.work}/${file}`, "");
@@ -95,6 +101,8 @@ test("the strip tells how many more run, and that one failed", async () => {
   const message = page.locator("#composer textarea");
   await message.fill("Start four");
   await message.press("Enter");
+  // Four sequential PowerShell launches: check progress before waiting for the last pair.
+  await page.getByRole("button", { name: /^Activity · [2-4] active/ }).waitFor();
   await page.getByRole("button", { name: /^Activity · 4 active/ }).waitFor();
   const link = page.locator(".activity-card .activity-link");
   await link.filter({ hasText: "+2 more" }).waitFor();

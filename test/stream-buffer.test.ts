@@ -20,22 +20,22 @@ async function reveal(burst: string, options: { pace?: boolean; stall?: { ms: nu
   return { sizes, text: target.value, ms: performance.now() - started, streaming: streaming.value };
 }
 
-test("a burst that arrives at once is revealed over many frames, within about a second", async () => {
+test("a burst that arrives at once is revealed over many frames, within about a second and a half", async () => {
   const burst = "word ".repeat(160);
   const { sizes, text, ms, streaming } = await reveal(burst);
   expect(text).toBe(burst);
   expect(streaming).toBe(false);
   expect(sizes.length).toBeGreaterThan(15);
   expect(ms).toBeGreaterThan(250);
-  expect(ms).toBeLessThan(1500);
+  expect(ms).toBeLessThan(2200);
 });
 
-test("a longer burst speeds up so it is still shown within about a second", async () => {
+test("a longer burst speeds up so it is still shown within about a second and a half", async () => {
   const burst = "word ".repeat(600);
   const { sizes, text, ms } = await reveal(burst);
   expect(text).toBe(burst);
   expect(sizes.length).toBeGreaterThan(15);
-  expect(ms).toBeLessThan(1500);
+  expect(ms).toBeLessThan(2200);
 });
 
 test("a reply too long to watch, a reader who prefers less motion and a page that stays busy are shown at once", async () => {

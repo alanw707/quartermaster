@@ -689,8 +689,7 @@ export class Session {
         hasTypeScript: () => hasTypeScript(this.cwd),
         hasWorkflows: () => discoverWorkflows(this.cwd).workflows.length > 0,
         browserWanted: () => browserWanted(settings),
-        // A read-only job's search would be refused (`READ_JOB_REFUSAL`), so it is not offered one.
-        canSearch: () => canSearch(connection) && brief?.access !== "read",
+        canSearch: () => canSearch(connection),
         isCodeTool,
       });
       // The memory tools: a new session gets them when there is memory to find (ADR-0016); a continued
@@ -1239,8 +1238,7 @@ export class Session {
     this.interruptPhase = { during: "permission", toolCallId };
     const askPrefix = (proposal: string, problem?: string) =>
       this.emit({ type: "permission_prefix_asked", toolCallId, name, ...via, proposal, ...(problem ? { problem } : {}) });
-    // A read-only job's worker (ADR-0023) is never asked and never writes: `write` and `edit` are refused, and
-    // anything else runs only when it changes nothing or an "always allow" rule allows it, whatever the level.
+    // Only shell and web search can ask on a read job, never inheriting yolo.
     const readJob = this.access === "read";
     // A rename (milestone eleven, ticket 04) is worked out before it is decided: the prompt shows its diff per file, and
     // the call applies exactly those edits. One that cannot be worked out changes nothing, so it is decided as read-only.
@@ -1258,10 +1256,10 @@ export class Session {
     const decision =
       readJob && (asOp(asked, askedArgs).name === "write" || asOp(asked, askedArgs).name === "edit" || asked === RENAME)
         ? undefined
-        : readJob
+        : readJob && asked !== "shell" && asked !== WEB_SEARCH
           ? await decide({ level: "ask", ask: () => {}, rules: this.rules, signal, readOnly: this.readOnlyCall }, asked, askedArgs)
           : await this.decideGated(
-              { level: this.permissionLevel, ask, askPrefix, readAnswer: this.options.readAnswer, question: toolCallId, rules: this.rules, signal, readOnly, cwd: this.cwd, ...(description ? { description } : {}), ...(writes ? { writes } : {}) },
+              { level: readJob ? "ask" : this.permissionLevel, ask, askPrefix, readAnswer: this.options.readAnswer, question: toolCallId, rules: this.rules, signal, readOnly, cwd: this.cwd, ...(description ? { description } : {}), ...(writes ? { writes } : {}) },
               asked,
               askedArgs,
             );

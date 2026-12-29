@@ -1,8 +1,9 @@
 import { Type } from "@mariozechner/pi-ai";
 import { isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
-import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { closeSync, lstatSync, openSync, readFileSync, readSync, statSync } from "node:fs";
+import { basename, dirname, join, relative, resolve } from "node:path";
+import { copilotHome } from "../paths.ts";
 import { readSkillName } from "../skills.ts";
 import { resolveForRead, type ToolContext, type UndescribedTool } from "./context.ts";
 import { sha256 } from "../checkpoints/store.ts";
@@ -152,6 +153,15 @@ function skillTarget(context: ToolContext, path: string): string {
   return join(skill.folder, named.file);
 }
 
+/** User instruction files are readable, not a search root. Reject links and NTFS streams. */
+function readPath(context: ToolContext, path: string): string {
+  const full = resolve(context.cwd, path);
+  const folder = join(dirname(copilotHome()), ".github");
+  if (/^[^:]+\.md$/i.test(basename(full)) && relative(folder, dirname(full)) === "" &&
+      lstatSync(folder, { throwIfNoEntry: false })?.isDirectory() && lstatSync(full, { throwIfNoEntry: false })?.isFile()) return full;
+  return resolveForRead(context, path);
+}
+
 export function readTool(context: ToolContext): UndescribedTool<typeof parameters> {
   return {
     name: "read",
@@ -160,7 +170,7 @@ export function readTool(context: ToolContext): UndescribedTool<typeof parameter
     parameters,
     async execute(_id, { path, offset, limit }) {
       // Inside the session's folder, or inside a skill's folder (ticket 06), which `skill:<name>` names (issue #101).
-      const full = resolveForRead(context, skillTarget(context, path));
+      const full = readPath(context, skillTarget(context, path));
       let size: number;
       try {
         const stats = statSync(full);

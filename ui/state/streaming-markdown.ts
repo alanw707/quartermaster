@@ -78,10 +78,10 @@ export function settledMarkdown(text: string): string {
   return kept.join("\n");
 }
 
-/** Characters shown a frame: about 1,200 a second, a pace that reads as streaming. */
-export const REVEAL_MIN = 20;
-/** A backlog is shown within this many frames (about a second), however long. */
-export const REVEAL_FRAMES = 60;
+/** Characters shown a frame: about 300 a second, a pace that reads as streaming. */
+export const REVEAL_MIN = 5;
+/** A backlog is shown within this many frames (about a second and a half), however long. */
+export const REVEAL_FRAMES = 90;
 /** Replies longer than this are shown whole: re-drawing them each frame costs more than it shows. */
 export const REVEAL_LIMIT = 4000;
 
