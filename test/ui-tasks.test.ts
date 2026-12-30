@@ -7,8 +7,7 @@ import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
  * The task list in the app (milestone five, ticket 07), driven in the
  * installed Edge through Playwright against the real `qm serve` with the fake
  * provider: each `tasks` call's card says how far along the list is and what
- * is being worked on, and holds the list; nothing is pinned above the composer
- * (milestone six). A page opened again reads the cards back from the record.
+ * is being worked on. The current list stays above the composer, including after reload.
  *
  * `bun run test:ui` runs these with the other page tests.
  */
@@ -74,7 +73,7 @@ const composer = () => page.getByLabel("Message");
 const cards = () => page.locator('#live .card[data-tool="tasks"]');
 const itemsOf = async (n: number) => (await cards().nth(n).locator(".task").allTextContents()).map((text) => text.trim());
 
-test("each tasks call's card says how far along the list is and what is being worked on; nothing is pinned above the composer", async () => {
+test("the current plan stays expanded above the composer and each completed snapshot remains under Worked", async () => {
   fake.script(
     { chunks: [], toolUse: { id: "toolu_t1", name: "tasks", input: { items: PLAN } } },
     // Held after the first call, so the list can be seen while the turn runs.
@@ -86,16 +85,12 @@ test("each tasks call's card says how far along the list is and what is being wo
   await composer().fill("rename the widget");
   await composer().press("Enter");
   await page.locator("#live").getByText("Renaming").waitFor();
-  expect(await cards().nth(0).locator("summary .does").textContent()).toBe("1 of 3 done · Rename it");
-  await page.keyboard.press("Control+o");
-  await cards().nth(0).locator("details > :not(summary)").first().waitFor();
-  expect(await itemsOf(0)).toEqual(["done Find the widget", "in progress Rename it", "pending Run the tests"]);
-  await page.keyboard.press("Control+o");
-  // Never asked: no permission prompt came up for the call.
+  const plan = page.getByRole("region", { name: "Plan", exact: true });
+  await plan.getByText("Plan · 1 of 3 done").waitFor();
+  expect(await cards().count()).toBe(0);
+  expect(await plan.locator(".task:visible").allTextContents()).toEqual(["done Find the widget", "in progress Rename it", "pending Run the tests"]);
   expect(await page.locator(".prompt").count()).toBe(0);
-  // Nothing is pinned above the composer.
-  expect(await page.getByRole("region", { name: "Task list" }).count()).toBe(0);
-  expect(await page.locator("#composer .task").count()).toBe(0);
+  expect(await plan.evaluate(el => el.getBoundingClientRect().bottom <= el.ownerDocument.querySelector("#composer")!.getBoundingClientRect().top)).toBe(true);
 
   // The next call's card holds the list it set.
   fake.release();
@@ -115,6 +110,7 @@ test("each tasks call's card says how far along the list is and what is being wo
   await page.goto(core!.open);
   await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
   await composer().waitFor();
+  await page.locator(".pinned-plan").getByText("Plan · 3 of 3 done").waitFor();
   await cards().nth(1).waitFor({ state: "attached" });
   await page.keyboard.press("Control+o");
   await cards().nth(1).locator(".task").first().waitFor({ state: "attached" });
@@ -131,7 +127,9 @@ test("a running turn shows only the current plan after a progress update", async
   await composer().fill("rename the widget");
   await composer().press("Enter");
   await page.locator("#live .turn.running").getByText("Testing now.").waitFor();
-  expect(await cards().locator("summary .does").allTextContents()).toEqual(["2 of 3 done · Run the tests"]);
+  expect(await cards().count()).toBe(0);
+  expect(await page.locator(".live-foot .pinned-plan strong").allTextContents()).toEqual(["Plan · 2 of 3 done"]);
+  expect(await page.locator(".pinned-plan .in_progress .task-content").textContent()).toBe("Run the tests");
   fake.release();
   await page.locator("#live").getByText("Testing now. Done.").waitFor();
 });

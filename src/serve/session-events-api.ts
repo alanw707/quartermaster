@@ -121,6 +121,7 @@ export function addSessionEventRoutes(router: Router, sessions: LiveSessions, up
         }
         // Running sessions known to have their title (the first line of the first message), so their records are read for it no more.
         const titled = new Set(list.sessions.flatMap((entry) => (entry.title !== undefined ? [entry.id] : [])));
+        const failed = new Set(list.sessions.filter(entry => entry.failed).map(entry => entry.id));
         // The first message is recorded just after its turn is told to run: looked for again, so the name does not wait for the turn's end.
         const looking = new Set<string>();
         const lookForTitle = (live: { id: string; record: string }, tries = 10) => {
@@ -145,10 +146,12 @@ export function addSessionEventRoutes(router: Router, sessions: LiveSessions, up
           try {
             events.push(eventOf(change, sessions));
             // A session's title comes with its first message, which is recorded as its turn runs: looked for at each change in where it stands until found.
-            if (change.type === "status" && !titled.has(change.live.id)) {
+            if (change.type === "status" && (!change.busy || !titled.has(change.live.id))) {
               const entry = listEntry(summariseFile(change.live.record));
-              if (entry.title !== undefined) events.push({ type: "changed", session: withStatus(entry, sessions) });
-              else if (change.live.busy) lookForTitle(change.live);
+              if ((!titled.has(entry.id) && entry.title !== undefined) || failed.has(entry.id) !== !!entry.failed) {
+                if (entry.failed) failed.add(entry.id); else failed.delete(entry.id);
+                events.push({ type: "changed", session: withStatus(entry, sessions) });
+              } else if (change.live.busy) lookForTitle(change.live);
             }
           } catch (error) {
             // A record unreadable for a moment must not break the session that changed.

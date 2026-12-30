@@ -139,8 +139,8 @@ test("a write job runs in its own worktree from the chief's HEAD; the chief's fo
   expect(result.text).toContain(`### Changes\n\nWorktree ${worktree.path}, branch qm/${short}, from ${head.slice(0, 12)}.`);
   expect(result.text).toContain("-two\n+TWO");
   expect(result.text).toContain("+++ b/feature.txt\n@@ -0,0 +1 @@\n+new feature");
-  // The chief's result is what the worker's record says it reported.
   const reported = worker!.find((e) => e.type === "worker_report")!;
+  expect(reported.changedFiles).toBe(2);
   expect(result.text).toBe(`## Job 1 of 1 (worker ${workerId}, anthropic/claude-sonnet-4-5)\n\n${reported.text}`);
   expect(worker!.at(-1)).toMatchObject({ type: "session_end", reason: "reported" });
   expect(delegateDetails(s)[0]).toMatchObject({ sessionId: workerId, access: "write", ok: true, worktree: { path: worktree.path, branch: `qm/${short}`, startHead: head } });

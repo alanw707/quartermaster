@@ -6,7 +6,7 @@ import { keepFirstMessage, openSession } from "../state/sessions.ts";
 import { messageOf } from "../format.ts";
 import { go, route } from "../state/route.ts";
 import { pendingPick } from "../state/plan-pick.ts";
-import { pickHint, PickTag } from "../components/studio.tsx";
+import { LibraryButton, pickHint, PickTag } from "../components/studio.tsx";
 import type { PlanPick } from "../../src/plan-draft.ts";
 import { shellReady } from "../state/shell-ready.ts";
 import { providerTitle } from "../state/providers.ts";
@@ -161,6 +161,7 @@ export function NewSessionView() {
           }
         }}
       >
+        {!project?.story && !picking && <LibraryButton />}
         {!project?.story && picking && <PickTag pick={picking} remove={() => { pendingPick.value = undefined; }} />}
         {!project?.story && <textarea class="home-question" name="firstMessage" aria-label="What would you like to work on?" placeholder={picking ? pickHint(picking) : "What would you like to work on?"} rows={4} value={firstMessage.value} disabled={starting.value}
           onFocus={() => shellReady(form.cwd.peek().trim())}

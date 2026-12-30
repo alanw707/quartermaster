@@ -194,7 +194,7 @@ export function App() {
     main.inert = true;
     if (drawer) drawer.inert = true;
     const close = (e: KeyboardEvent) => {
-      if (e.isComposing || document.querySelector("dialog[open]")) return;
+      if (e.isComposing || document.querySelector("dialog[open], #sidebar :popover-open")) return;
       if (e.target instanceof HTMLInputElement && e.target.value) return;
       if (e.key === "Escape") { e.stopPropagation(); main.inert = false; setNav(false); trigger.current?.focus(); } };
     document.addEventListener("keydown", close, true);

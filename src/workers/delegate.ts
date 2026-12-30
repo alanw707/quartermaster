@@ -211,11 +211,7 @@ const actionWords: Record<string, string> = {
   find: "Finding", ls: "Listing", job: "Checking background job", diagnostics: "Checking",
 };
 
-/**
- * One job, run to its report: for a writing job its worktree made first; the worker made, its brief sent as its
- * first turn under its limits, its last reply taken; for a writing job its checks run (if any were not run on its
- * last state) and its diff gathered; the report recorded in the worker's record and the worker ended. Never throws.
- */
+/** Run the brief under its limits and capture checks and changes before ending the worker. */
 async function runJob(host: Chief, run: JobRun): Promise<JobReport> {
   const { spec, number, job } = run;
   const base = { job: number, provider: spec.provider, model: spec.model, access: job.access };
@@ -393,11 +389,12 @@ async function runJob(host: Chief, run: JobRun): Promise<JobReport> {
       ...(stop && !cancelled && !interrupted ? { stopped: stop } : {}),
       ...(cancelled ? { cancelled: true } : {}),
     };
-    // The report as the chief gets it, in the worker's record before its end: the chief's result can be checked against it.
     worker.record.append("worker_report", {
       toolCallId: run.toolCallId,
       job: number,
       text: reportText(report),
+      changedFiles: diff?.match(/^diff --git /gm)?.length ?? 0,
+      ...(!cancelled && !interrupted && !stop && problem ? { failed: true } : {}),
       ...(report.stopped ? { stopped: report.stopped } : {}),
       ...(cancelled ? { cancelled: true } : {}),
       ...kept,

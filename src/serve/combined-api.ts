@@ -280,14 +280,18 @@ export function addCombinedRoutes(router: Router, live: LiveSessions): void {
     try {
       if (running) {
         try {
-          return running.recordAllBetweenTurns(make);
+          const events = running.recordAllBetweenTurns(make);
+          live.workerReviewed(sessionId, running.record);
+          return events;
         } catch (error) {
           if (error instanceof TurnRunning) throw new ApiError(409, "A turn is running in the chief. Try again when it ends.");
-          // Ended meanwhile: its record is appended to as an ended session's.
           if (!(error instanceof SessionEnded)) throw error;
         }
       }
-      return await appendAllToIdleRecord(findRecord(sessionId), make);
+      const path = findRecord(sessionId);
+      const events = await appendAllToIdleRecord(path, make);
+      live.workerReviewed(sessionId, path);
+      return events;
     } catch (error) {
       if (error instanceof RecordBusy) throw new ApiError(409, error.message);
       throw error;
@@ -372,7 +376,6 @@ export function addCombinedRoutes(router: Router, live: LiveSessions): void {
           cwd,
           store: sessionStore(record.events, cwd),
           record: (make) => recordInChief(record.session.id, make),
-          // The chief's checks run on the combined state, as Verify runs them: told on its stream, recorded in its record.
           ...(running?.hasChecks
             ? {
                 runChecks: () => {

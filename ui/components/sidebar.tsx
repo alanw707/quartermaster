@@ -1,13 +1,3 @@
-/**
- * The sessions sidebar: every session, grouped by folder, each with where it
- * stands (including background work between turns), kept
- * live from the session list's stream (state/session-list.ts). A session
- * this core runs opens in its tab; any other opens its past-session view,
- * and can be deleted from its item (its record goes to the trash). A folder's
- * heading says its branch and, for a worktree, which repository it is a
- * worktree of (milestone eight, ticket 08, read by the core). A chief's workers nest under it (milestone ten,
- * ticket 07), collapsed at first behind how many there are and how many run, open when one is shown.
- */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { post } from "../api.ts";
 import type { trashPreview as previewStorage } from "../../src/serve/trash-preview.ts";
@@ -27,7 +17,7 @@ import {
   conversationList,
   sessionName, shortName, toldApartBy,
   treeByFolder,
-  workersWords,
+
   type ListEntry,
   type ListNode,
 } from "../state/session-list.ts";
@@ -35,10 +25,12 @@ import { folderLabels } from "../state/session-words.ts";
 import { currentSessionId, go, route } from "../state/route.ts";
 import { openSessions } from "../state/sessions.ts";
 import { findPlaces, searchSettings, type Place } from "../state/places.ts";
-import { LibraryButton } from "./studio.tsx";
+import { openCombined } from "./workers.tsx";
+import { Actions } from "./sidebar-actions.tsx";
+import { ProjectSessions } from "./project-sessions.tsx";
 import { UpdateBanner } from "./update-banner.tsx";
 import { collapsed, SidebarToggle } from "./panes.tsx";
-import { update, type UpdateState } from "../state/update.ts";
+
 
 /** The sidebar's dialogs, kept outside it: a narrow window hides the sidebar, and a dialog inside would go with it. */
 export function SidebarDialogs() {
@@ -50,28 +42,26 @@ export function SidebarDialogs() {
 
 export function Sidebar() {
   const [search, setSearch] = useState("");
+  const [finding, setFinding] = useState(false);
   const query = search.trim().toLowerCase();
-  const [attention, setAttention] = useState(false);
+  const filtering = !!query;
   const all = conversationList.value;
   const prefs = sidebar.value;
   const waiting = needsAttention;
   const places = findPlaces(search, currentSessionId.value !== undefined);
-  const visit = (open: Place["open"]) => { setSearch(""); open(); };
-  const filtering = !!query || attention;
+  const visit = (open: Place["open"]) => { setSearch(""); setFinding(false); open(); };
   const open = openSessions.value;
   const current = currentSessionId.value;
-  // Grouped again only when the list, the preferences, the search or the open tabs change, not on every redraw.
-  const { needs, entries, direct, groups, labels, pinned } = useMemo(() => {
-    const needs = all.filter(waiting).length;
+  const { entries, direct, groups, labels, pinned } = useMemo(() => {
     const cutoff = Date.now() - (prefs.archiveDays ?? 0) * 86400000;
     const protectedIds = new Set(all.flatMap(e => [e.from, e.autoFrom, e.brief?.chief].filter(Boolean)));
     const entries = filtering || !prefs.archiveDays ? all : all.filter(e =>
       e.status !== "ended" || e.brief || e.from || e.autoFrom || waiting(e) || protectedIds.has(e.id) ||
       open.has(e.id) || e.id === current || prefs.pins.includes(conversationKey(e)) ||
       !e.endedAt || !(Date.parse(e.endedAt) < cutoff));
-    const matches = (entry: ListEntry) => (!attention || waiting(entry)) && [prefs.sessions[conversationKey(entry)], prefs.folders[entry.cwd?.toLowerCase() ?? ""], entry.title, entry.cwd, entry.id, entry.model, entry.provider, statusWords(entry)]
+    const matches = (entry: ListEntry) => [prefs.sessions[conversationKey(entry)], prefs.folders[entry.cwd?.toLowerCase() ?? ""], entry.title, entry.brief && `job ${entry.brief.job}`, entry.cwd, entry.id, entry.model, entry.provider, statusWords(entry)]
       .some(value => value?.toLowerCase().includes(query));
-    // Keep workers with their parent even when the title filter hides other projects.
+    // A worker is visible only in direct search results and in its chief’s Workers view.
     const direct = new Set(filtering ? entries.filter(matches).map(e => e.id) : []);
     const ids = new Set(direct);
     if (filtering) {
@@ -81,12 +71,14 @@ export function Sidebar() {
         if (parent) ids.add(parent);
       }
     }
-    const groups = treeByFolder(filtering ? entries.filter(e => ids.has(e.id)) : entries);
+    const groups = treeByFolder(filtering ? entries.filter(e => ids.has(e.id)) : entries)
+      .map(group => ({ ...group, nodes: group.nodes.filter(node => filtering || !node.session.brief) }))
+      .filter(group => group.nodes.length);
     const labels = folderLabels(groups.map((group) => group.folder));
-    const byKey = new Map(entries.filter(e => !filtering || direct.has(e.id)).map(e => [conversationKey(e), e]));
+    const byKey = new Map(entries.filter(e => !e.brief && (!filtering || direct.has(e.id))).map(e => [conversationKey(e), e]));
     const pinned = prefs.pins.map(key => byKey.get(key)).filter((e): e is ListEntry => !!e);
-    return { needs, entries, direct, groups, labels, pinned };
-  }, [all, prefs, query, attention, open, current]);
+    return { entries, direct, groups, labels, pinned };
+  }, [all, prefs, query, open, current]);
   return (
     <nav id="sidebar" aria-label="Sessions by folder">
       <div class="sidebar-brand-row">
@@ -102,35 +94,28 @@ export function Sidebar() {
             Quartermaster
           </a>
         </p>
+        <button type="button" class="sidebar-icon" title="Search (Ctrl+K)" aria-label="Search sessions, settings and tools" aria-controls="find-session"
+          onClick={() => document.getElementById("find-session")?.focus()}>
+          <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+            <circle cx="8.5" cy="8.5" r="5.8"/><path d="m13 13 4.6 4.6"/>
+          </svg>
+        </button>
+        <a href="#" id="new-session" class="sidebar-icon" aria-label="New session" title="New session"
+          onClick={event => { event.preventDefault(); go({ view: "new" }); }}>
+          <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M10 3v14M3 10h14"/></svg>
+        </a>
         <SidebarToggle />
       </div>
-      <p class="sidebar-actions">
-        <a
-          href="#"
-          id="new-session"
-          class="new-session"
-          onClick={(event) => {
-            event.preventDefault();
-            go({ view: "new" });
-          }}
-        >
-          New session
-        </a>
-        <LibraryButton />
-      </p>
-      <div class="session-search">
-        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
-          <circle cx="8.5" cy="8.5" r="5.8"/><path d="m13 13 4.6 4.6"/>
-        </svg>
-        <input type="search" id="find-session" aria-label="Find sessions, settings and tools" aria-keyshortcuts="Control+k" placeholder="Find anything" value={search}
+      <div class="session-search" data-open={finding || undefined}>
+        <input type="search" id="find-session" tabIndex={finding ? 0 : -1} onFocus={() => setFinding(true)} aria-label="Find sessions, settings and tools" aria-keyshortcuts="Control+k" placeholder="Find anything" value={search}
           onInput={e => setSearch(e.currentTarget.value)}
           onKeyDown={e => {
             if (e.isComposing) return;
-            if (e.key === "Escape" && search) { e.stopPropagation(); e.preventDefault(); setSearch(""); }
+            if (e.key === "Escape") { e.stopPropagation(); e.preventDefault(); setSearch(""); setFinding(false); document.querySelector<HTMLButtonElement>("[aria-controls=find-session]")?.focus(); }
             if (e.key === "Enter" && query) {
               e.preventDefault();
               const link = Array.from(document.querySelectorAll<HTMLAnchorElement>(".sidebar-sessions li[data-session] > a")).find(a => direct.has(a.parentElement!.dataset.session!));
-              if (link) { setSearch(""); link.click(); }
+              if (link) { setSearch(""); setFinding(false); link.click(); }
               else if (places[0]) visit(places[0].open);
             }
             if (e.key === "ArrowDown" && query) {
@@ -140,9 +125,6 @@ export function Sidebar() {
           }}/>
         {!search && <kbd aria-hidden="true">Ctrl K</kbd>}
       </div>
-      {(needs > 0 || attention) && <button class="needs-review" aria-pressed={attention} onClick={() => setAttention(!attention)}>
-        {attention ? "Show all sessions" : "Needs you · " + needs}
-      </button>}
       {query && <span role="status" class="session-count">{direct.size === 0 ? "No sessions found" : direct.size === 1 ? "1 match" : `${direct.size} matches`}</span>}
       {query.length > 1 && <div class="find-places" role="group" aria-label="Go to">
         {places.map(place => <button key={place.kind + place.label} type="button" onClick={() => visit(place.open)}>
@@ -151,7 +133,6 @@ export function Sidebar() {
         <button type="button" onClick={() => visit(() => searchSettings(search))}><span>Search settings for “{search.trim()}”</span></button>
       </div>}
       {entries.length < all.length && <button class="needs-review" onClick={() => go({view:"sessions"})}>{all.length - entries.length} older · View history</button>}
-      {/* The sessions scroll on their own, so the banner and the links below stay in view. */}
       <div class="sidebar-sessions">
         {route.value.route.view !== "error" && !listKnown.value && listed.value.length === 0 && <p class="muted">Loading sessions…</p>}
         {listKnown.value && groups.length === 0 && !all.length && <p class="muted">No sessions yet.</p>}
@@ -164,24 +145,18 @@ export function Sidebar() {
           </div>)}
         </section>}
         {/* Keyed by folder and id: groups reorder by their newest session, and a folder's collapse goes with it. */}
-        {groups.map(({ folder, nodes }) => (
-          <div class="folder-group" key={(filtering ? "filter:" + query + ":" : "") + folder} onKeyDown={event => rowKeys(event, ":scope > .folder > summary, :scope > .folder-actions button")}>
-          <details open class="folder">
-            <FolderHeading folder={folder} label={prefs.folders[folder.toLowerCase()] ?? labels.get(folder) ?? folder} />
-            <ul aria-label={`Sessions in ${prefs.folders[folder.toLowerCase()] ?? labels.get(folder) ?? folder}`}>
-              {nodes.map((node) => (
-                <Node key={node.session.id} node={node} current={current} reveal={filtering} />
-              ))}
-            </ul>
-          </details>
-          <FolderActions folder={folder} label={prefs.folders[folder.toLowerCase()] ?? labels.get(folder) ?? folder} />
-          </div>
-        ))}
+        {groups.map(({ folder, nodes }) => {
+          const label = prefs.folders[folder.toLowerCase()] ?? labels.get(folder) ?? folder;
+          return <div class="folder-group" key={folder} onKeyDown={event => rowKeys(event, ":scope > .folder > summary, :scope > .folder-actions button")}>
+            <ProjectSessions folder={folder} label={label} nodes={nodes} current={current} searching={filtering}
+              heading={count => <FolderHeading folder={folder} label={label} count={count} />}
+              row={node => <Node key={node.session.id} node={node} current={current} reveal={filtering} />} />
+            <FolderActions folder={folder} label={label} />
+          </div>;
+        })}
       </div>
       <UpdateBanner />
-      <footer class="sidebar-footer">
-        <Version />
-      </footer>
+
     </nav>
   );
 }
@@ -191,15 +166,15 @@ const canEdit = (folder: string) => !!folder && folder !== "(unknown folder)";
 /** Rename and remove, over the heading's end: beside the summary, not in it, where a screen reader would lose them. */
 function FolderActions({ folder, label }: { folder: string; label: string }) {
   if (!folder) return null;
-  return <span class="folder-actions">
+  return <span class="folder-actions"><Actions name={label}>
     <RenameButton kind="folder" id={folder.toLowerCase()} name={label} />
-    {canEdit(folder) && <button type="button" tabIndex={-1} class="sidebar-edit remove-folder" title="Remove folder from Quartermaster" aria-label={`Remove folder: ${label}`}
-      onClick={() => askTrash({ folder }, label)}><TrashIcon /></button>}
-  </span>;
+    {canEdit(folder) && <button type="button" class="sidebar-edit remove-folder" title="Remove folder from Quartermaster" aria-label={`Remove folder: ${label}`}
+      onClick={() => askTrash({ folder }, label)}><TrashIcon />Remove</button>}
+  </Actions></span>;
 }
 
 /** A folder group's heading: its name, then its branch and "worktree of <repo>" when it is in git. */
-function FolderHeading({ folder, label }: { folder: string; label: string }) {
+function FolderHeading({ folder, label, count }: { folder: string; label: string; count: number }) {
   const git = gitWords(foldersGit.value.get(folder.toLowerCase()));
   return (
     <summary title={folder} aria-description={canEdit(folder) ? "Right arrow to rename or remove" : undefined}>
@@ -210,6 +185,7 @@ function FolderHeading({ folder, label }: { folder: string; label: string }) {
           <path class="folder-open" d="M2 16l2-8h15l-2 8z" />
         </svg>
         <span class="folder-name" title={label}>{label}</span>
+        {count > 0 && <span class="project-attention" style={{ color: "var(--warn)" }} title="Needs you"><span class="spoken">Needs you: </span>{count}</span>}
       </span>
       {git.branch && (
         <span class="folder-git">
@@ -223,60 +199,12 @@ function FolderHeading({ folder, label }: { folder: string; label: string }) {
   );
 }
 
-/** How this copy was installed, for the version's tooltip. */
-const INSTALLED: Record<UpdateState["install"], string> = {
-  npm: "installed with npm",
-  npx: "run through npx",
-  "npm-local": "a project's npm copy",
-  other: "installed from a release file, or built from source",
-};
-
-/** The version running, at the foot of the sidebar; its commit and install in the tooltip. */
-function Version() {
-  const state = update.value;
-  if (!state) return null;
-  // "updates itself" only when it can: an npm install missing its launcher's details cannot.
-  const how = `${INSTALLED[state.install]}${state.canUpdate ? ", updates itself" : ""}`;
-  return (
-    <p id="app-version" class="sidebar-version" title={`commit ${state.commit}, ${how}`}>
-      Quartermaster {state.current}
-    </p>
-  );
-}
-
-/** Each chief's workers shown or hidden as the developer left them; a chief not in it shows them only when one of its sessions is shown. */
-const workersOpen = signal<ReadonlyMap<string, boolean>>(new Map());
-
-const inTree = (node: ListNode, id: string | undefined): boolean => node.workers.some((w) => w.session.id === id || inTree(w, id));
-
-/** A session's item, and under it, when it is a chief, its workers in a list of their own. */
-function Node({ node, current, reveal }: { node: ListNode; current: string | undefined; reveal: boolean }) {
-  const id = node.session.id;
-  const open = reveal || (workersOpen.value.get(id) ?? inTree(node, current));
-  return (
-    <>
-      <Item entry={node.session} current={id === current} worker={node.session.brief !== undefined} />
-      {node.workers.length > 0 && (
-        <li class="workers-of" data-chief={id}>
-          <details
-            class="workers"
-            open={open}
-            onToggle={(event) => {
-              const now = (event.currentTarget as HTMLDetailsElement).open;
-              if (!reveal && now !== open) workersOpen.value = new Map(workersOpen.value).set(id, now);
-            }}
-          >
-            <summary aria-label={`${workersWords(node)} of ${sessionName(id)}`}>{workersWords(node)}</summary>
-            <ul>
-              {node.workers.map((worker) => (
-                <Node key={worker.session.id} node={worker} current={current} reveal={reveal} />
-              ))}
-            </ul>
-          </details>
-        </li>
-      )}
-    </>
-  );
+function Node({ node, current, reveal }: { node: ListNode; current?: string; reveal: boolean }) {
+  const waiting = node.workers.find(w => needsAttention(w.session))?.session;
+  return <>
+    <Item entry={node.session} current={node.session.id === current || node.workers.some(w => w.session.id === current)} attention={waiting} worker={!!node.session.brief} />
+    {reveal && node.workers.map(w => <Node key={w.session.id} node={w} current={current} reveal />)}
+  </>;
 }
 
 /**
@@ -293,7 +221,7 @@ function rowKeys(event: KeyboardEvent & { currentTarget: HTMLElement }, wanted =
   stops[at + (event.key === "ArrowRight" ? 1 : -1)]?.focus();
 }
 
-function Item({ entry, current, worker = false }: { entry: ListEntry; current: boolean; worker?: boolean }) {
+function Item({ entry, current, worker = false, attention }: { entry: ListEntry; current: boolean; worker?: boolean; attention?: ListEntry }) {
   const words = statusWords(entry);
   const key = conversationKey(entry);
   const label = shortName(entry);
@@ -306,6 +234,7 @@ function Item({ entry, current, worker = false }: { entry: ListEntry; current: b
   return (
     <li
       data-session={entry.id}
+      data-attention={attention || needsAttention(entry) ? "" : undefined}
       class={`session-item ${state}${worker ? " worker" : ""}${current ? " current" : ""}`}
       aria-current={current ? "true" : undefined}
       onKeyDown={event => rowKeys(event)}
@@ -317,21 +246,22 @@ function Item({ entry, current, worker = false }: { entry: ListEntry; current: b
         onClick={(event) => {
           event.preventDefault();
           openListed(entry);
+          if (attention?.brief) openCombined(entry.id, attention.brief.toolCallId);
         }}
       >
-        <span class="status" title={words}>{words}</span>
+        <span class="status" title={words}>{words}{attention && " · Worker needs you"}{entry.failed && " · Failed"}</span>
         <span class="title">{latest ? <><span class="name">{label}</span><span class="latest">{latest}</span></> : label}</span>
         {entry.live?.writing && <span class="stamp-full">changed files this turn</span>}
         <span class="when" title={stamp}><span class="stamp-full">{stamp}</span><span aria-hidden="true">{compact}</span></span>
       </a>
-      <div class="item-foot">
+      <div class="item-foot"><Actions name={label}>
         <Pin entry={entry} />
         <RenameButton kind="session" id={key} name={label} />
         {entry.status === "running"
-          ? !worker && entry.live && <button class="delete-session" type="button" tabIndex={-1} aria-label={`Delete session: ${sessionName(entry.id)}`}
-            title="Stop and move this session to Trash" onClick={() => askTrash({ chief: entry.id }, sessionName(entry.id))}><TrashIcon /></button>
+          ? !worker && entry.live && <button class="delete-session" type="button" aria-label={`Delete session: ${sessionName(entry.id)}`}
+            title="Stop and move this session to Trash" onClick={() => askTrash({ chief: entry.id }, sessionName(entry.id))}><TrashIcon />Delete</button>
           : !(entry.status === "interrupted" && !entry.recoverable) && <DeleteControl id={entry.id} onProblem={setProblem} />}
-      </div>
+      </Actions></div>
       {current && <span class="touch-meta" aria-hidden="true">{words} · {stamp}{entry.live?.writing && " · changed files"}</span>}
       {problem && (
         <p class="error delete-problem" role="alert">
@@ -470,7 +400,6 @@ function DeleteControl({ id, onProblem }: { id: string; onProblem: (message: str
       <button
         ref={button}
         type="button"
-        tabIndex={-1}
         class="delete-session"
         title="Move this session to Trash"
         aria-label={`Delete session: ${sessionName(id)}`}
@@ -486,7 +415,7 @@ function DeleteControl({ id, onProblem }: { id: string; onProblem: (message: str
           setAsking(true);
         }}
       >
-        <TrashIcon />
+        <TrashIcon />Delete
       </button>
     );
   }
@@ -522,9 +451,10 @@ function Pin({ entry }: { entry: ListEntry }) {
   const pinned = sidebar.value.pins.includes(key);
   const action = pinned ? "Unpin session" : "Pin session";
   const [error, setError] = useState<string>();
-  return <><button type="button" tabIndex={-1} class="sidebar-edit" aria-pressed={pinned} aria-label={action + ": " + sessionName(entry.id)} title={action}
+  return <><button type="button" class="sidebar-edit" aria-pressed={pinned} aria-label={action + ": " + sessionName(entry.id)} title={action}
     onClick={() => { setError(undefined); saveSidebar("pin", key, !pinned).catch(e => setError(messageOf(e))); }}>
     <svg width="15" height="15" viewBox="0 0 20 20" fill={pinned ? "currentColor" : "none"} stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M8 3h9v9l-3-1-4 4-5-5 4-4zM7.5 12.5 2 18"/></svg>
+    {pinned ? "Unpin" : "Pin"}
   </button>{error && <span role="alert">{error}</span>}</>;
 }
 
@@ -532,11 +462,11 @@ type RenameTarget = { kind: "session" | "folder"; id: string; name: string };
 const renaming = signal<RenameTarget | undefined>(undefined);
 function RenameButton(target: RenameTarget) {
   const action = "Rename " + target.kind;
-  return <button type="button" tabIndex={-1} class="sidebar-edit" aria-label={action + ": " + target.name} title={action} onClick={e => {
+  return <button type="button" class="sidebar-edit" aria-label={action + ": " + target.name} title={action} onClick={e => {
     e.preventDefault();
     e.stopPropagation();
     renaming.value = target;
-  }}><svg width="15" height="15" viewBox="0 0 20 20" stroke="currentColor" fill="none" stroke-width="1.5" aria-hidden="true"><path d="m3 13 10-10 4 4-10 10H3zM11 5l4 4"/></svg></button>;
+  }}><svg width="15" height="15" viewBox="0 0 20 20" stroke="currentColor" fill="none" stroke-width="1.5" aria-hidden="true"><path d="m3 13 10-10 4 4-10 10H3zM11 5l4 4"/></svg>Rename</button>;
 }
 
 function RenameDialog() {

@@ -28,7 +28,7 @@ export type WorkerRow = {
   words: string;
   running: boolean;
   /** What opening it needs: its id, and its brief (a worker opens in the past-session view). */
-  entry: Pick<ListEntry, "id" | "status" | "brief">;
+  entry: Pick<ListEntry, "id" | "status" | "brief" | "live" | "changedFiles" | "failed">;
 };
 
 const LIVE_WORDS: Record<WorkerView["state"], string> = {

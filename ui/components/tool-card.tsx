@@ -250,7 +250,7 @@ function status(name: string, args: Args, previous: PreviousContent | undefined,
   if (!result) return running ? "running" : asking ? "waiting for your answer" : "did not finish";
   if (result.isError) return "error";
   const job = result.backgroundJob;
-  if (job && name === "shell") return showMarks.value ? "background" : `background job #${job.id}`;
+  if (job && name === "shell") return "background";
   if (job && name === "job") {
     if (job.exitCode !== undefined) return `exit ${job.exitCode}`;
     if (job.stopRequested) return "stop unconfirmed";
@@ -337,12 +337,9 @@ export function ToolCard({
 }) {
   const a = argsOf(args);
   const id = name === "job" ? result?.backgroundJob?.id ?? jobId(a) : undefined;
-  // With task marks on, the mark names the job, so the subject need not say its number again.
   const [open, onToggle] = useOpen();
   const list = name === "tasks" ? tasksOf(a) : undefined;
-  // Open, the plan's items say what is being worked on; its heading need not as well.
-  const about = list && open ? progress(list) : id === undefined ? subject(name, a) : showMarks.value ? jobSubject || "background job" : `#${id}${jobSubject ? ` · ${jobSubject}` : ""}`;
-  // The task mark the user chose in Appearance (#121): a background command keeps its job number wherever it shows.
+  const about = list && open ? progress(list) : id === undefined ? subject(name, a) : jobSubject || "background job";
   const mark = name === "shell" && result?.backgroundJob && !result.isError ? result.backgroundJob.id : id;
   const command = name === "shell" ? str(a.command) : undefined;
   // In words, the model's when it gave them; the command itself is on hover and inside.
@@ -366,7 +363,7 @@ export function ToolCard({
   const workers = chief && callId ? delegateRows(chief, callId) : [];
   const exceptions = workers.filter(row => ["failed", "stopped", "cancelled"].includes(row.state));
   const heading = <>
-    {mark !== undefined && <TaskMark n={mark} />}
+    {mark !== undefined && showMarks.value && <TaskMark n={mark} />}
     {does ? <span class="does" title={command}>{does}</span> : <span class="tool-name">{skillName ? skillVerb : name === "job" && a.stop === true ? stage === "running" ? "Stopping job" : "Stop job" : verb(name, previous, stage)}</span>}
     {!does && (skillName || about !== undefined) && (
       // A job and a plan are told in words; anything else by its path, pattern or command.
@@ -385,6 +382,7 @@ export function ToolCard({
       {/* Closed: one line, until a click (or Ctrl+O) opens it; what is inside is rendered only while open. */}
       {name === "job" && !result ? <div class="job-pending">{heading}</div> : <details open={open} onToggle={onToggle}>
         <summary>{heading}</summary>
+        {open && mark !== undefined && !showMarks.value && <small class="muted">Job #{mark}</small>}
         {chief && callId && <DelegateWorkers chief={chief} callId={callId} rows={workers} />}
         {open && name !== "job" && <Body name={name} args={a} previous={previous} result={result} />}
         {/* The plan is all there is to a task list's result. */}

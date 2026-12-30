@@ -50,7 +50,7 @@ const write = (path: string, text: string) => {
 const userConfig = () => join(box.home, "config.json");
 const projectConfig = () => join(box.work, ".quartermaster", "config.json");
 
-/** Open the page, then Settings from the sidebar's footer, on `section`, with the project folder chosen. */
+/** Open a Settings section with the project folder selected. */
 async function openSettings(section: string, env: Record<string, string> = {}): Promise<void> {
   core = await serve(box, env);
   page = await browser.newPage();
@@ -254,7 +254,7 @@ test("the network log lists a login's calls, newest first", async () => {
   expect((await box.run(["login", "copilot"], "", copilot.env)).code).toBe(0);
   const logged = readFileSync(join(box.home, "network.jsonl"), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
   expect(logged.length).toBeGreaterThan(1);
-  await openSettings("Network");
+  await openSettings("Network", { ...copilot.env, QM_UPDATE_CHECK: "0" });
 
   const rows = page.locator("#network-log tbody tr");
   await rows.first().waitFor();

@@ -93,7 +93,8 @@ test("a workflow is set up by talking: the model asks, shows the plan, changes i
 test("a goal can be picked with nothing typed, from no session at all; a plan that cannot run is asked for again", async () => {
   fake.script({ chunks: ["What should be true when it is done?"] }, reply({ kind: "goal", goal: "Make it faster" }), reply({ kind: "goal", name: "Speed", goal: "Make it faster", criteria: ["Opens in under 1 s"] }),
     { chunks: ["Done, 0.8 s."] }, { chunks: ['{"verdict":"met","evidence":["0.8 s"]}'] });
-  await page.locator("#sidebar").getByRole("button", { name: "Workflows" }).click();
+  await page.locator("#new-session").click();
+  await page.locator("#new-session-form .studio-trigger").click();
   await pick(/^Goal/);
   // No session is shown, so the pick waits in the new-session form.
   await page.locator("#new-session-form .pick-tag", { hasText: "Goal" }).waitFor();
@@ -124,7 +125,8 @@ test("a pick can be put away, and one waiting for a session is dropped when the 
   await page.locator("#live").getByText("Hello.").waitFor();
   expect(sent(0)).not.toContain("qm-plan");
   await page.getByRole("link", { name: "Quartermaster" }).click();
-  await page.locator("#sidebar").getByRole("button", { name: "Workflows" }).click();
+  await page.locator("#new-session").click();
+  await page.locator("#new-session-form .studio-trigger").click();
   await pick(/^Goal/);
   await page.locator("#new-session-form .pick-tag").waitFor();
   await page.getByRole("link", { name: "Quartermaster" }).click();

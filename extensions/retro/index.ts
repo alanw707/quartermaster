@@ -21,6 +21,7 @@
  */
 import type { ExtensionApi } from "../../src/extensions.ts";
 import { localDay, memoryFilesIn, projectMemoryDir, readMemoryFile, userMemoryDir, type Memory } from "../../src/memory/files.ts";
+import { activityReview } from "../../src/activity-review.ts";
 import { MemoryIndex } from "../../src/memory/index.ts";
 import { hashFiles, staleMemories, type StaleReason } from "../../src/memory/provenance.ts";
 import { textOf } from "../../src/message-text.ts";
@@ -64,17 +65,17 @@ export default function retro(qm: ExtensionApi): void {
     return rest;
   };
 
-  /** The message of nearest memories, sent before the retrospective's instruction. */
-  const sendNearest = () => {
-    // This list includes even expired removal candidates. Never bypass the
-    // automatic recall policy; explicit tool reads still include warnings.
-    if (!qm.settings.memory.integrity) qm.sendMessage(nearestMemories(cwd, qm.record.events()), { deliverAs: "nextTurn" });
+  const sendEvidence = () => {
+    const events = qm.record.events();
+    // Integrity mode forbids automatic recall, not review of this session's outcomes.
+    const memories = qm.settings.memory.integrity ? "" : nearestMemories(cwd, events);
+    qm.sendMessage([memories, activityReview(events)].filter(Boolean).join("\n\n"), { deliverAs: "nextTurn" });
   };
 
   qm.registerCommand("retro", {
     description: "Look back on the session: propose what to remember and what to change",
     run() {
-      sendNearest();
+      sendEvidence();
       asked = true;
       qm.sendMessage(prompt.text, { deliverAs: "nextTurn", triggerTurn: true, prompt: ref });
       return "Running the retrospective.";
@@ -93,7 +94,7 @@ export default function retro(qm: ExtensionApi): void {
     if (auto !== "end" || (reason !== "user_exit" && reason !== "handoff")) return;
     const turns = qm.record.events().filter((event) => event.type === "turn_usage").length;
     if (turns < minTurns) return;
-    sendNearest();
+    sendEvidence();
     return { turn: prompt.text, prompt: ref, reply: take };
   });
 }

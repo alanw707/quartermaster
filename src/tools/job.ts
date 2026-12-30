@@ -21,6 +21,8 @@ export const MAX_JOB_WAIT = 600;
 const UNREAD_CHARS = 1_000_000;
 
 type Job = {
+  commandKey: string;
+  resolved?: true;
   goalId?: string;
   id: number;
   command: string;
@@ -64,7 +66,7 @@ export type Adopted = {
   killSync?: () => void;
 };
 
-export type JobStatus = { passed?: number; failed?: number; output?: string; lastOutputAt?: number; id: number; command: string; purpose?: string; startedAt: number; endedAt?: number; exitCode?: number; stopped: boolean };
+export type JobStatus = { resolved?: true; passed?: number; failed?: number; output?: string; lastOutputAt?: number; id: number; command: string; purpose?: string; startedAt: number; endedAt?: number; exitCode?: number; stopped: boolean };
 
 /** What a job is for, in the words the conversation shows for the same command. No model call. */
 export const jobPurpose = (command: string): string => commandWords(command) ?? "Shell task";
@@ -94,6 +96,7 @@ export class Jobs {
       this.foreground.delete(exited);
       this.lostExits.add(id);
     });
+    return id;
   }
   private readonly jobs = new Map<number, Job>();
   // Activity rotation must not turn a lost exit into confirmed cleanup.
@@ -105,11 +108,31 @@ export class Jobs {
   private publishTimer?: ReturnType<typeof setTimeout>;
   backgroundAfterMs?: number;
   onChange?: (jobs: JobStatus[]) => void;
+  onOutcome?: (result: { job: number; exitCode?: number; stopped: boolean; resolved?: true }) => void;
+
+  private record(job: Job) {
+    this.onOutcome?.({ job: job.id, exitCode: job.exitCode, stopped: job.stopped, resolved: job.resolved });
+  }
+
+  /** Match the entire script, not the bounded display label. Never clear a concurrent failure. */
+  succeeded(command: string, startedAt: number, goalId?: string) {
+    if (!this.jobs.size) return;
+    const key = Bun.SHA256.hash(command, "hex");
+    let changed = false;
+    for (const job of this.jobs.values()) {
+      if (job.commandKey !== key || job.goalId !== goalId || job.endedAt === undefined || job.endedAt > startedAt ||
+          job.resolved || job.stopped || job.exitCode === undefined || job.exitCode === 0) continue;
+      job.resolved = true;
+      this.record(job);
+      changed = true;
+    }
+    if (changed) this.onChange?.(this.snapshot());
+  }
 
   snapshot(): JobStatus[] {
     return [...this.jobs.values()]
-      .map(({ id, command, summary, startedAt, lastOutputAt, endedAt, exitCode, stopped, passed, failed }) =>
-        ({ id, lastOutputAt, passed, failed, output: this.previews.get(id), command: command.split("\n")[0]!.slice(0, 180), purpose: summary ?? jobPurpose(command), startedAt, endedAt, exitCode, stopped }));
+      .map(({ id, command, summary, resolved, startedAt, lastOutputAt, endedAt, exitCode, stopped, passed, failed }) =>
+        ({ id, ...(resolved && { resolved }), lastOutputAt, passed, failed, output: this.previews.get(id), command: command.split("\n")[0]!.slice(0, 180), purpose: summary ?? jobPurpose(command), startedAt, endedAt, exitCode, stopped }));
   }
 
   // An interrupt kills foreground processes. Steering only releases the wait.
@@ -155,6 +178,7 @@ export class Jobs {
     if (this.running().length >= MAX_JOBS) return undefined;
     const job: Job = {
       id: this.next++,
+      commandKey: Bun.SHA256.hash(run.command, "hex"),
       goalId: this.foreground.get(run.exited) ?? this.owner?.id,
       command: run.command.length > JOB_COMMAND_CHARS ? run.command.slice(0, JOB_COMMAND_CHARS) + "\n… [script truncated in job status]" : run.command,
       ...(run.summary?.trim() ? { summary: run.summary.replace(/\s+/g, " ").trim().slice(0, 100) } : {}),
@@ -211,7 +235,11 @@ export class Jobs {
       if (id < this.next - 8 && this.jobs.get(id)?.endedAt) this.previews.delete(id);
     }
     this.onChange?.(this.snapshot());
-    void job.ended.then(() => this.onChange?.(this.snapshot()));
+    void job.ended.then(() => {
+      this.record(job);
+      if (job.exitCode === 0 && !job.stopRequested) this.succeeded(run.command, run.startedAt, job.goalId);
+      this.onChange?.(this.snapshot());
+    });
     return {
       id: job.id,
       heard: (piece) => {

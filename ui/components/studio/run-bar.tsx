@@ -48,9 +48,9 @@ export const pickHint = (pick: PlanPick) =>
 
 export function LibraryButton() {
   return (
-    <button type="button" class="studio-link" onClick={() => show(currentSessionId.value)}>
+    <button type="button" class="studio-trigger" aria-label="Run workflows, goals and workers" onClick={() => show(currentSessionId.value)}>
       <Icon name="workflow" />
-      Workflows
+      Run
     </button>
   );
 }

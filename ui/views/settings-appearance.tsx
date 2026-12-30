@@ -40,7 +40,7 @@ const DESIGN_LAYOUT: Record<Look["design"], Pick<Look, "times" | "messages" | "s
 const HELP: Partial<Record<keyof Look, string>> = {
   messages: "How your own messages sit in the conversation.",
   steps: "How each tool call the model makes is drawn.",
-  marks: "A background command keeps one mark in the chat and in Activity, so you can tell which is which. Labels read like a prompt book's cues.",
+  marks: "Choose how to identify background jobs in chat. With None, job numbers appear only in expanded details.",
   density: "The space between turns and steps.",
   mode: "Match Windows follows Windows' own light or dark setting, and changes with it.",
 };
