@@ -3,12 +3,7 @@ import { chromium, type Browser, type Page } from "playwright-core";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
 
-/**
- * Milestone six, Calm Exchange: one-line cards whose bodies render only when
- * open, Ctrl+O for every card, reads and searches grouped into one Explored
- * row, a search that found nothing dimmed. Driven in the installed Edge
- * through Playwright against the real `qm serve` and the fake provider.
- */
+/** Calm Exchange: compact and expanded tool cards in Edge against the real core and fake provider. */
 
 const KEY = "sk-ant-test-0000-not-a-real-key";
 
@@ -315,8 +310,10 @@ test("Chat nests only quiet polls under the shell activity and keeps failures an
   const activity = live.locator(".job-activity");
   const history = activity.locator(".job-polls");
   await history.getByText("2 checks · no new output").waitFor({ timeout: 8000 });
-  expect(await activity.locator(".card[data-tool='shell'] > details > summary .status").textContent()).toBe("background job #1");
-  const error = live.locator(".card[data-tool='job'].failed", { hasText: "#99" });
+  const shell = activity.locator(".card[data-tool='shell'] > details > summary");
+  expect(await shell.locator(".status").textContent()).toBe("background");
+  expect(await shell.textContent()).not.toContain("#1");
+  const error = live.locator(".card[data-tool='job'].failed").filter({ hasText: "error" });
   await error.waitFor();
   expect(await error.locator(".status").textContent()).toBe("error");
   // The wait itself is told in Activity, beside its job, and not in the chat as well.
@@ -328,9 +325,11 @@ test("Chat nests only quiet polls under the shell activity and keeps failures an
   const inspect = async (chat: typeof live) => {
     await chat.locator("details.worked > summary").click();
     expect(await chat.locator(".card[data-tool='job']").count()).toBe(2);
-    const unknown = chat.locator(".card[data-tool='job'].failed", { hasText: "#99" });
+    const unknown = chat.locator(".card[data-tool='job'].failed", { hasText: "error" });
     expect(await unknown.locator(".status").textContent()).toBe("error");
+    expect(await unknown.locator("summary").first().textContent()).not.toContain("#99");
     await unknown.locator("summary").first().click();
+    await unknown.getByText("Job #99", { exact: true }).waitFor();
     await unknown.locator(".result > summary").click();
     expect(await unknown.locator(".arguments").count()).toBe(0);
     expect(await unknown.locator(".result pre").innerText()).toContain("There is no job 99.");

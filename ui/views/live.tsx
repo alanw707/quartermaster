@@ -15,6 +15,7 @@ import { WorktreeOffer } from "../components/worktree-offer.tsx";
 import { Composer } from "../components/composer.tsx";
 import { callRow, ChatCallIndex, endedThenContinued, ExchangeItem, itemRole, itemRow, resultRow, UsageRow, Who, noticeWords } from "../components/exchange.tsx";
 import { elapsed, Thinking, Turns, type Row } from "../components/turns.tsx";
+import { PinnedPlan } from "../components/task-list.tsx";
 import { ReplyText } from "../components/reply-text.tsx";
 import { PermissionPrompt } from "../components/permission-prompt.tsx";
 import { BudgetPrompt } from "../components/budget-prompt.tsx";
@@ -83,7 +84,7 @@ export function Live({ session }: { session: LiveSession }) {
         {session.running && session.gate.value && (
           <WorkflowGate gate={session.gate.value} busy={session.busy.value} answer={(decision) => session.answerGate(session.gate.value!.stage, decision)} />
         )}
-        {/* On the message box's top edge: what runs, and what the next message steers. Of one height while anything runs. */}
+        {session.running && <PinnedPlan session={session} />}
         <div class="activity-lane" role="region" aria-label="Live activity"><ActivityCard key={session.id} session={session} /></div>
         {session.running && <Composer session={session} />}
         {!session.running && !continuedIn && <ContinueOffer id={session.id} endReason={session.endReason} />}
