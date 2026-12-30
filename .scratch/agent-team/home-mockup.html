@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Quartermaster Home (mockup)</title>
+<title>Quartermaster Home and bots (mockup)</title>
 <style>
 /* Throwaway mockup. Tokens copied from ui/style.css so it looks like the app. All content is made up. */
 :root {
@@ -67,6 +67,7 @@ section + section { margin-top: 2.25rem; }
 h2 { font-size: var(--md); font-weight: 600; margin-bottom: .5rem; }
 .row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .25rem 1rem; align-items: center; padding: .75rem 0; border-top: 1px solid var(--line); }
 .row p { text-wrap: pretty; }
+[aria-invalid=true] { border-color: light-dark(#c0362c, #f87171) !important; }
 .meta { color: var(--muted); font-size: var(--xs); }
 .meta b { color: var(--text); font-weight: 600; }
 .acts { display: flex; flex-wrap: wrap; gap: .5rem; }
@@ -88,6 +89,22 @@ h2 { font-size: var(--md); font-weight: 600; margin-bottom: .5rem; }
 .starts { margin-top: 1.25rem; display: grid; gap: .5rem; justify-items: start; }
 .starts button { text-align: left; }
 
+.bots .row { grid-template-columns: minmax(0, 1fr) auto; padding: .875rem 0; }
+.bots .open { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 0; }
+.bots .open:hover b { text-decoration: underline; text-underline-offset: 3px; }
+.switch { width: 2.75rem; height: 1.5rem; padding: 0; border-radius: 1rem; position: relative; background: var(--surface); }
+.switch::after { content: ""; position: absolute; top: .1875rem; left: .1875rem; width: 1rem; height: 1rem; border-radius: 50%; background: var(--muted); transition: transform .15s ease-out; }
+.switch[aria-checked=true] { background: var(--accent); border-color: var(--accent); }
+.switch[aria-checked=true]::after { transform: translateX(1.25rem); background: var(--accent-fg); }
+#botacts { gap: .5rem; } #botacts button { background: var(--surface); border-color: var(--control); color: var(--text); font-weight: 400; } #botacts button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); font-weight: 600; }
+.lead + section { margin-top: 1.25rem; }
+.lead { font-size: var(--reply); line-height: 1.55; max-width: 65ch; text-wrap: pretty; }
+dl { margin: 0; } dl > div { display: grid; grid-template-columns: 10rem minmax(0, 1fr); gap: .25rem 1rem; padding: .625rem 0; border-top: 1px solid var(--line); }
+dt { color: var(--muted); } dd { margin: 0; }
+.form { display: grid; gap: 1.25rem; } .form label { display: grid; gap: .375rem; font-weight: 600; } .form small { font-weight: 400; color: var(--muted); font-size: var(--xs); }
+.form input, .form textarea, .form select { font: inherit; font-weight: 400; color: inherit; background: var(--input); border: 1px solid var(--control); border-radius: 6px; padding: .5rem .75rem; width: 100%; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem; }
+
 .thread { display: grid; gap: 1.25rem; font-size: var(--reply); line-height: 1.6; }
 .me { justify-self: end; max-width: 80%; background: var(--surface); border-radius: 14px; padding: .75rem 1rem; font-size: var(--md); }
 .day { color: var(--muted); font-size: var(--xs); text-align: center; }
@@ -106,6 +123,8 @@ textarea::placeholder { color: var(--muted); opacity: 1; }
   .views button { flex: 1; min-height: 2.75rem; }
   .needs .row { grid-template-columns: minmax(0, 1fr); gap: .75rem; }
   .acts button { min-height: 2.75rem; }
+  .pair, dl > div { grid-template-columns: minmax(0, 1fr); }
+  .phonenav { display: flex !important; } 
 }
 </style>
 </head>
@@ -117,24 +136,26 @@ textarea::placeholder { color: var(--muted); opacity: 1; }
   <button data-state="new" aria-pressed="false">First time</button>
   <button id="mode" aria-pressed="false">Light</button>
 </div>
+<div class="phonenav" style="display:none;gap:.25rem;padding:.25rem .75rem;border-bottom:1px solid var(--line)"><button class="plain" data-go="home">northstar</button><button class="plain" data-go="bots">Bots</button></div>
 <div class="app">
   <nav aria-label="Sidebar">
     <div class="wordmark">Quartermaster</div>
     <button class="new">New session</button>
     <div>
       <div class="project">northstar</div>
-      <a href="#" aria-current="page"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 9l7-6 7 6v8h-5v-5H8v5H3z"/></svg><span>Home</span><span class="n" id="badge" aria-label="2 need you">2</span></a>
+      <a href="#" data-go="home" aria-current="page"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 9l7-6 7 6v8h-5v-5H8v5H3z"/></svg><span>Home</span><span class="n" id="badge" aria-label="2 need you">2</span></a>
       <a href="#"><span>Try a faster cart query</span><span class="when">Mon</span></a>
       <a href="#"><span>Why do refunds round down?</span><span class="when">Fri</span></a>
       <div class="project">field-notes</div>
       <a href="#"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 9l7-6 7 6v8h-5v-5H8v5H3z"/></svg><span>Home</span></a>
     </div>
-    <div class="foot"><a href="#"><span>Agents</span></a><a href="#"><span>Settings</span></a></div>
+    <div class="foot"><a href="#" data-go="bots"><span>Bots</span></a><a href="#"><span>Agents</span></a><a href="#"><span>Settings</span></a></div>
   </nav>
   <main>
     <div class="head">
-      <h1>northstar</h1><span class="repos">api, web and docs</span>
-      <div class="views" role="group" aria-label="View"><button data-view="home" aria-pressed="true">Home</button><button data-view="thread" aria-pressed="false">Conversation</button></div>
+      <h1 id="title">northstar</h1><span class="repos" id="sub">api, web and docs</span>
+      <div class="views" id="views" role="group" aria-label="View"><button data-view="home" aria-pressed="true">Home</button><button data-view="thread" aria-pressed="false">Conversation</button></div>
+      <div class="views" id="botacts"></div>
     </div>
     <div class="scroll"><div class="col" id="body" aria-live="polite"></div></div>
     <div class="composer"><form><textarea rows="1" aria-label="Message Quartermaster" placeholder="Tell Quartermaster what you need"></textarea><button class="primary" type="submit">Send</button></form></div>
@@ -151,15 +172,23 @@ const seed = () => ({
     { who: "Security reviewer", what: "Checking the new sign-in route", where: "api", time: "1 min" },
     { who: "Researcher", what: "Comparing ways to retry failed payments", where: "web search", time: "6 min" },
   ],
-  done: [["Explorer mapped where prices get rounded", "09:12"], ["Editor fixed four broken links in docs", "08:40"], ["Morning check of dependencies: nothing to fix, no tokens used", "07:00"]],
+  done: [["Explorer mapped where prices get rounded", "09:12"], ["Editor fixed four broken links in docs", "08:40"], ["Caretaker checked dependencies: nothing to fix, no tokens used", "07:00"]],
   idea: "Two web tests failed on and off all week. A debugger could look into them.",
 });
+const bots = [
+  { name: "Quartermaster", on: true, lead: true, mission: "Turn what you ask for into work, give it to the right agents, and bring back the result.", voice: "Direct and practical. Says when it disagrees.", wakes: "When you write, or an agent reports", alone: "Start the work you asked for", agents: "All of them", used: "", notes: ["Checkout code lives in api/src/cart", "You prefer small pull requests"] },
+  { name: "Lookout", on: true, mission: "Keep main green. A failure is understood within the hour and never reported twice.", voice: "Calm and brief. What broke, why, and what it would do.", wakes: "When a check fails", alone: "Read and suggest", agents: "Debugger, Tester", used: "18k of 200k tokens today", notes: ["The coupon tests fail when run after midnight UTC", "Ignore the preview build on docs branches"] },
+  { name: "Caretaker", on: true, mission: "No outdated dependencies, dead code, or branches nobody needs.", voice: "Unhurried. Groups small things into one message.", wakes: "Weekdays at 07:00", alone: "Read and suggest", agents: "Explorer, Editor", used: "0 of 100k tokens today", notes: ["Stay on version 4 of the date library until spring"] },
+  { name: "Scribe", on: false, mission: "Docs and release notes that match the code.", voice: "Plain words, short sentences.", wakes: "After a merge", alone: "Read and suggest", agents: "Explorer, Editor", used: "Up to 100k tokens a day", notes: [] },
+];
+let bot = null, paused = false;
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 let data = seed(), state = "busy", view = "home";
 const $ = (s) => document.querySelector(s), body = $("#body");
 const row = (left, right = "") => `<li class="row"><div>${left}</div>${right}</li>`;
 const working = () => `<section class="working"><h2>Working</h2><ul>${data.working.map((w) => row(`<p><span class="dot"></span>${w.what}</p><p class="meta"><b>${w.who}</b> in ${w.where}</p>`, `<span class="time">${w.time}</span>`)).join("")}</ul></section>`;
 const done = () => `<section class="done"><h2>Done today</h2><ul>${data.done.map(([t, at]) => row(`<p>${t}</p>`, `<span class="time">${at}</span>`)).join("")}</ul></section>`;
-const idea = () => data.idea ? `<section><h2>Suggested</h2><ul>${row(`<p>${data.idea}</p>`, `<div class="acts"><button data-idea="start">Start</button><button class="plain" data-idea="no">Dismiss</button></div>`)}</ul></section>` : "";
+const idea = () => data.idea ? `<section><h2>Suggested</h2><ul>${row(`<p>${data.idea}</p><p class="meta"><b>Lookout</b> noticed this</p>`, `<div class="acts"><button data-idea="start">Start</button><button class="plain" data-idea="no">Dismiss</button></div>`)}</ul></section>` : "";
 function home() {
   if (state === "new") return `<div class="calm"><h2>What does northstar need?</h2><p>Say what you want in your own words. Quartermaster plans it, picks the agents, and comes back when something needs you.</p><div class="starts"><button data-fill="Find out why checkout is slow">Find out why checkout is slow</button><button data-fill="Review the last week of changes for security">Review the last week of changes for security</button><button data-fill="Bring the docs up to date with the code">Bring the docs up to date with the code</button></div></div>`;
   if (state === "quiet") return `<div class="calm"><h2>Nothing needs you</h2><p>Nobody is working. The next check of dependencies is tomorrow at 07:00.</p></div>${done()}`;
@@ -167,8 +196,29 @@ function home() {
   return needs + working() + done() + idea();
 }
 const thread = () => state === "new" ? home() : `<div class="thread"><p class="day">Yesterday</p><p class="me">Empty carts crash checkout. Fix it, and get guest carts ready for sign-in.</p><p>I split this in two. The crash is small, so a developer is on it now. Guest carts touch both api and web, so an architect is working out the shape first.</p><p class="day">Today</p><p>The crash is fixed and reviewed. It came from adding up an empty list without a starting value.</p><p>For guest carts I need one decision from you: should a guest’s cart survive signing in? If it does, two carts can hold the same item, and I would add the quantities together.</p></div>`;
+const toggle = (b) => b.lead ? `<span class="time">Always on</span>` : `<button class="switch" role="switch" aria-checked="${b.on}" aria-label="${esc(b.name)}" data-toggle="${esc(b.name)}"></button>`;
+const botList = () => `<ul class="bots">${bots.map((b) => row(`<button class="open" data-bot="${esc(b.name)}"><b>${esc(b.name)}</b><p>${esc(b.mission)}</p><p class="meta">${b.on || b.lead ? (paused && !b.lead ? "Paused" : esc(b.wakes)) : "Off"}</p></button>`, toggle(b))).join("")}</ul>`;
+const fact = (k, v) => v ? `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>` : "";
+const botPage = () => `<p class="lead">${esc(bot.mission)}</p><section><dl>${fact("Personality", bot.voice)}${fact("Wakes", bot.wakes)}${fact("May do alone", bot.alone)}${fact("Agents", bot.agents)}${fact("Budget", bot.used)}</dl></section>
+<section><h2>What it remembers</h2>${bot.notes.length ? `<ul>${bot.notes.map((n, i) => row(`<p>${esc(n)}</p>`, `<button class="plain" data-forget="${i}" aria-label="Forget: ${esc(n)}">Forget</button>`)).join("")}</ul>` : `<p class="meta">Nothing yet. It writes a note when something will matter next time.</p>`}</section>`;
+const botForm = () => `<div class="form">
+<div class="pair"><label>Name<input id="b-name" placeholder="Pricewatch"></label><label>Start from<select id="b-from"><option value="">Empty</option>${bots.filter((b) => !b.lead).map((b) => `<option>${esc(b.name)}</option>`).join("")}</select></label></div>
+<label>Mission<small>What is it responsible for, and when has it done well?</small><textarea id="b-mission" rows="3" placeholder="Prices on the site always match the price list."></textarea></label>
+<label>Personality<small>How it talks. This never changes what it may do.</small><textarea id="b-voice" rows="2" placeholder="Friendly, exact, gives the numbers first."></textarea></label>
+<div class="pair"><label>Wakes<select id="b-wakes"><option>Only when you write</option><option>Weekdays at 08:00</option><option>When a check fails</option><option>After a merge</option></select></label>
+<label>May do alone<select id="b-alone"><option>Read and suggest</option><option>Read, suggest and start agents</option></select></label></div>
+<div class="pair"><label>Token budget<select id="b-budget"><option value="100k">100k a day</option><option value="50k">50k a day</option><option value="200k">200k a day</option></select></label><label>For<select><option>northstar only</option><option>All projects</option></select></label></div>
+<div class="acts"><button class="primary" data-create>Create</button><button class="plain" data-go="bots">Cancel</button></div><p class="meta">Rather talk it through? Tell Quartermaster what you want watched, and it fills this in for you to check.</p></div>`;
 function draw() {
-  body.innerHTML = view === "home" ? home() : thread();
+  const inBots = view.startsWith("bot"), page = { bots: botList, botpage: botPage, botnew: botForm, home, thread }[view];
+  body.innerHTML = page();
+  $("#title").textContent = view === "bots" ? "Bots" : view === "botpage" ? bot.name : view === "botnew" ? "New bot" : "northstar";
+  $("#sub").textContent = view === "bots" ? "Lasting teammates. They give the work to agents." : inBots ? "" : "api, web and docs";
+  $("#views").hidden = inBots; $("#botacts").hidden = !inBots || view === "botnew";
+  $("#botacts").innerHTML = view === "bots" ? `<button data-pause aria-pressed="${paused}">${paused ? "Resume bots" : "Pause bots"}</button><button class="primary" data-new>New bot</button>` : `<button data-go="bots">All bots</button><button>Edit</button>`;
+  $(".composer").hidden = view === "bots" || view === "botnew";
+  $(".composer textarea").placeholder = view === "botpage" && !bot.lead ? `Message ${bot.name}` : "Tell Quartermaster what you need";
+  document.querySelectorAll("nav [data-go]").forEach((a) => (a.dataset.go === "bots") === inBots ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
   const n = state === "busy" ? data.needs.length : 0;
   $("#badge").hidden = !n; $("#badge").textContent = n; $("#badge").setAttribute("aria-label", `${n} need you`);
   document.querySelectorAll("[data-state]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.state === state));
@@ -182,9 +232,27 @@ document.addEventListener("click", (e) => {
   if (b.id === "mode") { const light = document.documentElement.dataset.mode === "dark"; document.documentElement.dataset.mode = light ? "light" : "dark"; b.setAttribute("aria-pressed", light); }
   if (b.dataset.need) { const n = data.needs.find((x) => x.id === b.dataset.need); data.needs = data.needs.filter((x) => x !== n); if (n.next) data.working.unshift(n.next); if (n.done) data.done.unshift([n.done, "now"]); draw(); }
   if (b.dataset.idea) { if (b.dataset.idea === "start") data.working.unshift({ who: "Debugger", what: "Finding out why two tests fail on and off", where: "web", time: "now" }); data.idea = ""; draw(); }
-  if (b.dataset.fill) { $("textarea").value = b.dataset.fill; $("textarea").focus(); }
+  if (b.dataset.go) { view = b.dataset.go; draw(); }
+  if (b.dataset.bot) { bot = bots.find((x) => x.name === b.dataset.bot); view = "botpage"; draw(); }
+  if (b.dataset.toggle) { const x = bots.find((y) => y.name === b.dataset.toggle); x.on = !x.on; draw(); document.querySelector(`[data-toggle="${CSS.escape(x.name)}"]`).focus(); }
+  if ("pause" in b.dataset) { paused = !paused; draw(); $("[data-pause]").focus(); }
+  if ("new" in b.dataset) { view = "botnew"; draw(); $("#b-name").focus(); }
+  if (b.dataset.forget) { bot.notes.splice(+b.dataset.forget, 1); draw(); }
+  if ("create" in b.dataset) {
+    const missing = ["#b-name", "#b-mission"].map($).find((x) => !x.value.trim());
+    if (missing) { missing.setAttribute("aria-invalid", "true"); missing.focus(); return; }
+    bot = { name: $("#b-name").value.trim(), on: true, mission: $("#b-mission").value.trim(), voice: $("#b-voice").value.trim(), wakes: $("#b-wakes").value, alone: $("#b-alone").value, agents: "Picked for each job", used: `0 of ${$("#b-budget").value} tokens today`, notes: [] };
+    bots.push(bot); view = "botpage"; draw();
+  }
+  if (b.dataset.fill) { $(".composer textarea").value = b.dataset.fill; $(".composer textarea").focus(); }
 });
-$("form").addEventListener("submit", (e) => e.preventDefault());
+document.addEventListener("input", (e) => e.target.removeAttribute("aria-invalid"));
+document.addEventListener("change", (e) => {
+  if (e.target.id !== "b-from") return;
+  const from = bots.find((x) => x.name === e.target.value);
+  $("#b-mission").value = from ? from.mission : ""; $("#b-voice").value = from ? from.voice : "";
+});
+$(".composer form").addEventListener("submit", (e) => e.preventDefault());
 draw();
 </script>
 </body>

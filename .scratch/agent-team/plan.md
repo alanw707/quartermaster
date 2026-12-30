@@ -174,11 +174,65 @@ A model you pin always wins. The worker's record says which model was picked and
 
 Record how each profile and model did: checks passed first time, retries, review findings, cost and time. The existing retrospective can then **propose** a change, such as "Explorer on luna needed a retry in 6 of 10 jobs, try terra". You accept or decline. It never rewrites its own instructions silently.
 
-### 8. A lasting lead
+### 8. Bots
 
-Several products now have a "bot": a named teammate that stays, remembers and works on a schedule, and gives the actual jobs to short-lived workers. For us that is the lead, not the specialists.
+Several products now have a "bot": a named teammate that stays, remembers and works on a schedule, and gives the actual jobs to short-lived workers. For us the first one is the lead, Quartermaster. You can add your own beside it.
 
-**Names.** You talk to **Quartermaster**. Its specialists are the **crew**, and each one is still an *agent*. We don't call them bots: in other products a bot is the lasting teammate, which would mislead here.
+**Two kinds of helper, and the words for them:**
+
+| | Bot | Agent |
+| --- | --- | --- |
+| What it is | A lasting teammate with a name, personality and mission | A specialist for one job |
+| How long | Until you remove it | Until it reports, or is sent back for a fix |
+| Memory | Its own, which you can edit | Only the job it was given |
+| You talk to it | Yes | Usually through a bot |
+| Changes code | Never itself. It gives the job to an agent | Yes, in its own worktree |
+
+**What makes a bot.** A Markdown file, like an agent profile, so it can be read, copied and shared:
+
+```markdown
+---
+description: Watches the build and gets to the bottom of failures
+extends: lookout
+projects: northstar
+triggers: check-failed
+schedule: weekdays 08:00
+may: read, suggest
+agents: debugger, tester
+tokenBudget: 200000 per day
+---
+## Mission
+Keep main green. A failure is understood within the hour, and never reported twice.
+
+## Personality
+Calm and brief. Says what broke, why, and what it would do. No small talk.
+```
+
+| Part | What it does |
+| --- | --- |
+| **Mission** | What it is responsible for, and when it has done well. Everything it starts must serve this |
+| **Personality** | How it talks and how readily it speaks up. It changes the tone, never what the bot may do |
+| **Memory** | What it has learned for its mission. It may suggest merging or removing notes, and only when some have changed. You approve |
+| **When it wakes** | You, a schedule, or a trigger |
+| **What it may do alone** | `read` and `suggest` unless you allow more. Asking you always works |
+| **Agents** | The specialists it may use |
+| **Budget** | A limit on its own work. It stops there and tells you |
+
+**Ready-made bots.** Only Quartermaster is on. The others wait in Settings until you turn them on.
+
+| Bot | Mission | Wakes |
+| --- | --- | --- |
+| **Quartermaster** | The lead. Turns what you ask for into work, picks the agents, brings back results | When you write, or an agent reports |
+| **Lookout** | Notices failed checks and flaky tests, and finds the cause | A failed check |
+| **Caretaker** | Outdated dependencies, dead code, leftover branches and worktrees | Weekly |
+| **Scribe** | Keeps docs and release notes true to the code | After a merge |
+
+**Your own bots.** In Settings, start from an empty bot or a ready-made one, or describe it to Quartermaster, which drafts the file. Nothing exists until you press **Create**. Files live in `~/.quartermaster/bots/`, or a project's `.quartermaster/bots/`.
+
+- **A project's bots start turned off.** A cloned repository can offer one, but it can't wake, spend tokens or do anything until you turn it on. It can't change your own bots.
+- **One owner for each piece of work.** Bots don't chat with each other. One can hand a job to Quartermaster, which decides.
+- **Alerts:** a Windows notification only when something needs you.
+- **Pause:** one switch stops every bot's background work.
 
 | Product | Borrow | Leave |
 | --- | --- | --- |
@@ -187,25 +241,26 @@ Several products now have a "bot": a named teammate that stays, remembers and wo
 | OpenAI Dots | An activity view that shows what needs you. Read-only background research | Memory you can't see or edit |
 | Claude Duet, Muse | One thread that never resets. Memory you can edit | A computer in the cloud |
 
-- **One conversation per project**, covering all of its repositories. Behind it are ordinary sessions linked by Handoffs, so records, costs and the Inspector keep working.
-- **Memory** is the existing memory files: you can read, edit and remove each one.
+- **One conversation with Quartermaster per project**, covering all of its repositories. Behind it are ordinary sessions linked by Handoffs, so records, costs and the Inspector keep working.
+- **Memory** uses the existing memory files, marked with the bot they belong to. You can read, edit and remove each one.
 - **Home** shows Needs you, Working and Done, in that order. See the [mockup](home-mockup.html).
 - **Schedules and triggers**, such as every morning or when a check fails on GitHub. They run while the PC is awake. A missed one runs once when it wakes, not once for each time it missed.
-- **Looking around** is read-only. It suggests work and never starts it.
+- **Looking around** is read-only. It suggests work, and starts it only if you gave that bot permission to.
 - **Off until you turn them on:** schedules and looking around, each with its own token budget. They use quota while nobody is watching.
 - What arrives from outside, such as an issue, a web page or a failed check, is information and never an instruction.
 
-**Token rules.** Being token efficient is what Quartermaster is for, so a lasting lead has to earn every request:
+**Token rules.** Being token efficient is what Quartermaster is for, so a bot has to earn every request:
 
+- **A bot that isn't working costs nothing.** Its mission, personality and memory are sent only when it runs, and mission and personality together stay under about 200 words.
 - **Home costs nothing.** It is built from the records already on disk. Opening or refreshing it never calls a model.
 - **Nothing waits on a model.** While agents work, the lead makes no requests. It is woken by a report, a question or a stall, and reports that arrive together are read together.
 - **Check before asking.** A schedule or trigger first runs a plain command, such as asking GitHub whether anything failed. No news means no model request.
 - **"One conversation" is what you see, not what is sent.** Handoffs keep each request small, and older parts are looked up only when needed.
 - **Memory is searched, not pasted in.** Only pinned notes go with every request.
-- **Small jobs don't get a team.** The lead does them in one session, on a fast model where that is enough.
+- **Small jobs don't get a team.** One agent does them, on a fast model where that is enough. A quick fix can still go in an ordinary session, with no bot involved.
 - **Results are short.** An agent sends its findings and where the evidence is, and the full text stays on disk.
 
-**Not doing:** a cloud computer, avatars, several lasting bots, or bots chatting in groups.
+**Not doing:** a cloud computer, avatars, or bots chatting in groups. Reaching a bot from Slack or a phone comes later, with issue #113.
 
 ## Releases
 
@@ -216,7 +271,7 @@ Each one is useful on its own.
 | **0.6.0 Right agent, right model, no leftovers** | Profiles, the ten built-in specialists, the Agents page, model picking, web search for the Researcher, review and send-back, finished workers folded away, clean-up rules | A mixed job runs with four profiles on at least two models. A limited tool is really refused. No unaccepted work is ever removed |
 | **0.7.0 A lead that leads** | First: Team mode, waking the lead, questions to the lead, stall handling, automatic review. Then: task board and messages between agents | Two agents settle an API question between them. A stalled one is noticed and replaced. The lead changes no file |
 | **0.8.0 Several repositories** | Workspaces, tasks per repository, grouped review | One request changes an API and its client in two repositories, each checked |
-| **0.9.0 A lasting lead** | One conversation per project, Home, editable memory, schedules, triggers and suggestions | After a week of real use, everything that needed you was on Home, nothing started without your yes, and scheduled work stayed inside its budget. Opening Home and a check with no news each made zero model requests |
+| **0.9.0 Bots** | Quartermaster as a lasting lead, Home, three more ready-made bots, your own bots, memory, schedules, triggers, alerts and pause | After a week of real use, everything that needed you was on Home, nothing started that you hadn't allowed, and scheduled work stayed inside its budget. Opening Home and a check with no news each made zero model requests |
 | **0.10.0 It learns** | Results per profile and model, proposals | A proposal shows its numbers and applies only after your yes |
 
 **Before Team mode becomes a default anywhere**, compare it with a single agent on the same tasks: success, cost and time, several runs each. This uses paid model quota, so ask first. If a single agent wins on small work, Team mode stays something you choose.
@@ -229,8 +284,9 @@ Each one is useful on its own.
 4. Other providers are off until you allow them.
 5. Clean-up is on by default, goes to Trash after 14 days, and never touches unaccepted work.
 6. No outside command-line agents (Claude Code, OpenCode) until 0.10.0 is out.
-7. The lasting lead comes after several repositories, because its conversation covers all of them.
-8. The specialists are agents and together the crew. Quartermaster is the lead.
+7. Bots come after several repositories, because Quartermaster's conversation covers all of them.
+8. Lasting teammates are bots, specialists for one job are agents. A bot never changes code itself.
+9. Only Quartermaster is on at first.
 
 ## What this changes in our records
 

@@ -156,7 +156,7 @@ The first place that has the name wins. This is the order prompt files already u
 - Team mode, waking the lead, the task board and messages between agents: 0.7.0.
 - Retrying a failed job automatically on a stronger model: 0.7.0. The chief sees the failure and can name a model.
 - Writing in several repositories from one session: 0.8.0.
-- A lasting lead with a Home screen, schedules and suggestions: 0.9.0.
+- Bots with a mission, personality and memory, and the Home screen: 0.9.0.
 - Proposing changes to agents from their results: 0.10.0.
 - Workers starting workers, and outside command-line agents.
 
