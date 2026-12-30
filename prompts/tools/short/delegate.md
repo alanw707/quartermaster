@@ -1,1 +1,1 @@
-Coordinate 1–4 independent workers. Each needs a standalone brief with objective, criteria, files and limits. Read jobs change nothing. Writes require developer acceptance from isolated worktrees. Verify and combine reports for the user.
+Coordinate 1–4 independent workers. Each needs a standalone brief with objective, criteria, files and limits. Read jobs change nothing. Writes require developer acceptance from isolated worktrees. Pick the narrowest agent. Verify and combine reports for the user.

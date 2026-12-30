@@ -457,6 +457,8 @@ export type SessionPromptOptions = {
   skills?: FoundSkills;
   /** Skills whose bodies go into the system prompt, chosen by `alwaysOnSkills` (issue #101). */
   alwaysOn?: readonly Skill[];
+  /** A worker's agent instructions: in the persona's place, or after a custom SYSTEM.md, which has none. */
+  agent?: PromptText;
   /** `skills.catalogue`: `names` advertises skills without their paths. */
   skillCatalogue?: "paths" | "names";
   catalogue?: string;
@@ -476,7 +478,7 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
   const handoffRules = resolvePrompt("HANDOFF-RULES.md", cwd);
   const appends = appendSystemFiles(cwd);
   const builtin = system.layer === "builtin";
-  const persona = builtin ? resolvePrompt("PERSONA.md", cwd) : undefined;
+  const persona = options.agent ?? (builtin ? resolvePrompt("PERSONA.md", cwd) : undefined);
   const instructionFiles = findInstructionFiles(cwd);
   const environment = environmentOf(cwd, options.shell, options.now);
   const found = options.skills ?? discoverSkills(cwd);
@@ -570,7 +572,10 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
       add(separator + text.slice(end), "base_instructions", source);
       return true;
     };
-    if (!builtin) render(system);
+    if (!builtin) {
+      render(system);
+      if (persona) add((builder.systemPrompt ? "\n\n" : "") + persona.text.trimEnd(), "persona", spanSource(persona));
+    }
     const appendSystem = appends.filter(render);
     // A custom SYSTEM.md has no place for them, so they follow everything else.
     if (!builtin) addAlwaysOn(add, builder.systemPrompt ? "\n\n" : "");

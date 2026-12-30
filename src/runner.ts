@@ -68,6 +68,7 @@ import { CheckLedger } from "./checks/ledger.ts";
 import type { Verdict } from "./checks/verdict.ts";
 import type { VerdictView } from "./checks/view.ts";
 import { DELEGATE, delegateTool, destination, promptGate } from "./workers/delegate.ts";
+import { agentChoices, leftOutNotice, loadAgents } from "./agents/profiles.ts";
 import { RunningWorkers } from "./workers/running.ts";
 import { CodeTools, isCodeTool, RENAME } from "./code/tools.ts";
 import { hasTypeScript, typescriptAdapter } from "./code/typescript.ts";
@@ -665,7 +666,7 @@ export class Session {
       this.disabledSkills = settings.skills.off;
       const found = discoverSkills(this.cwd, this.disabledSkills);
       // A new session loads the user's always-on skills; a continued one keeps the prompt it recorded (ADR-0006).
-      const loading = recorded ? undefined : alwaysOnSkills(found.skills, settings.skills.alwaysOn, this.disabledSkills);
+      const loading = recorded ? undefined : alwaysOnSkills(found.skills, [...settings.skills.alwaysOn, ...(options.agent?.skills ?? [])], this.disabledSkills);
       const recordedAlwaysOnSkills = earlier ? alwaysOnOf(earlier) : [];
       this.alwaysOn = loading ? loading.skills.map(({ name, path, folder }) => ({ name, path, folder })) : recordedAlwaysOnSkills;
       this.outputRoot = outputsDir(recorded?.sessionId ?? options.extensions.sessionId);
@@ -723,11 +724,19 @@ export class Session {
       );
       this.access = brief?.access;
       this.assertWorkerModel(connection);
+      // Agents are found once, from the chief's folder, so a worker in a worktree gets what the chief was offered.
+      const agents = on.delegate ? loadAgents(this.cwd, options.extensions.agents, settings.skills.alwaysOn) : undefined;
+      if (agents) {
+        const leftOut = agentChoices(agents.agents).leftOut;
+        this.skillNotices.push(...agents.notices, ...(leftOut.length ? [leftOutNotice(leftOut)] : []));
+        this.projectFiles.push(...agents.projectFiles);
+      }
       // `delegate` (milestone ten): a chief's resident tool, last in the tool set but for `stage_done`. Never a worker's: one level.
       const delegate = on.delegate
         ? [
             delegateTool(() => ({
               sessionId: this.record.sessionId,
+              agents: agents?.agents ?? [],
               cwd: this.cwd,
               settings: this.settings,
               permissionLevel: this.permissionLevel,
@@ -746,7 +755,7 @@ export class Session {
               workers: this.workers,
               gate: this.sharedGate,
               ...(this.admission.budget ? { budget: this.admission.budget } : {}),
-            }), settings.models.roles),
+            }), settings.models.roles, agents?.agents),
           ]
         : [];
       // A desktop chief's `delegate` lets a steer through while its workers run: they go on in the background.
@@ -867,6 +876,9 @@ export class Session {
           catalogue: catalogueText(sourced(split.hidden), lateNames),
           skills: found,
           alwaysOn: loading?.skills ?? [],
+          ...(options.agent ? { agent: { name: `agents/${options.agent.name}.md`, text: options.agent.instructions, source: options.agent.source,
+            // Its project file is listed by the chief, not as a prompt file.
+            layer: options.agent.layer === "builtin" ? "builtin" as const : "user" as const } } : {}),
           skillCatalogue: settings.skills.catalogue,
           memory: memoryStart!.text,
           evidence,
@@ -913,6 +925,8 @@ export class Session {
         .filter((prompt) => prompt.layer === "project")
         .map((prompt) => projectFileName("prompts", prompt.name));
       this.projectFiles.push(...(this.prompts ? this.prompts.projectFiles : handoffProjectFiles));
+      // A worker's own record says when a project's text is in its prompt.
+      if (options.agent?.layer === "project" && !options.agent.source.startsWith("extension ")) this.projectFiles.push(projectFileName("agents", `${options.agent.name}.md`));
       this.projectFiles.push(...options.extensions.projectFiles);
     }
     // Before the record is created, so a broken price table leaves no empty session behind.
@@ -967,6 +981,8 @@ export class Session {
         ...(connection.contextLimit ? { contextLimit: connection.contextLimit } : {}),
         // The role its model was chosen for (milestone twelve), when one was.
         ...(options.role !== undefined ? { role: options.role } : {}),
+        // The agent a worker was started as: enough to tell which file, and which tools it names.
+        ...(options.agent ? { agent: { name: options.agent.name, source: options.agent.source, hash: `sha256:${options.agent.hash.replace(/^sha256:/, "")}`, ...(options.agent.tools ? { tools: options.agent.tools } : {}) } } : {}),
         systemPrompt: this.systemPrompt,
         tools: toolDefinitions(this.tools),
         skillLayout: this.prompts?.skillLayout,

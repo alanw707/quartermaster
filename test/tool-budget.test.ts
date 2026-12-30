@@ -48,8 +48,10 @@ import { sandbox } from "./harness.ts";
  *
  * Raised again for the shell tool's `summary` (ADR-0034): 154 characters, about 38 tokens a request, so the
  * app can say what a command does and not only show it. The set measures 5,964: 6,000.
+ * Raised for 0.6.0's agents (the `agent` parameter and how to choose): 6,157 with `explorer`
+ * alone, and room for the other nine: 6,700, and 8,800 in a TypeScript folder.
  */
-const BUDGET = 6_000;
+const BUDGET = 6_700;
 
 const saved = {
   home: process.env.QM_HOME,
@@ -102,7 +104,7 @@ test("the default Resident Tools' definitions stay within their budget", async (
  * paid only where the folder holds TypeScript. The set measures 8,086: 8,150, with `web_search` and shell's `summary`. The default set's budget
  * above is unchanged: the default folder holds no TypeScript.
  */
-const TYPESCRIPT_BUDGET = 8_150;
+const TYPESCRIPT_BUDGET = 8_800;
 
 test("in a TypeScript folder the Resident Tools, the code tools with them, stay within their budget", async () => {
   const box = sandbox();
@@ -124,16 +126,16 @@ test("in a TypeScript folder the Resident Tools, the code tools with them, stay 
  * tools in a sentence or two (`prompts/tools/short/`), schemas unchanged; `file` sends one `file` tool in place of
  * read, write and edit. Measured when written, in a folder without memory or TypeScript:
  *
- *   default  5,964 characters (read, write and edit 1,283)
- *   short    5,357 (read, write and edit 1,179): 607 fewer, about 152 tokens a request
- *   file     5,759 (file 1,078): 205 fewer, about 51 tokens a request
+ *   default  6,157 characters (read, write and edit 1,283)
+ *   short    5,494 (read, write and edit 1,179): 663 fewer, about 166 tokens a request
+ *   file     5,952 (file 1,078): 205 fewer, about 51 tokens a request
  *
  * Pinned exactly, so a change to an arm's definitions is a change to the comparison, made on purpose.
  */
 const ARMS = {
-  default: { size: 5_964, names: ["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "web_search", "delegate"] },
-  short: { size: 5_357, names: ["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "web_search", "delegate"] },
-  file: { size: 5_759, names: ["file", "shell", "grep", "find", "ls", "job", "tasks", "web_search", "delegate"] },
+  default: { size: 6_157, names: ["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "web_search", "delegate"] },
+  short: { size: 5_494, names: ["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "web_search", "delegate"] },
+  file: { size: 5_952, names: ["file", "shell", "grep", "find", "ls", "job", "tasks", "web_search", "delegate"] },
 } as const;
 
 for (const [arm, { size, names }] of Object.entries(ARMS)) {

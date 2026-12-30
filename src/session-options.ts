@@ -74,6 +74,8 @@ export type SessionOptions = {
    * busy, `qm run` holds the next line until it is over. Without it the turn simply runs.
    */
   startTurn?: (run: () => Promise<boolean>) => void;
+  /** A worker's agent profile: its instructions take the persona's place, and its skills are loaded. */
+  agent?: import("./agents/profiles.ts").AgentProfile;
   /** A new session's thinking level, chosen at start in place of the settings' (ADR-0018); recorded as its `settings.thinking`. */
   thinking?: ThinkingSetting;
   /** The worktree made for a new session to work in (milestone eight, ticket 07): `cwd` is in it. Recorded in `session_start`. */

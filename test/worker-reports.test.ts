@@ -3,7 +3,8 @@ import { combineReports, parseModelSpec, readJobs } from "../src/workers/jobs.ts
 import { WorkerProgress } from "../src/workers/progress.ts";
 
 test("jobs are read and checked: 1 to 4, each with a brief, read-only", () => {
-  expect(readJobs({ jobs: [{ brief: "x", model: " anthropic/m " }] })).toEqual([{ brief: "x", model: "anthropic/m", access: "read", timeLimitMinutes: 30 }]);
+  // What a job leaves out stays out, for its agent or the defaults to say.
+  expect(readJobs({ jobs: [{ brief: "x", model: " anthropic/m " }] })).toEqual([{ brief: "x", model: "anthropic/m" }]);
   expect(() => readJobs({ jobs: [] })).toThrow("1 to 4 jobs");
   expect(() => readJobs({ jobs: Array(5).fill({ brief: "x" }) })).toThrow("1 to 4 jobs");
   expect(() => readJobs({ jobs: [{ brief: " " }] })).toThrow("Job 1 has no brief.");

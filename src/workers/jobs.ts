@@ -20,16 +20,18 @@ export type Access = "read" | "write";
 export const DEFAULT_TIME_LIMIT_MINUTES = 30;
 
 /** One job as the chief's model wrote it, checked; the time limit filled in. */
-export type Job = { brief: string; model?: string; access: Access; files?: string[]; timeLimitMinutes: number; tokenLimit?: number };
+export type Job = { brief: string; agent?: string; model?: string; access?: Access; files?: string[]; timeLimitMinutes?: number; tokenLimit?: number };
+/** A job with its access and time limit settled, by the chief, its agent or the defaults: what a worker is started with. */
+export type ReadyJob = Job & { access: Access; timeLimitMinutes: number };
 
 // A job's model is `provider/model` or a role (milestone twelve): read in model-roles.ts.
 export { parseModelSpec, type ModelSpec } from "../model-roles.ts";
 
-/** The jobs of a `delegate` call, checked beyond its schema; throws a message for the model when they cannot run. */
+/** The jobs of a `delegate` call, checked beyond its schema (what a job leaves out stays out, for its agent to say); throws a message for the model when they cannot run. */
 export function readJobs(args: unknown): Job[] {
   const jobs = (args as { jobs?: unknown } | undefined)?.jobs;
   if (!Array.isArray(jobs) || jobs.length === 0 || jobs.length > MAX_JOBS) throw new Error(`delegate takes 1 to ${MAX_JOBS} jobs.`);
-  return jobs.map((job: { brief?: unknown; model?: unknown; access?: unknown; files?: unknown; timeLimitMinutes?: unknown; tokenLimit?: unknown }, i) => {
+  return jobs.map((job: { brief?: unknown; agent?: unknown; model?: unknown; access?: unknown; files?: unknown; timeLimitMinutes?: unknown; tokenLimit?: unknown }, i) => {
     if (typeof job?.brief !== "string" || !job.brief.trim()) throw new Error(`Job ${i + 1} has no brief.`);
     if (job.access !== undefined && job.access !== "read" && job.access !== "write") throw new Error(`Job ${i + 1}: access "${String(job.access)}" is not available; give "read" or "write".`);
     const positive = (value: unknown, what: string) => {
@@ -37,16 +39,17 @@ export function readJobs(args: unknown): Job[] {
       if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) throw new Error(`Job ${i + 1}: ${what} must be a number above 0.`);
       return value;
     };
-    const timeLimitMinutes = positive(job.timeLimitMinutes, "timeLimitMinutes") ?? DEFAULT_TIME_LIMIT_MINUTES;
+    const timeLimitMinutes = positive(job.timeLimitMinutes, "timeLimitMinutes");
     const tokenLimit = positive(job.tokenLimit, "tokenLimit");
     if (job.files !== undefined && (!Array.isArray(job.files) || job.files.some((file) => typeof file !== "string"))) throw new Error(`Job ${i + 1}: files must be a list of paths.`);
     const files = ((job.files as string[] | undefined) ?? []).map((file) => file.trim()).filter(Boolean);
     return {
       brief: job.brief,
+      ...(typeof job.agent === "string" && job.agent.trim() ? { agent: job.agent.trim() } : {}),
       ...(typeof job.model === "string" && job.model.trim() ? { model: job.model.trim() } : {}),
-      access: job.access === "write" ? ("write" as const) : ("read" as const),
+      ...(job.access !== undefined ? { access: job.access as Access } : {}),
       ...(files.length > 0 ? { files } : {}),
-      timeLimitMinutes,
+      ...(timeLimitMinutes !== undefined ? { timeLimitMinutes } : {}),
       ...(tokenLimit !== undefined ? { tokenLimit: Math.floor(tokenLimit) } : {}),
     };
   });

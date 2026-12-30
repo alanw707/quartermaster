@@ -197,7 +197,7 @@ function protectedName(path: string): boolean {
   return parts.some((part, i) => part === ".git" || (part === ".quartermaster" && PROTECTED_PROJECT_FILES.has(parts[i + 1] ?? "")));
 }
 
-const PROTECTED_PROJECT_FILES = new Set(["permissions.json", "config.json", "mcp.json", "extensions"]);
+const PROTECTED_PROJECT_FILES = new Set(["permissions.json", "config.json", "mcp.json", "extensions", "agents"]);
 
 /** The result text the model gets for a denied call. */
 export function deniedReason(toolName: string): string {

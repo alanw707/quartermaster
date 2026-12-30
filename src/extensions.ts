@@ -112,6 +112,8 @@ export type ExtensionApi = {
   warn(text: string): void;
   /** Name a file under `.quartermaster/` the extension read, as `session_start.projectFiles` lists it, e.g. `useProjectFile("mcp.json")`. */
   useProjectFile(...parts: string[]): void;
+  /** Add an agent the chief can give jobs to: its name and its profile file's text (frontmatter and instructions). */
+  registerAgent(name: string, text: string): void;
   /** Add a slash command, listed and run by the composer and by `qm run`. */
   registerCommand(name: string, command: ExtensionCommandSpec): void;
   /**
@@ -146,6 +148,8 @@ export type SessionExtensions = {
   /** Sources whose tools a `tool_search` lists (ticket 08). */
   toolSources: ToolSource[];
   commands: ExtensionCommand[];
+  /** Agent profiles the extensions register, as files of their layer. */
+  agents: import("./agents/profiles.ts").AgentFile[];
   /** The project's extension files, and the project files they read, as `session_start.projectFiles` lists them. */
   projectFiles: string[];
   /** The prompt files the extensions read (`prompt`), by name: each one's path or "builtin", for `session_start.prompts` (ticket 07). */
@@ -285,6 +289,7 @@ export async function loadExtensions(options: LoadOptions): Promise<SessionExten
   const tools: RegisteredTool[] = [];
   const toolSources: ToolSource[] = [];
   const commands: ExtensionCommand[] = [];
+  const agents: SessionExtensions["agents"] = [];
   const cleanups: (() => void | Promise<void>)[] = [];
   const usedProjectFiles: string[] = [];
   const prompts: Record<string, string> = {};
@@ -348,6 +353,13 @@ export async function loadExtensions(options: LoadOptions): Promise<SessionExten
         if (read.layer === "project" && !usedProjectFiles.includes(file)) usedProjectFiles.push(file);
         return read.text;
       },
+      registerAgent(name, text) {
+        closed(`registers the agent "${name}"`);
+        if (typeof name !== "string" || !name || typeof text !== "string") throw refuse("registers an agent without a name and its profile text");
+        if (agents.some((agent) => agent.name === name)) throw refuse(`registers the agent "${name}", which is already registered`);
+        // A project's extension speaks for the project: its agents are trusted no further than its files.
+        agents.push({ name, layer: extension.layer === "project" ? "project" : "extension", source: `extension ${extension.name}`, text });
+      },
       registerCommand(name, command) {
         closed(`registers the command "/${name}"`);
         if (typeof name !== "string" || !/^[a-z0-9][a-z0-9:_-]*$/.test(name)) {
@@ -392,6 +404,7 @@ export async function loadExtensions(options: LoadOptions): Promise<SessionExten
     tools,
     toolSources,
     commands,
+    agents,
     projectFiles: [
       ...found.filter((f) => f.layer === "project").map((f) => projectFileName("extensions", ...relativeToExtensions(cwd, f.path))),
       ...usedProjectFiles,
@@ -457,6 +470,7 @@ export function noExtensions(sessionId: string): SessionExtensions {
     tools: [],
     toolSources: [],
     commands: [],
+    agents: [],
     projectFiles: [],
     close() {},
     dialogs: new Dialogs(),

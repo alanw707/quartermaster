@@ -1,4 +1,6 @@
 import { Type } from "@mariozechner/pi-ai";
+import { clampThinkingLevel } from "@mariozechner/pi-ai";
+import { agentChoices, type AgentProfile } from "../agents/profiles.ts";
 import { loadExtensions } from "../extensions.ts";
 import type { RunnerEvent, WorkerLabel, WorkerStop } from "../events.ts";
 import { connect, type ProviderName } from "../gateway.ts";
@@ -20,7 +22,7 @@ import type { RunningWorkers } from "./running.ts";
 import type { UndescribedTool } from "../tools/context.ts";
 import type { BriefStart, SessionOptions } from "../session-options.ts";
 import { resolveModel, type ResolvedModel } from "../model-roles.ts";
-import { accessText, briefText, combineReports, MAX_JOBS, readJobs, reportText, type Job, type JobReport, type ModelSpec } from "./jobs.ts";
+import { accessText, briefText, combineReports, DEFAULT_TIME_LIMIT_MINUTES, MAX_JOBS, readJobs, reportText, type JobReport, type ModelSpec, type ReadyJob } from "./jobs.ts";
 
 export const DELEGATE = "delegate";
 export const destination = Symbol("confirmed checkout");
@@ -32,17 +34,20 @@ export const WORKER_PROMPT = "WORKER.md";
 export const WORKER_PLACEHOLDERS = ["brief", "access"] as const;
 
 /** Parameter descriptions stay in code (ADR-0012); the tool's own description is `prompts/tools/delegate.md`. */
-export function delegateParameters(roles: Record<string, string>) {
+export function delegateParameters(roles: Record<string, string>, agents: readonly AgentProfile[] = []) {
+  const choices = agentChoices(agents).text;
   const names = Object.keys(roles);
   const model = names.length ? 'Role (' + names.join(', ') + ') or provider/model; default yours.' : 'provider/model; default yours.';
   return Type.Object({
     jobs: Type.Array(
       Type.Object({
         brief: Type.String({ description: "Self-contained brief." }),
+        // Typed as always optional; left out of the schema when there is nobody to name.
+        ...((choices ? { agent: Type.Optional(Type.String({ description: choices })) } : {}) as { agent: ReturnType<typeof Type.Optional<ReturnType<typeof Type.String>>> }),
         model: Type.Optional(Type.String({ description: model })),
-        access: Type.Optional(Type.Union([Type.Literal("read"), Type.Literal("write")], { description: "Default read." })),
+        access: Type.Optional(Type.Union([Type.Literal("read"), Type.Literal("write")], { description: choices ? "Default the agent's, else read." : "Default read." })),
         files: Type.Optional(Type.Array(Type.String(), { description: "Writes: this repo only." })),
-        timeLimitMinutes: Type.Optional(Type.Number({ description: "Default 30." })),
+        timeLimitMinutes: Type.Optional(Type.Number({ description: choices ? "Default the agent's, else 30." : "Default 30." })),
         tokenLimit: Type.Optional(Type.Number({ description: "Optional: all tokens, incl. cache." })),
       }),
       { minItems: 1, maxItems: MAX_JOBS },
@@ -56,6 +61,8 @@ export type Chief = {
   cwd: string;
   settings: LoadedSettings;
   permissionLevel: PermissionLevel;
+  /** The agents found when the chief started; none for a caller that offers no agents. */
+  agents?: readonly AgentProfile[];
   /** The model the chief's next request goes to: a job's default. */
   model: ModelSpec;
   /** Avoid importing the runner here. */
@@ -103,13 +110,13 @@ export async function modelProblem(spec: ModelSpec, chief: ModelSpec): Promise<s
 }
 
 /** The `delegate` tool for the chief `chief()` describes. */
-export function delegateTool(chief: () => Chief, roles: Record<string, string>): UndescribedTool<ReturnType<typeof delegateParameters>> {
+export function delegateTool(chief: () => Chief, roles: Record<string, string>, agents: readonly AgentProfile[] = []): UndescribedTool<ReturnType<typeof delegateParameters>> {
   let reserved = 0;
   return {
     name: DELEGATE,
     readOnly: true,
     label: "Delegate",
-    parameters: delegateParameters(roles),
+    parameters: delegateParameters(roles, agents),
     async execute(toolCallId, args, signal) {
       const jobs = readJobs(args);
       const host = chief();
@@ -117,14 +124,40 @@ export function delegateTool(chief: () => Chief, roles: Record<string, string>):
       // A job's model may be a role the chief's settings map, through the pin (milestone twelve, ADR-0026).
       const { maxPerRun, allowedModels } = host.settings.settings.workers;
       const specs: ResolvedModel[] = [];
+      const ready: ReadyJob[] = [];
+      const profiles: (AgentProfile | undefined)[] = [];
       const problems: string[] = [];
       for (const [i, job] of jobs.entries()) {
-        const parsed = job.model ? resolveModel(job.model, host.settings.settings.models) : host.model;
+        const agent = job.agent === undefined ? undefined : host.agents?.find((each) => each.name === job.agent);
+        if (job.agent !== undefined && !agent) {
+          problems.push(`Job ${i + 1}: there is no agent "${job.agent}". There are: ${(host.agents ?? []).map((each) => each.name).join(", ")}.`);
+          continue;
+        }
+        if (agent?.access === "read" && job.access === "write") {
+          problems.push(`Job ${i + 1}: agent ${agent.name} only reads; it cannot take a job that writes.`);
+          continue;
+        }
+        // An agent's own model beats the chief's choice for the job.
+        const choice = agent?.model ?? job.model;
+        const parsed = choice ? resolveModel(choice, host.settings.settings.models) : host.model;
         const problem = "problem" in parsed ? parsed.problem :
+          // A cloned project must not decide where the code is sent.
+          agent?.model && agent.modelLayer === "project" && parsed.provider !== host.model.provider
+            ? `The project's agent ${agent.name} asks for ${parsed.provider}; a project's agent stays on the chief's provider.` :
           allowedModels && !allowedModels.includes(parsed.provider + "/" + parsed.model)
             ? "Model outside workers.allowedModels." : await modelProblem(parsed, host.model);
         if (problem) problems.push(`Job ${i + 1}: ${problem}`);
-        else specs.push(parsed as ResolvedModel);
+        else {
+          specs.push(parsed as ResolvedModel);
+          profiles.push(agent);
+          const tokenLimit = job.tokenLimit ?? agent?.tokenLimit;
+          ready.push({
+            ...job,
+            access: job.access ?? agent?.access ?? "read",
+            timeLimitMinutes: job.timeLimitMinutes ?? agent?.timeLimitMinutes ?? DEFAULT_TIME_LIMIT_MINUTES,
+            ...(tokenLimit !== undefined ? { tokenLimit } : {}),
+          });
+        }
       }
       if (problems.length > 0) throw new Error(`No worker was started. ${problems.join(" ")}`);
       // Resolved once for the call, so every worker of it is framed by the same text.
@@ -139,10 +172,11 @@ export function delegateTool(chief: () => Chief, roles: Record<string, string>):
       reserved += jobs.length;
       const gate = host.gate ?? promptGate();
       const reports = await Promise.all(
-        jobs.map(async (job, i): Promise<JobReport> => {
+        ready.map(async (job, i): Promise<JobReport> => {
           const spec = specs[i]!;
+          const agent = profiles[i];
           try {
-            return await runJob(host, { toolCallId, target, job, number: i + 1, of: jobs.length, spec, framing, gate, ...(signal ? { signal } : {}) });
+            return await runJob(host, { toolCallId, target, job, number: i + 1, of: ready.length, spec, ...(agent ? { agent } : {}), framing, gate, ...(signal ? { signal } : {}) });
           } catch (error) {
             return { job: i + 1, provider: spec.provider, model: spec.model, access: job.access, problem: "Worker failed: " + String(error) };
           }
@@ -186,7 +220,8 @@ export function promptGate(): <T>(ask: () => Promise<T>) => Promise<T> {
 type JobRun = {
   target?: import("../studio.ts").DelegationTarget;
   toolCallId: string;
-  job: Job;
+  job: ReadyJob;
+  agent?: AgentProfile;
   number: number;
   of: number;
   spec: ResolvedModel;
@@ -199,7 +234,7 @@ type JobRun = {
 const tokensUsed = (t: { input: number; output: number; cacheRead: number; cacheWrite: number }) => t.input + t.output + t.cacheRead + t.cacheWrite;
 
 /** Why a worker stopped, in the report's words. */
-function stopWords(stop: WorkerStop, job: Job, share: number | null): string {
+function stopWords(stop: WorkerStop, job: ReadyJob, share: number | null): string {
   if (stop === "time") return `Stopped at its time limit of ${job.timeLimitMinutes} minutes; this is what the worker had.`;
   if (stop === "budget") return "Stopped at a budget: the developer chose to stop; this is what the worker had.";
   if (stop === "tokens") return `Stopped at its token limit of ${job.tokenLimit} tokens; this is what the worker had.`;
@@ -272,7 +307,10 @@ async function runJob(host: Chief, run: JobRun): Promise<JobReport> {
       timeLimitMinutes: job.timeLimitMinutes,
       ...(job.tokenLimit !== undefined ? { tokenLimit: job.tokenLimit } : {}),
     };
+    const effort = run.agent?.effort;
     worker = host.newSession({
+      ...(run.agent ? { agent: run.agent } : {}),
+      ...(effort ? { thinking: connection.model.reasoning ? (clampThinkingLevel(connection.model, effort) as typeof effort) : "off" as const } : {}),
       workerCancelled: () => cancelled || !!run.signal?.aborted || stop === "time",
       connection,
       cwd,
@@ -337,7 +375,8 @@ async function runJob(host: Chief, run: JobRun): Promise<JobReport> {
     host.emit({ type: "worker_started", toolCallId: run.toolCallId, job: number, workerId: sessionId, provider: spec.provider, model: spec.model, access: job.access, ...kept });
     progress({ action: "Working" });
     run.signal?.addEventListener("abort", interrupt);
-    timer = setTimeout(() => stopAt("time"), job.timeLimitMinutes * 60_000);
+    // A longer delay than a timer holds would fire at once.
+    timer = setTimeout(() => stopAt("time"), Math.min(job.timeLimitMinutes * 60_000, 2 ** 31 - 1));
     let ok = false;
     try {
       if (!cancelled && !run.signal?.aborted) ok = await worker.turn(text);
