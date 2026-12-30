@@ -174,6 +174,39 @@ A model you pin always wins. The worker's record says which model was picked and
 
 Record how each profile and model did: checks passed first time, retries, review findings, cost and time. The existing retrospective can then **propose** a change, such as "Explorer on luna needed a retry in 6 of 10 jobs, try terra". You accept or decline. It never rewrites its own instructions silently.
 
+### 8. A lasting lead
+
+Several products now have a "bot": a named teammate that stays, remembers and works on a schedule, and gives the actual jobs to short-lived workers. For us that is the lead, not the specialists.
+
+**Names.** You talk to **Quartermaster**. Its specialists are the **crew**, and each one is still an *agent*. We don't call them bots: in other products a bot is the lasting teammate, which would mislead here.
+
+| Product | Borrow | Leave |
+| --- | --- | --- |
+| Grok Bot | One main contact, one owner for each step | All bots sharing one computer and its sign-ins |
+| Orca bots | A lasting bot on top, short-lived workers in worktrees below. Memory as plain files | Two dozen templates |
+| OpenAI Dots | An activity view that shows what needs you. Read-only background research | Memory you can't see or edit |
+| Claude Duet, Muse | One thread that never resets. Memory you can edit | A computer in the cloud |
+
+- **One conversation per project**, covering all of its repositories. Behind it are ordinary sessions linked by Handoffs, so records, costs and the Inspector keep working.
+- **Memory** is the existing memory files: you can read, edit and remove each one.
+- **Home** shows Needs you, Working and Done, in that order. See the [mockup](home-mockup.html).
+- **Schedules and triggers**, such as every morning or when a check fails on GitHub. They run while the PC is awake. A missed one runs once when it wakes, not once for each time it missed.
+- **Looking around** is read-only. It suggests work and never starts it.
+- **Off until you turn them on:** schedules and looking around, each with its own token budget. They use quota while nobody is watching.
+- What arrives from outside, such as an issue, a web page or a failed check, is information and never an instruction.
+
+**Token rules.** Being token efficient is what Quartermaster is for, so a lasting lead has to earn every request:
+
+- **Home costs nothing.** It is built from the records already on disk. Opening or refreshing it never calls a model.
+- **Nothing waits on a model.** While agents work, the lead makes no requests. It is woken by a report, a question or a stall, and reports that arrive together are read together.
+- **Check before asking.** A schedule or trigger first runs a plain command, such as asking GitHub whether anything failed. No news means no model request.
+- **"One conversation" is what you see, not what is sent.** Handoffs keep each request small, and older parts are looked up only when needed.
+- **Memory is searched, not pasted in.** Only pinned notes go with every request.
+- **Small jobs don't get a team.** The lead does them in one session, on a fast model where that is enough.
+- **Results are short.** An agent sends its findings and where the evidence is, and the full text stays on disk.
+
+**Not doing:** a cloud computer, avatars, several lasting bots, or bots chatting in groups.
+
 ## Releases
 
 Each one is useful on its own.
@@ -183,7 +216,8 @@ Each one is useful on its own.
 | **0.6.0 Right agent, right model, no leftovers** | Profiles, the ten built-in specialists, the Agents page, model picking, web search for the Researcher, review and send-back, finished workers folded away, clean-up rules | A mixed job runs with four profiles on at least two models. A limited tool is really refused. No unaccepted work is ever removed |
 | **0.7.0 A lead that leads** | First: Team mode, waking the lead, questions to the lead, stall handling, automatic review. Then: task board and messages between agents | Two agents settle an API question between them. A stalled one is noticed and replaced. The lead changes no file |
 | **0.8.0 Several repositories** | Workspaces, tasks per repository, grouped review | One request changes an API and its client in two repositories, each checked |
-| **0.9.0 It learns** | Results per profile and model, proposals | A proposal shows its numbers and applies only after your yes |
+| **0.9.0 A lasting lead** | One conversation per project, Home, editable memory, schedules, triggers and suggestions | After a week of real use, everything that needed you was on Home, nothing started without your yes, and scheduled work stayed inside its budget. Opening Home and a check with no news each made zero model requests |
+| **0.10.0 It learns** | Results per profile and model, proposals | A proposal shows its numbers and applies only after your yes |
 
 **Before Team mode becomes a default anywhere**, compare it with a single agent on the same tasks: success, cost and time, several runs each. This uses paid model quota, so ask first. If a single agent wins on small work, Team mode stays something you choose.
 
@@ -194,7 +228,9 @@ Each one is useful on its own.
 3. One level: workers can't start workers.
 4. Other providers are off until you allow them.
 5. Clean-up is on by default, goes to Trash after 14 days, and never touches unaccepted work.
-6. No outside command-line agents (Claude Code, OpenCode) until 0.9.0 is out.
+6. No outside command-line agents (Claude Code, OpenCode) until 0.10.0 is out.
+7. The lasting lead comes after several repositories, because its conversation covers all of them.
+8. The specialists are agents and together the crew. Quartermaster is the lead.
 
 ## What this changes in our records
 
@@ -207,9 +243,12 @@ Each one is useful on its own.
 - **Cost.** More agents can use far more tokens. Budgets cover the whole team, and the lead must justify splitting.
 - **The strength table goes out of date.** It ships with each release and you can override it.
 - **A busier screen.** You've scored that down before. The team gets one line in the chat, with details in Workers.
+- **Noise.** A lead that checks in too often gets ignored, a problem other products admit to. It speaks up only when something needs you, and everything else waits on Home.
 - **Message loops.** Limited per task and visible to the lead.
 
 ## Sources
+
+- Lasting bots: [Grok Bots](https://docs.grok.com/bots), [Orca bots](https://orca.dev/docs/bots), [OpenAI Dots](https://openai.com/index/introducing-dots/), [comparison](https://aimultiple.com/always-on-agents). Duet and Muse come from the comparison only, not their own pages.
 
 - Claude Code: [subagents](https://code.claude.com/docs/en/sub-agents), [agent teams](https://code.claude.com/docs/en/agent-teams)
 - [Codex subagents](https://developers.openai.com/codex/subagents), [OpenCode agents](https://opencode.ai/docs/agents/), [Roo Code orchestrator](https://roocodeinc.github.io/Roo-Code/features/boomerang-tasks)

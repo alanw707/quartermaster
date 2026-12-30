@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en" data-mode="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quartermaster Home (mockup)</title>
+<style>
+/* Throwaway mockup. Tokens copied from ui/style.css so it looks like the app. All content is made up. */
+:root {
+  color-scheme: light dark;
+  --ui: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --xs: .875rem; --sm: .9375rem; --md: 1rem; --reply: 1.0625rem; --lg: 1.125rem; --xl: 1.375rem;
+  --bg: light-dark(#fff, #15171a); --side: light-dark(#f5f6f8, #101214); --input: light-dark(#fff, #1a1d21);
+  --surface: light-dark(#eef0f3, #1f2226); --hover: light-dark(#e4e7eb, #2a2e33);
+  --text: light-dark(#16191d, #e6e8eb); --muted: light-dark(#545b66, #adb5c2);
+  --line: light-dark(#e3e6ea, #2b2f35); --control: light-dark(#8a919c, #6b7380);
+  --accent: light-dark(#3346c8, #8ea2ff); --accent-fg: light-dark(#fff, #0d1330); --accent-soft: light-dark(#e8ebfb, #232a4a);
+  --running: light-dark(#08674f, #57dfb8); --warn: light-dark(#884c00, #ffc06b);
+}
+:root[data-mode=light] { color-scheme: light; }
+:root[data-mode=dark] { color-scheme: dark; }
+* { box-sizing: border-box; scrollbar-color: var(--control) transparent; }
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; font: var(--md)/1.45 var(--ui); color: var(--text); background: var(--bg); }
+h1, h2, p, ul { margin: 0; padding: 0; }
+ul { list-style: none; }
+button, textarea { font: inherit; color: inherit; }
+button { line-height: 1.3; background: var(--surface); border: 1px solid var(--control); border-radius: 6px; padding: .375rem .75rem; cursor: pointer; }
+button:hover { background: var(--hover); }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); font-weight: 600; }
+button.primary:hover { filter: brightness(1.08); }
+button.plain { background: none; border-color: transparent; color: var(--accent); padding-inline: .5rem; }
+button.plain:hover { background: var(--surface); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+[hidden] { display: none !important; }
+
+/* The strip that belongs to the mockup, not to the app. */
+.mock { display: flex; flex-wrap: wrap; gap: .25rem .75rem; align-items: center; padding: .375rem 1rem; font-size: var(--xs); color: var(--muted); border-bottom: 1px dashed var(--control); }
+.mock button { padding: .125rem .5rem; border-color: var(--line); background: none; }
+.mock button[aria-pressed=true] { background: var(--accent-soft); color: var(--text); border-color: var(--accent); }
+
+.app { flex: 1; min-height: 0; display: grid; grid-template-columns: 17.5rem minmax(0, 1fr); }
+nav { background: var(--side); border-right: 1px solid var(--line); padding: .875rem .75rem; display: flex; flex-direction: column; gap: .75rem; overflow: auto; }
+.wordmark { font-weight: 600; padding-inline: .5rem; }
+nav .new { width: 100%; }
+nav a { display: flex; align-items: center; gap: .625rem; min-height: 2.25rem; padding: .25rem .5rem; border-radius: 6px; color: inherit; text-decoration: none; font-size: var(--sm); }
+nav a:hover { background: var(--surface); }
+nav a[aria-current] { background: var(--accent-soft); font-weight: 600; }
+nav a .n { margin-left: auto; color: var(--warn); font-weight: 600; font-variant-numeric: tabular-nums; }
+nav a .when { margin-left: auto; color: var(--muted); font-size: var(--xs); font-weight: 400; }
+nav a span:first-of-type { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+nav .project { font-size: var(--sm); font-weight: 600; padding: .5rem .5rem .25rem; }
+nav .foot { margin-top: auto; border-top: 1px solid var(--line); padding-top: .5rem; }
+svg { flex: none; width: 1.125rem; height: 1.125rem; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+
+main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.head { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; padding: .75rem 1.5rem; border-bottom: 1px solid var(--line); }
+h1 { font-size: var(--lg); }
+.repos { color: var(--muted); font-size: var(--xs); }
+.views { margin-left: auto; display: flex; gap: .25rem; }
+.views button { border-color: transparent; background: none; color: var(--muted); }
+.views button[aria-pressed=true] { background: var(--surface); color: var(--text); font-weight: 600; }
+.scroll { flex: 1; min-height: 0; overflow: auto; }
+.col { max-width: 48rem; margin: 0 auto; padding: 1.5rem 1.5rem 2rem; }
+
+section + section { margin-top: 2.25rem; }
+h2 { font-size: var(--md); font-weight: 600; margin-bottom: .5rem; }
+.row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .25rem 1rem; align-items: center; padding: .75rem 0; border-top: 1px solid var(--line); }
+.row p { text-wrap: pretty; }
+.meta { color: var(--muted); font-size: var(--xs); }
+.meta b { color: var(--text); font-weight: 600; }
+.acts { display: flex; flex-wrap: wrap; gap: .5rem; }
+.time { color: var(--muted); font-size: var(--xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* What needs you is the only place with colour behind it. */
+.needs { border: 1px solid light-dark(#e0a040, #8a5a14); border-radius: 10px; background: light-dark(#fff9ee, #211c12); padding: 1rem 1.25rem .25rem; }
+.needs h2 { color: var(--warn); }
+.needs .row { border-color: light-dark(#f0dcb8, #3b301b); padding: .875rem 0; }
+.needs .row:first-of-type { border-top: 0; padding-top: .25rem; }
+.needs .meta { color: light-dark(#5f5138, #c9bda6); }
+.dot { display: inline-block; width: .5rem; height: .5rem; border-radius: 50%; background: var(--running); margin-right: .625rem; }
+@media (prefers-reduced-motion: no-preference) { .dot { animation: pulse 2.4s ease-in-out infinite; } @keyframes pulse { 50% { opacity: .35; } } }
+.working .row, .done .row { padding: .625rem 0; }
+.working .meta { padding-left: 1.125rem; }
+.done p { color: var(--muted); }
+.calm { padding: 3rem 0 2.5rem; }
+.calm h2 { font-size: var(--xl); margin-bottom: .25rem; }
+.calm p { color: var(--muted); max-width: 60ch; }
+.starts { margin-top: 1.25rem; display: grid; gap: .5rem; justify-items: start; }
+.starts button { text-align: left; }
+
+.thread { display: grid; gap: 1.25rem; font-size: var(--reply); line-height: 1.6; }
+.me { justify-self: end; max-width: 80%; background: var(--surface); border-radius: 14px; padding: .75rem 1rem; font-size: var(--md); }
+.day { color: var(--muted); font-size: var(--xs); text-align: center; }
+
+.composer { padding: .5rem 1.5rem 1.25rem; }
+.composer form { max-width: 45rem; margin: 0 auto; display: flex; align-items: end; gap: .75rem; background: var(--input); border: 1px solid var(--control); border-radius: 12px; padding: .625rem .625rem .625rem 1rem; }
+.composer form:focus-within { border-color: var(--accent); }
+textarea { flex: 1; min-width: 0; border: 0; background: none; resize: none; padding: .375rem 0; outline: 0; caret-color: var(--accent); }
+textarea::placeholder { color: var(--muted); opacity: 1; }
+
+@media (max-width: 760px) {
+  .app { grid-template-columns: minmax(0, 1fr); }
+  nav { display: none; }
+  .head, .col, .composer { padding-inline: 1rem; }
+  .views { margin-left: 0; width: 100%; }
+  .views button { flex: 1; min-height: 2.75rem; }
+  .needs .row { grid-template-columns: minmax(0, 1fr); gap: .75rem; }
+  .acts button { min-height: 2.75rem; }
+}
+</style>
+</head>
+<body>
+<div class="mock" role="group" aria-label="Mockup controls">
+  <span>Mockup, made-up content. Show:</span>
+  <button data-state="busy" aria-pressed="true">Busy</button>
+  <button data-state="quiet" aria-pressed="false">Quiet</button>
+  <button data-state="new" aria-pressed="false">First time</button>
+  <button id="mode" aria-pressed="false">Light</button>
+</div>
+<div class="app">
+  <nav aria-label="Sidebar">
+    <div class="wordmark">Quartermaster</div>
+    <button class="new">New session</button>
+    <div>
+      <div class="project">northstar</div>
+      <a href="#" aria-current="page"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 9l7-6 7 6v8h-5v-5H8v5H3z"/></svg><span>Home</span><span class="n" id="badge" aria-label="2 need you">2</span></a>
+      <a href="#"><span>Try a faster cart query</span><span class="when">Mon</span></a>
+      <a href="#"><span>Why do refunds round down?</span><span class="when">Fri</span></a>
+      <div class="project">field-notes</div>
+      <a href="#"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 9l7-6 7 6v8h-5v-5H8v5H3z"/></svg><span>Home</span></a>
+    </div>
+    <div class="foot"><a href="#"><span>Agents</span></a><a href="#"><span>Settings</span></a></div>
+  </nav>
+  <main>
+    <div class="head">
+      <h1>northstar</h1><span class="repos">api, web and docs</span>
+      <div class="views" role="group" aria-label="View"><button data-view="home" aria-pressed="true">Home</button><button data-view="thread" aria-pressed="false">Conversation</button></div>
+    </div>
+    <div class="scroll"><div class="col" id="body" aria-live="polite"></div></div>
+    <div class="composer"><form><textarea rows="1" aria-label="Message Quartermaster" placeholder="Tell Quartermaster what you need"></textarea><button class="primary" type="submit">Send</button></form></div>
+  </main>
+</div>
+<script>
+const seed = () => ({
+  needs: [
+    { id: "accept", what: "Empty carts now total zero", meta: "<b>Developer</b> changed 3 files in api. Reviewed, and all checks pass.", acts: [["Review changes", "primary"]], done: "Empty carts now total zero, accepted" },
+    { id: "ask", what: "Should a guest’s cart survive signing in?", meta: "<b>Architect</b> needs this before the sign-in work can start.", acts: [["Merge the carts", ""], ["Start fresh", ""]], next: { who: "Developer", what: "Building sign-in for guest carts", where: "web", time: "now" } },
+  ],
+  working: [
+    { who: "Tester", what: "Adding tests for expired coupons", where: "web", time: "4 min" },
+    { who: "Security reviewer", what: "Checking the new sign-in route", where: "api", time: "1 min" },
+    { who: "Researcher", what: "Comparing ways to retry failed payments", where: "web search", time: "6 min" },
+  ],
+  done: [["Explorer mapped where prices get rounded", "09:12"], ["Editor fixed four broken links in docs", "08:40"], ["Morning check of dependencies: nothing to fix, no tokens used", "07:00"]],
+  idea: "Two web tests failed on and off all week. A debugger could look into them.",
+});
+let data = seed(), state = "busy", view = "home";
+const $ = (s) => document.querySelector(s), body = $("#body");
+const row = (left, right = "") => `<li class="row"><div>${left}</div>${right}</li>`;
+const working = () => `<section class="working"><h2>Working</h2><ul>${data.working.map((w) => row(`<p><span class="dot"></span>${w.what}</p><p class="meta"><b>${w.who}</b> in ${w.where}</p>`, `<span class="time">${w.time}</span>`)).join("")}</ul></section>`;
+const done = () => `<section class="done"><h2>Done today</h2><ul>${data.done.map(([t, at]) => row(`<p>${t}</p>`, `<span class="time">${at}</span>`)).join("")}</ul></section>`;
+const idea = () => data.idea ? `<section><h2>Suggested</h2><ul>${row(`<p>${data.idea}</p>`, `<div class="acts"><button data-idea="start">Start</button><button class="plain" data-idea="no">Dismiss</button></div>`)}</ul></section>` : "";
+function home() {
+  if (state === "new") return `<div class="calm"><h2>What does northstar need?</h2><p>Say what you want in your own words. Quartermaster plans it, picks the agents, and comes back when something needs you.</p><div class="starts"><button data-fill="Find out why checkout is slow">Find out why checkout is slow</button><button data-fill="Review the last week of changes for security">Review the last week of changes for security</button><button data-fill="Bring the docs up to date with the code">Bring the docs up to date with the code</button></div></div>`;
+  if (state === "quiet") return `<div class="calm"><h2>Nothing needs you</h2><p>Nobody is working. The next check of dependencies is tomorrow at 07:00.</p></div>${done()}`;
+  const needs = data.needs.length ? `<section class="needs"><h2>Needs you</h2><ul>${data.needs.map((n) => row(`<p>${n.what}</p><p class="meta">${n.meta}</p>`, `<div class="acts">${n.acts.map(([t, c]) => `<button class="${c}" data-need="${n.id}">${t}</button>`).join("")}</div>`)).join("")}</ul></section>` : "";
+  return needs + working() + done() + idea();
+}
+const thread = () => state === "new" ? home() : `<div class="thread"><p class="day">Yesterday</p><p class="me">Empty carts crash checkout. Fix it, and get guest carts ready for sign-in.</p><p>I split this in two. The crash is small, so a developer is on it now. Guest carts touch both api and web, so an architect is working out the shape first.</p><p class="day">Today</p><p>The crash is fixed and reviewed. It came from adding up an empty list without a starting value.</p><p>For guest carts I need one decision from you: should a guest’s cart survive signing in? If it does, two carts can hold the same item, and I would add the quantities together.</p></div>`;
+function draw() {
+  body.innerHTML = view === "home" ? home() : thread();
+  const n = state === "busy" ? data.needs.length : 0;
+  $("#badge").hidden = !n; $("#badge").textContent = n; $("#badge").setAttribute("aria-label", `${n} need you`);
+  document.querySelectorAll("[data-state]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.state === state));
+  document.querySelectorAll("[data-view]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.view === view));
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("button, a"); if (!b) return;
+  if (b.tagName === "A") e.preventDefault();
+  if (b.dataset.state) { state = b.dataset.state; data = seed(); view = "home"; draw(); }
+  if (b.dataset.view) { view = b.dataset.view; draw(); }
+  if (b.id === "mode") { const light = document.documentElement.dataset.mode === "dark"; document.documentElement.dataset.mode = light ? "light" : "dark"; b.setAttribute("aria-pressed", light); }
+  if (b.dataset.need) { const n = data.needs.find((x) => x.id === b.dataset.need); data.needs = data.needs.filter((x) => x !== n); if (n.next) data.working.unshift(n.next); if (n.done) data.done.unshift([n.done, "now"]); draw(); }
+  if (b.dataset.idea) { if (b.dataset.idea === "start") data.working.unshift({ who: "Debugger", what: "Finding out why two tests fail on and off", where: "web", time: "now" }); data.idea = ""; draw(); }
+  if (b.dataset.fill) { $("textarea").value = b.dataset.fill; $("textarea").focus(); }
+});
+$("form").addEventListener("submit", (e) => e.preventDefault());
+draw();
+</script>
+</body>
+</html>
