@@ -10,7 +10,7 @@ GitHub: #277
 
 **Status:** ready-for-agent
 
-- [ ] One test through `qm serve`: four different agents on at least two models. An explorer and a researcher report, a developer writes, a reviewer finds a fault, the developer agent is sent back and fixes it, the change is accepted and committed, its worktree goes, and the workers fold away.
+- [ ] One test through `qm serve`: four different agents on at least two models. An explorer and a researcher report, a developer writes, a reviewer finds a fault, the developer agent is sent back and fixes it, the change is accepted and committed, its worktree goes, and the left panel shows only the session.
 - [ ] The same test shows a refused tool, and an unaccepted change that is still there afterwards.
 - [ ] A custom agent that extends a built-in works from a project file, a user file and an extension.
 - [ ] **Comparison, only after the maintainer's yes: it uses paid model quota.** The same 4 to 6 mixed tasks, several times each, with a single session, today's workers and 0.6.0. Say the expected cost first. Record checks passed, cost, time, jobs given to the wrong agent, and real against false review findings. Judge it by the pass line in the spec, and publish the result either way.

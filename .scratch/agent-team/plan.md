@@ -153,8 +153,8 @@ A model you pin always wins. The worker's record says which model was picked and
 
 | State | Meaning | In the sidebar |
 | --- | --- | --- |
-| Working | Has a task | Shown under the lead |
-| Parked | Reported, can take a follow-up. Uses no tokens or running process | One "3 finished" line |
+| Working | Has a task | A dot on its session |
+| Parked | Reported, can take a follow-up. Uses no tokens or running process | Not shown. "3 finished" in the session's Workers view |
 | Retired | No longer needed. Record kept | Hidden, in the team's history |
 | Trash | Old and retired | In Trash, can be restored |
 
@@ -262,13 +262,36 @@ Calm and brief. Says what broke, why, and what it would do. No small talk.
 
 **Not doing:** a cloud computer, avatars, or bots chatting in groups. Reaching a bot from Slack or a phone comes later, with issue #113.
 
+### 9. A calmer left panel
+
+This ships in 0.6.0, as [ticket 08](issues/08-calmer-left-panel.md).
+
+The panel answers one question: where do I go next? Everything else moves to where it is used. See the [mockup](home-mockup.html), where **Today's panel** switches to the current one.
+
+| Today | Redesign |
+| --- | --- |
+| Four stacked controls before the first session | Search and New session as two icons beside the name, with their shortcuts |
+| Workflows button | Only in the message box's Run menu, where it already is |
+| "Needs you" button | An amber count beside each project |
+| Workers nested under sessions, with tree lines | **No workers in the panel.** They are in the session that started them, and on Home |
+| A dot on every row | A dot only on a session that is working |
+| A time on every row | On hover or keyboard focus |
+| Every session of every project | The three latest of the open project, then "3 more" |
+| Pin, rename and delete icons on hover | One menu |
+| Version at the bottom | In Settings |
+
+- A session shows an amber mark when it, or a worker inside it, waits for you or has failed. Nothing that needs you is ever hidden by folding.
+- Pinned sessions stay, above the projects, and only when there are some.
+- Rows don't move while you point at them.
+- Until Home exists, clicking a project just opens and closes it.
+
 ## Releases
 
 Each one is useful on its own.
 
 | Release | What you get | Done when |
 | --- | --- | --- |
-| **0.6.0 Right agent, right model, no leftovers** | Profiles, the ten built-in specialists, the Agents page, model picking, web search for the Researcher, review and send-back, finished workers folded away, clean-up rules | A mixed job runs with four profiles on at least two models. A limited tool is really refused. No unaccepted work is ever removed |
+| **0.6.0 Right agent, right model, no leftovers** | Profiles, the ten built-in specialists, the Agents page, model picking, web search for the Researcher, review and send-back, a calmer left panel without workers, clean-up rules | A mixed job runs with four profiles on at least two models. A limited tool is really refused. No unaccepted work is ever removed |
 | **0.7.0 A lead that leads** | First: Team mode, waking the lead, questions to the lead, stall handling, automatic review. Then: task board and messages between agents | Two agents settle an API question between them. A stalled one is noticed and replaced. The lead changes no file |
 | **0.8.0 Several repositories** | Workspaces, tasks per repository, grouped review | One request changes an API and its client in two repositories, each checked |
 | **0.9.0 Bots** | Quartermaster as a lasting lead, Home, three more ready-made bots, your own bots, memory, schedules, triggers, alerts and pause | After a week of real use, everything that needed you was on Home, nothing started that you hadn't allowed, and scheduled work stayed inside its budget. Opening Home and a check with no news each made zero model requests |

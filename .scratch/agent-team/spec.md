@@ -14,7 +14,7 @@ Every worker is a copy of its chief: same persona, same tools, and the chief's m
 - **Yours to change.** A profile is a Markdown file. Edit a built-in, build on one, or add your own, for yourself or for a project. Extensions can add agents too.
 - **A model that suits the job.** A profile asks for a strength. Quartermaster picks the model from what your accounts offer and records why.
 - **Review, fix, accept.** A reviewer can read another worker's unaccepted changes and check results, and the author can then be sent back to fix them.
-- **Tidying up.** Finished workers fold into one line, safe worktrees are removed, and old workers move to Trash. Unaccepted work is never removed.
+- **Tidying up.** The left panel is redesigned to be calmer, and workers move out of it into their session. Safe worktrees are removed, and old workers move to Trash. Unaccepted work is never removed.
 
 ## The built-in agents
 
@@ -87,7 +87,7 @@ The first place that has the name wins. This is the order prompt files already u
 8. As a developer, I want code sent only to providers I allowed, so that a profile or cloned project can't change where it goes.
 9. As a developer, I want a worker's changes reviewed before I accept them.
 10. As a developer, I want to see and edit agents in Settings, so that I don't have to know the file format.
-11. As a developer, I want finished workers out of the way, so that the sidebar shows what is happening now.
+11. As a developer, I want a calm left panel without workers in it, so that I see at once where to go and what needs me.
 12. As a developer, I want the agent that wrote a change to fix it after a review, so that I don't accept known faults or pay for the job twice.
 13. As a developer, I want leftovers cleaned up without ever losing work I haven't accepted, or the cost and report of work I have.
 
@@ -171,7 +171,7 @@ The first place that has the name wins. This is the order prompt files already u
 | [05](issues/05-follow-up.md) | Send a finished worker back | 01 |
 | [06](issues/06-plans-name-agents.md) | Plans name an agent for each job | 01, 03 |
 | [07](issues/07-agents-in-settings.md) | Agents in Settings | 02, 03 |
-| [08](issues/08-finished-workers-fold.md) | Finished workers fold away | – |
+| [08](issues/08-calmer-left-panel.md) | A calmer left panel | – |
 | [09](issues/09-worktree-clean-up.md) | Safe worktree clean-up | 04, 05 |
 | [10](issues/10-old-workers-to-trash.md) | Old workers move to Trash | 08, 09 |
 | [11](issues/11-proof-and-docs.md) | Proof and docs | all |
