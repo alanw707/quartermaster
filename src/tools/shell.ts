@@ -201,7 +201,7 @@ export function shellTool(context: ToolContext, shell: ShellChoice, timing: Shel
         if (error instanceof Interrupted) throw error;
         throw new Error(`Could not start ${shell.program}: ${error instanceof Error ? error.message : String(error)}`);
       }
-      jobs?.watchForeground(child.exited);
+      const goalId = jobs?.watchForeground(child.exited);
       const pid = child.pid;
       const startedAt = Date.now();
       const stop = async () => {
@@ -315,6 +315,7 @@ export function shellTool(context: ToolContext, shell: ShellChoice, timing: Shel
           );
         }
         let text = report(`Exit code: ${exitCode}`, stdout.text(), stderr.text());
+        if (exitCode === 0) jobs?.succeeded(command, startedAt, goalId);
         const advice = retries.finished(command, exitCode);
         if (advice) text = advice + "\n" + text;
         if (shell.sandbox && exitCode !== 0 && looksRefused(stdout.text() + stderr.text())) text += `\n\n${sandboxNote(context.cwd)}`;

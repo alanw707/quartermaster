@@ -1,3 +1,4 @@
+import { activityAlert, jobOutcome } from "../state/activity-outcomes.ts";
 import type { JobStatus } from "../../src/tools/job.ts";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { workerRows } from "../state/combined.ts";
@@ -25,7 +26,6 @@ function Elapsed({ start }: { start: number }) {
 }
 
 const purpose = (job: JobStatus) => job.purpose || "Shell task";
-const outcome = (job: JobStatus) => job.stopped ? "stopped" : job.exitCode === 0 ? "completed" : "failed";
 function testResult(job: JobStatus) {
   const plain = job.output?.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "") ?? "";
   const summary = [...plain.matchAll(/^\s*(\d+)\s+(pass|fail)\s*$/gm)];
@@ -71,8 +71,7 @@ export function ActivityCard({ session }: { session: LiveSession }) {
 
   const agents = [...session.workers.value.values()].filter(w => w.state === "running" || w.state === "cancelling");
   const checks = session.activeChecks.value;
-  const failed = session.backgroundJobs.value.filter(j => j.endedAt !== undefined && !j.stopped && j.exitCode !== 0).length
-    + [...session.workers.value.values()].filter(w => w.state === "failed").length;
+  const alertText = activityAlert(session.backgroundJobs.value, [...session.workers.value.values()].filter(w => w.state === "failed").length);
   const needsInput = session.asking.value || !!session.gate.value || session.dialogs.value.length > 0;
   const jobs = session.backgroundJobs.value.filter(j => j.endedAt === undefined);
   const total = agents.length + jobs.length + Number(!!checks);
@@ -81,7 +80,7 @@ export function ActivityCard({ session }: { session: LiveSession }) {
   if (!total) {
     visible.current = [];
     if (warning) return warning;
-    if (failed) return <button type="button" class="activity-failure" onClick={openDetails}>{failed} failed · Review activity ›</button>;
+    if (alertText) return <button type="button" class="activity-failure" onClick={openDetails}>{alertText} · Review activity ›</button>;
     return warning || (processing ? <div role="status" class="team-status">Processing results…</div> : null);
   }
 
@@ -127,7 +126,7 @@ export function ActivityCard({ session }: { session: LiveSession }) {
   visible.current = tasks.map(t => t.key);
   const more = total - tasks.length;
   // What must be seen without opening anything; the rest of the summary is for a screen reader.
-  const alert = warning || (needsInput ? "Needs input" : failed ? `${failed} failed` : undefined);
+  const alert = warning || (needsInput ? "Needs input" : alertText);
   return <button type="button" class="activity-card team-strip" onClick={openDetails}>
     <span class="spoken">Activity · {total} active </span>
     <span class="spoken">{[agents.length && `${agents.length} ${agents.length === 1 ? "worker" : "workers"}`, jobs.length && `${jobs.length} ${jobs.length === 1 ? "command" : "commands"}`, checks && "checks"].filter(Boolean).join(" · ")}</span>
@@ -195,7 +194,7 @@ export function TeamMap({ id }: { id: string }) {
             {job.output && <pre class="job-preview">{job.output.trim().split("\n").slice(-3).join("\n")}</pre>}
           </details>
           {job.endedAt === undefined ? <span class="team-status">Running · <Elapsed start={job.startedAt}/></span>
-            : <small>{job.stopped ? "Stopped" : job.exitCode === 0 ? "Completed" : job.exitCode === undefined ? "Exit unknown" : "Exit " + job.exitCode}</small>}
+            : <small>{jobOutcome(job)}</small>}
         </div>
       </li>)}
     </ul>

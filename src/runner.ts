@@ -583,11 +583,10 @@ export class Session {
   private readonly options: Omit<SessionOptions, "continuing">;
 
   constructor(options: SessionOptions) {
-    // A continued record can be hundreds of megabytes (notably its captured
-    // requests). Keep the projected messages/settings only; retaining the raw
-    // `continuing` array here multiplies memory for every restored live session.
+    // Retain projected state, not the full continuation record.
     const { continuing: _continuing, ...retained } = options;
     this.options = retained;
+    this.jobs.onOutcome = result => { if (!this.ended) this.record.append("job_outcome", result); };
     if (options.onWorker) {
       // `QM_BACKGROUND_AFTER_MS` is for tests that need a long command to stay in the foreground on a slow machine.
       this.jobs.backgroundAfterMs = Number(process.env.QM_BACKGROUND_AFTER_MS) || 12000;

@@ -90,6 +90,7 @@ test("/retro: a last turn from RETRO.md after a recorded message of the nearest 
   // The retrospective's two messages, both by the extension, delivered as the next turn: the nearest memories, then RETRO.md.
   expect(sent).toHaveLength(3);
   expect(sent[1]).toMatchObject({ by: "retro", delivery: "nextTurn" });
+  expect(sent[1]!.text).toContain("deterministic script");
   expect(sent[1]!.text).toContain("Topic: rename the widget and run its tests with bun");
   expect(sent[1]!.text).toContain("- use-bun-1a2b3c (project, project): Run the widget tests with bun");
   expect(sent[2]).toEqual({ text: RETRO, by: "retro", delivery: "nextTurn", prompt: { name: "RETRO.md", source: "builtin", hash: sha256(RETRO) } });
@@ -137,6 +138,7 @@ test("a session of retro.minTurns turns runs the retrospective when it ends; a s
   expect(fake.requests).toHaveLength(6);
   expect(lastUserText(5)).toBe(RETRO);
   const events = box.records()[0]!;
+  expect(users(events).at(-2)!.text).toContain("Activity review");
   expect(ofType(events, "improvement_proposal")).toHaveLength(1);
   // The retrospective's turn comes before the end.
   expect(events.at(-1)).toMatchObject({ type: "session_end", reason: "user_exit" });
@@ -180,6 +182,7 @@ test("a Handoff ending: one request holds HANDOFF.md then RETRO.md; the reply is
   // The nearest memories came before the instruction, in the same request.
   const messages = fake.requests[5]!.json.messages as any[];
   expect(JSON.stringify(messages.at(-2))).toContain("Topic: rename the widget");
+  expect(JSON.stringify(messages.at(-2))).toContain("deterministic script");
 
   const events = box.records()[0]!;
   const drafted = users(events).at(-1)!;
@@ -241,6 +244,7 @@ test("Memory Integrity keeps proposals pending and omits automatic retrospective
   expect(ofType(events, "proposal_decision")).toHaveLength(0);
   const request = JSON.stringify(fake.requests[1]!.json.messages);
   expect(request).not.toContain("use-bun-1a2b3c");
+  expect(request).toContain("Activity review");
   expect(request).toContain("memory_search");
   expect(request).toContain("memory_get");
   expect(request).not.toContain("Save each mistake");

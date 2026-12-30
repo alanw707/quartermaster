@@ -12,13 +12,11 @@ const control = (id: string, action: string) => post(base + "/run", { action, id
 const goal = () => ({ ...blankPlan("goal"), request: "Complete the fixture", criteria: "A correct result" });
 async function wait(status: string) {
   let r: Progress | undefined;
-  for (let n = 0; n < 250; n++) {
+  return eventually(`desktop run to reach ${status}`, async () => {
     const live = await app.json(base + "/run");
     r = live?.desktopRun;
-    if (r?.status === status && (!live.busy || status === "running")) return r!;
-    await Bun.sleep(20);
-  }
-  throw Error("Waiting for " + status + " got " + r?.status + " " + r?.note);
+    return r?.status === status && (!live.busy || status === "running") ? r : undefined;
+  }, { state: () => `${r?.status}: ${r?.note}` });
 }
 beforeEach(async () => {
   fake = startFakeProvider();
