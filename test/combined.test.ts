@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -140,78 +140,85 @@ test("pure: conflicts between workers are the same file's overlapping hunks; oth
   ]);
 });
 
-test("accepting two workers whose changes do not conflict patches both into the chief's folder, records them restorable, and runs the chief's checks after", async () => {
-  mkdirSync(join(work, ".quartermaster"), { recursive: true });
-  writeFileSync(join(work, ".quartermaster", "config.json"), JSON.stringify({ checks: { list: [{ name: "typecheck", command: "Write-Output 'no errors'; exit 0" }] } }));
-  twoJobs();
-  const s = await chief();
-  expect(await s.turn("split it")).toBe(true);
-  const [one, two] = workersOf(s);
+describe("accepting two nonconflicting workers", () => {
+  let s: Session;
 
-  // The worktrees are finished and independent. Plan each accept against the chief only when it is its turn.
-  const [view, firstFiles, secondFiles] = await Promise.all([
-    combinedView(readEvents(s.record.path), "call_c"),
-    workerFiles(one.worktree.path, one.worktree.startHead),
-    workerFiles(two.worktree.path, two.worktree.startHead),
-  ]);
-  expect(view.pending).toBe(false);
-  expect(view.conflicts).toEqual([]);
-  expect(view.workers.map((w) => [w.job, w.state, w.files.map((f) => f.path)])).toEqual([
-    [1, "reported", ["a.txt", "app.txt"]],
-    [2, "reported", ["app.txt", "b.txt"]],
-  ]);
-  expect(view.workers[0]!.files[1]).toMatchObject({ before: "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n", after: "ONE\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n", conflict: false });
-  expect(view.workers[0]!.cost).not.toBe("");
+  beforeEach(async () => {
+    mkdirSync(join(work, ".quartermaster"), { recursive: true });
+    writeFileSync(join(work, ".quartermaster", "config.json"), JSON.stringify({ checks: { list: [{ name: "typecheck", command: "Write-Output 'no errors'; exit 0" }] } }));
+    twoJobs();
+    s = await chief();
+    expect(await s.turn("split it")).toBe(true);
+  });
 
-  // Worker 1: the chief's files are as at the start, so they take its whole.
-  const plan1 = planAccept(firstFiles, work);
-  expect(plan1.files.map((f) => [f.path, f.result])).toEqual([
-    ["a.txt", "applied"],
-    ["app.txt", "applied"],
-  ]);
-  // Nothing is written by a plan.
-  expect(existsSync(join(work, "a.txt"))).toBe(false);
-  let checksRan = 0;
-  const done1 = await acceptWorker(plan1, { workerId: one.sessionId, job: 1, toolCallId: "call_c" }, target(s, () => (checksRan++, s.runChecks())));
-  expect(done1.files.map((f) => f.result)).toEqual(["applied", "applied"]);
-  expect(done1.checks).toBe("ran");
-  expect(done1.verdict!.verified).toBe(true);
-  expect(checksRan).toBe(1);
+  test("patches both into the chief's folder, records them restorable, and runs the chief's checks after", async () => {
+    const [one, two] = workersOf(s);
 
-  // Worker 2: its hunk is patched into the chief's file around worker 1's.
-  const plan2 = planAccept(secondFiles, work);
-  const done2 = await acceptWorker(plan2, { workerId: two.sessionId, job: 2, toolCallId: "call_c" }, target(s, () => s.runChecks()));
-  expect(done2.files.map((f) => [f.path, f.result])).toEqual([
-    ["app.txt", "applied"],
-    ["b.txt", "applied"],
-  ]);
-  expect(readFileSync(join(work, "app.txt"), "utf8")).toBe("ONE\ntwo\nthree\nfour\nfive\nsix\nSEVEN\neight\n");
-  expect(readFileSync(join(work, "a.txt"), "utf8")).toBe("from one\n");
-  expect(readFileSync(join(work, "b.txt"), "utf8")).toBe("from two\n");
+    // The worktrees are finished and independent. Plan each accept against the chief only when it is its turn.
+    const [view, firstFiles, secondFiles] = await Promise.all([
+      combinedView(readEvents(s.record.path), "call_c"),
+      workerFiles(one.worktree.path, one.worktree.startHead),
+      workerFiles(two.worktree.path, two.worktree.startHead),
+    ]);
+    expect(view.pending).toBe(false);
+    expect(view.conflicts).toEqual([]);
+    expect(view.workers.map((w) => [w.job, w.state, w.files.map((f) => f.path)])).toEqual([
+      [1, "reported", ["a.txt", "app.txt"]],
+      [2, "reported", ["app.txt", "b.txt"]],
+    ]);
+    expect(view.workers[0]!.files[1]).toMatchObject({ before: "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n", after: "ONE\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n", conflict: false });
+    expect(view.workers[0]!.cost).not.toBe("");
 
-  // Recorded in the chief's record: each file as file_changed by "worker", then worker_accepted; the checks after each.
-  const events = readEvents(s.record.path);
-  const after = events.slice(events.findIndex((e) => e.type === "file_changed"));
-  expect(of(["file_changed", "worker_accepted", "check_run"])(after).map((e) => [e.type, e.path ?? e.workerId ?? e.name, e.by])).toEqual([
-    ["file_changed", "a.txt", "worker"],
-    ["file_changed", "app.txt", "worker"],
-    ["worker_accepted", one.sessionId, undefined],
-    ["check_run", "typecheck", undefined],
-    ["file_changed", "app.txt", "worker"],
-    ["file_changed", "b.txt", "worker"],
-    ["worker_accepted", two.sessionId, undefined],
-    ["check_run", "typecheck", undefined],
-  ]);
-  expect(events.find((e) => e.type === "worker_accepted")).toMatchObject({ toolCallId: "call_c", job: 1, files: [{ path: "a.txt", result: "applied", before: null }, { path: "app.txt", result: "applied" }] });
+    // Worker 1: the chief's files are as at the start, so they take its whole.
+    const plan1 = planAccept(firstFiles, work);
+    expect(plan1.files.map((f) => [f.path, f.result])).toEqual([
+      ["a.txt", "applied"],
+      ["app.txt", "applied"],
+    ]);
+    // Nothing is written by a plan.
+    expect(existsSync(join(work, "a.txt"))).toBe(false);
+    let checksRan = 0;
+    const done1 = await acceptWorker(plan1, { workerId: one.sessionId, job: 1, toolCallId: "call_c" }, target(s, () => (checksRan++, s.runChecks())));
+    expect(done1.files.map((f) => f.result)).toEqual(["applied", "applied"]);
+    expect(done1.checks).toBe("ran");
+    expect(done1.verdict!.verified).toBe(true);
+    expect(checksRan).toBe(1);
 
-  // Restorable as any change: undoing worker 2's accept leaves worker 1's.
-  const changes = changesOf(events, { toolCallIds: [`accept-${two.sessionId}`] });
-  const store = chiefStore();
-  const restored = applyRestore(planRestore(changes, readIn(work), (sha) => store.get(sha)), work, store);
-  expect(restored.map((f) => f.result)).toEqual(["applied", "applied"]);
-  expect(readFileSync(join(work, "app.txt"), "utf8")).toBe("ONE\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n");
-  expect(existsSync(join(work, "b.txt"))).toBe(false);
-  s.end("user_exit");
+    // Worker 2: its hunk is patched into the chief's file around worker 1's.
+    const plan2 = planAccept(secondFiles, work);
+    const done2 = await acceptWorker(plan2, { workerId: two.sessionId, job: 2, toolCallId: "call_c" }, target(s, () => s.runChecks()));
+    expect(done2.files.map((f) => [f.path, f.result])).toEqual([
+      ["app.txt", "applied"],
+      ["b.txt", "applied"],
+    ]);
+    expect(readFileSync(join(work, "app.txt"), "utf8")).toBe("ONE\ntwo\nthree\nfour\nfive\nsix\nSEVEN\neight\n");
+    expect(readFileSync(join(work, "a.txt"), "utf8")).toBe("from one\n");
+    expect(readFileSync(join(work, "b.txt"), "utf8")).toBe("from two\n");
+
+    // Recorded in the chief's record: each file as file_changed by "worker", then worker_accepted; the checks after each.
+    const events = readEvents(s.record.path);
+    const after = events.slice(events.findIndex((e) => e.type === "file_changed"));
+    expect(of(["file_changed", "worker_accepted", "check_run"])(after).map((e) => [e.type, e.path ?? e.workerId ?? e.name, e.by])).toEqual([
+      ["file_changed", "a.txt", "worker"],
+      ["file_changed", "app.txt", "worker"],
+      ["worker_accepted", one.sessionId, undefined],
+      ["check_run", "typecheck", undefined],
+      ["file_changed", "app.txt", "worker"],
+      ["file_changed", "b.txt", "worker"],
+      ["worker_accepted", two.sessionId, undefined],
+      ["check_run", "typecheck", undefined],
+    ]);
+    expect(events.find((e) => e.type === "worker_accepted")).toMatchObject({ toolCallId: "call_c", job: 1, files: [{ path: "a.txt", result: "applied", before: null }, { path: "app.txt", result: "applied" }] });
+
+    // Restorable as any change: undoing worker 2's accept leaves worker 1's.
+    const changes = changesOf(events, { toolCallIds: [`accept-${two.sessionId}`] });
+    const store = chiefStore();
+    const restored = applyRestore(planRestore(changes, readIn(work), (sha) => store.get(sha)), work, store);
+    expect(restored.map((f) => f.result)).toEqual(["applied", "applied"]);
+    expect(readFileSync(join(work, "app.txt"), "utf8")).toBe("ONE\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n");
+    expect(existsSync(join(work, "b.txt"))).toBe(false);
+    s.end("user_exit");
+  });
 });
 
 test("conflicts: two workers changing the same lines are highlighted; an accept onto a chief's file changed in the same lines writes nothing for that file", async () => {

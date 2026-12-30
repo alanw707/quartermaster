@@ -178,7 +178,8 @@ function spawnQm(args: string[], cwd: string, env: Record<string, string>) {
   // Made absolute because the child starts in the sandbox's working folder.
   const cmd = process.env.QM_CLI ? [resolve(process.env.QM_CLI), ...args] : [process.execPath, "run", CLI, ...args];
   // A test core is not hosted by the desktop that launched the suite.
-  const { QM_APP_PID, QM_WINDOW_GRAPHICS, ...base } = process.env;
+  const { QM_APP_PID, QM_WINDOW_GRAPHICS, QM_INSTALL, QM_INSTALL_VERSION, QM_INSTALL_PREFIX,
+    QM_INSTALL_LAUNCHER, QM_INSTALL_NODE, ...base } = process.env;
   return Bun.spawn(cmd, { cwd, env: { ...base, ...env }, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
 }
 

@@ -1,6 +1,14 @@
 import { expect, test } from "bun:test";
 import { failures, summary } from "../scripts/ci-failures.ts";
 import { earlyTests } from "../scripts/test-affected.ts";
+import { testOptions } from "../scripts/run-tests.ts";
+
+test("test runs isolate personal Git hooks and preserve explicit config and CI parallelism", () => {
+  expect(testOptions({}, "win32")).toEqual({ parallel: 1, env: { GIT_CONFIG_GLOBAL: "NUL" } });
+  expect(testOptions({}, "linux")).toEqual({ parallel: 6, env: { GIT_CONFIG_GLOBAL: "/dev/null" } });
+  const custom = { CI: "true", GIT_CONFIG_GLOBAL: "fixture.gitconfig" };
+  expect(testOptions(custom, "win32")).toEqual({ parallel: 3, env: custom });
+});
 
 test("early feedback prioritizes changed tests without changing the full list", () => {
   const files = ["slow", "fast", "changed", "new"];

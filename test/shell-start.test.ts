@@ -82,13 +82,21 @@ test("a shell is started with the turn, so its start is over by the first comman
 
 test("a shell is started while the message is written, so the first command is quick even when the model answers at once", async () => {
   const id = await start({ QM_SHELL_WARMUP: "1" });
-  fake.script(shellCall, { chunks: ["Done."] });
+  // Measure command entry, not the time to collect output and checkpoint the folder.
+  const command = '$ran = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); $started = ([DateTimeOffset][Diagnostics.Process]::GetCurrentProcess().StartTime).ToUnixTimeMilliseconds(); Write-Output "started=$started ran=$ran"';
+  fake.script({ ...shellCall, toolUse: { name: "shell", input: { command } } }, { chunks: ["Done."] });
   expect((await post("/api/shell/ready", { cwd: box.work })).status).toBe(202);
-  // The developer types. The system may hold a new qm.exe up for longer than the delay.
   await Bun.sleep(DELAY * 3);
+  const submitted = Date.now();
   await post(`/api/sessions/${id}/messages`, { text: "run it" });
   await eventually("the turn", () => events().some((e) => e.type === "turn_usage"), { timeout: 25_000 });
-  expect(secondsOf()).toBeLessThan(DELAY / 2000);
+  const record = events();
+  const call = Date.parse(record.find(e => e.type === "tool_call").time);
+  const output = record.find(e => e.type === "tool_result").message.content[0].text;
+  const timing = /started=(\d+) ran=(\d+)/.exec(output);
+  expect(timing).not.toBeNull();
+  expect(Number(timing![1])).toBeLessThan(submitted);
+  expect(Number(timing![2]) - call).toBeLessThan(DELAY / 2);
 }, 40_000);
 
 test("typing in the app asks for the shell", async () => {
