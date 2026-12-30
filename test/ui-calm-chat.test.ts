@@ -88,6 +88,8 @@ test("a busy goal says each thing once, and in words", async () => {
   expect([...turn, ...(await shown(".activity-card"))].filter((line) => /\$|Get-|Start-Sleep|while\s*\(/.test(line))).toEqual([]);
   expect((await shown(".run-bar .run-count"))[0]).toMatch(/^[\d.]+[kM]? of 20M tokens$/);
   await Bun.write(`${box.work}/pass-over`, "");
+  // Drain this session's final scripted response before the next test replaces the queue.
+  await page.locator("#live").getByText("The pass is over.", { exact: true }).waitFor();
 }, 60_000);
 
 /** The strip on the message box shows two tasks; what it leaves out, and what needs the developer, it still says. */
