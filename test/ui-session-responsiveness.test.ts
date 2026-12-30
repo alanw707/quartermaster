@@ -56,6 +56,7 @@ for (const tabs of native ? [5, 10] : [2, 10]) test(`Send and Stop with ${tabs} 
       expect(response.status).toBe(201);
       ids.push((await response.json() as {id:string}).id);
     }
+    if (tabs > 3) await page.locator("#sidebar .project-more").click();
     for (const id of ids) {
       await item(id).getByRole("link").click();
       await page.locator(`#tabs [data-session="${id}"]`).waitFor({state:"attached"});

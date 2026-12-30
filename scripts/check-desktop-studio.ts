@@ -54,7 +54,7 @@ try {
     await shot("approval");
     await page.locator(".workflow-gate button.approve").click();
     await page.locator(".run-bar[data-status=complete]").waitFor();
-    await page.locator("#sidebar .studio-link").click();
+    await page.getByRole("button", { name: "Run workflows, goals and workers" }).click();
     await dlg.locator(".library-item").filter({ hasText: "Test repair" }).waitFor();
     await dlg.locator(".library-item").filter({ hasText: "Goal" }).first().click();
     fake.script(plan({ kind: "goal", name: "Check", goal: "Check the project", criteria: ["Inspect the result"] }));
