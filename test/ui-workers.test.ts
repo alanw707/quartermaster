@@ -87,9 +87,11 @@ test("a worker's prompt is asked in the chief's Exchange, labelled, and answered
   const prompt = page.locator(".item.prompt.from-worker");
   await prompt.locator(".worker-asks", { hasText: "Worker 1 asks:" }).waitFor();
   await item.locator(".status", { hasText: "waiting for permission" }).waitFor();
-  await page.getByRole("button", { name: /^Needs you/ }).click();
-  await item.locator(".status", { hasText: "waiting for permission" }).waitFor();
-  await page.getByRole("button", { name: "Show all sessions", exact: true }).click();
+  const project = page.locator(`#sidebar details.folder:has([data-session="${id}"])`);
+  const heading = project.locator(":scope > summary");
+  await heading.click();
+  expect(await heading.locator(".project-attention:visible").innerText()).toContain("1");
+  await heading.click();
   expect(await prompt.getAttribute("data-tool")).toBe("write");
   const allow = prompt.getByRole("button", { name: "Allow", exact: true });
   expect(await allow.getAttribute("aria-description")).toContain("Worker 1 asks. Permission needed to write one.txt");

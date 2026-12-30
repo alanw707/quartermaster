@@ -1,3 +1,4 @@
+import { workerFact, workerFacts, type WorkerFacts } from "./workers/list-facts.ts";
 import { priceCoverage, type PriceCoverage } from "./coverage.ts";
 import { existsSync, readdirSync } from "node:fs";
 import { buildIndex, loadIndex, project, recordRevision, type SessionIndex } from "./session-index.ts";
@@ -25,7 +26,7 @@ import { runningIn } from "./running-mark.ts";
  */
 
 /** One session, summarised from its record. */
-export type SessionSummary = {
+export type SessionSummary = WorkerFacts & {
   endedAt?: string;
   id: string;
   path: string;
@@ -54,7 +55,6 @@ export type SessionSummary = {
   askedAt?: string;
   /** When the latest turn was recorded: a session is worked on long after its last message. */
   workedAt?: string;
-  /** A Worker's link to its Chief, from its `started_from { kind: "brief" }` (ADR-0023): the Session Tree's edge. Absent for any other session. */
   brief?: WorkerLink;
 };
 
@@ -102,6 +102,7 @@ function summaryFact(e: SessionEvent): SessionEvent | undefined {
     case "session_end": return { ...base, reason: e.reason };
     case "session_resumed":
     case "handoff": return base;
+    default: return workerFact(e);
   }
 }
 
@@ -141,6 +142,7 @@ export function summarise(path: string, events: readonly SessionEvent[], unreada
     ...(typeof asked?.time === "string" ? { askedAt: asked.time } : {}),
     ...withWorkedAt(text(events.findLast((e) => e.type === "turn_usage")?.time)),
     ...(brief ? { brief } : {}),
+    ...workerFacts(events, !!brief),
   };
 }
 
@@ -196,10 +198,7 @@ function summaryFromIndex(path: string, index: SessionIndex) {
   return summary;
 }
 
-/** Every library pass (list, chain, tree, Handoff lookup) visits all records in
- * the same order, and a cyclic scan larger than the cache misses on every entry
- * under any eviction order. So the cap sits far above real libraries, and only
- * bounds memory for pathological ones. Entries hold summary facts, not events. */
+/** Keep compact facts across repeated library scans, including large libraries. */
 export const SUMMARY_CACHE_LIMIT = 16_384;
 
 /** Least recently used first: a hit moves the entry to the back. */
@@ -326,7 +325,7 @@ export function summariseFile(path: string): SessionSummary {
 // ---------------------------------------------------------------------------
 
 /** One session as the list shows it. */
-export type SessionListEntry = {
+export type SessionListEntry = WorkerFacts & {
   endedAt?: string;
   id: string;
   /** ISO time the session started. */
@@ -366,7 +365,6 @@ export type SessionListEntry = {
   latest?: string;
   askedAt?: string;
   workedAt?: string;
-  /** A Worker's chief, `delegate` call and job (`SessionSummary.brief`); absent for any other session. */
   brief?: WorkerLink;
   /**
    * True when the session drafted a Handoff that no session was started from.
@@ -478,6 +476,9 @@ export function listEntry(s: SessionSummary): SessionListEntry {
     ...(s.askedAt ? { askedAt: s.askedAt } : {}),
     ...(s.workedAt ? { workedAt: s.workedAt } : {}),
     ...(s.brief ? { brief: s.brief } : {}),
+    ...(s.failed && { failed: s.failed }),
+    ...(s.changedFiles !== undefined && { changedFiles: s.changedFiles }),
+    ...(s.reviewedWorkers && { reviewedWorkers: s.reviewedWorkers }),
   };
 }
 

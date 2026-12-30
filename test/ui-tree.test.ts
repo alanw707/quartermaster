@@ -47,7 +47,7 @@ afterEach(async () => {
 const post = (path: string, body: unknown = {}) =>
   core!.api(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 
-test("workers nest under their chief, collapsed, running while they run; the delegate card opens each worker and its Inspector; Usage shows the tree's total", async () => {
+test("workers appear in the Workers drawer, not the sidebar; the delegate card opens each worker and its Inspector; Usage shows the tree's total", async () => {
   core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url, QM_RETRY_BASE_MS: "0", QM_NO_BROWSER: "1" });
   await page.setViewportSize({ width: 1400, height: 900 });
   await page.goto(core.open);
@@ -64,29 +64,13 @@ test("workers nest under their chief, collapsed, running while they run; the del
   );
   expect((await post(`/api/sessions/${chief}/messages`, { text: "split it" })).status).toBeLessThan(300);
 
-  const workersOf = page.locator(`#sidebar li.workers-of[data-chief="${chief}"]`);
-  const count = workersOf.locator("summary");
-  await count.getByText("2 workers, 2 running").waitFor();
-  // Collapsed by default: the workers' items are there but not shown.
-  expect(await workersOf.locator("details").getAttribute("open")).toBeNull();
-  expect(await workersOf.locator(".session-item.worker").count()).toBe(2);
-  expect(await workersOf.locator(".session-item.worker").first().isVisible()).toBe(false);
-  // A direct search reveals a worker without changing the saved disclosure state.
+  await page.locator("#sidebar").getByRole("button", { name: /^Search sessions/ }).click();
   const searchWorker = page.locator("#find-session");
   await searchWorker.fill("UI-TWO");
-  await workersOf.locator(".session-item.worker", { hasText: "UI-TWO" }).waitFor();
-  expect(await workersOf.locator(".session-item.worker").count()).toBe(1);
-  await searchWorker.fill("");
-  expect(await workersOf.locator("details").getAttribute("open")).toBeNull();
-  // The chief's item comes right before its workers, in the same list.
-  expect(await page.evaluate(`document.querySelector('#sidebar li.workers-of[data-chief="${chief}"]').previousElementSibling.dataset.session`)).toBe(chief);
-
-  await count.click();
-  const workerItems = workersOf.locator(".session-item.worker");
-  await workerItems.first().waitFor();
-  expect(await workerItems.locator(".title").allTextContents()).toEqual(["UI-ONE: look at a.", "UI-TWO: look at b."]);
-  expect(await workerItems.locator(".status").allTextContents()).toEqual(["running", "running"]);
-
+  await page.locator("#sidebar .session-item.worker", { hasText: "UI-TWO" }).waitFor();
+  expect(await page.locator("#sidebar .session-item.worker").count()).toBe(1);
+  await searchWorker.press("Escape");
+  await page.locator("#sidebar .session-item.worker").waitFor({ state: "detached" });
   await page.locator(`#sidebar [data-session="${chief}"] a`).first().click();
   await page.locator(".team-strip").click({ timeout: 6000 });
   const team = page.locator(".team-map");
@@ -98,9 +82,10 @@ test("workers nest under their chief, collapsed, running while they run; the del
   await page.locator(".worker-now").getByText("One", { exact: true }).waitFor({ timeout: 5000 });
   fake.release();
   await page.locator(".past-session #exchange").getByText("One done.", { exact: true }).waitFor({ timeout: 5000 });
-  await count.getByText("2 workers", { exact: true }).waitFor();
-  await workerItems.locator(".status", { hasText: "reported" }).nth(1).waitFor();
-  const workers = [(await workerItems.nth(0).getAttribute("data-session"))!, (await workerItems.nth(1).getAttribute("data-session"))!];
+  const finished = team.locator("details", { hasText: "2 finished" });
+  await finished.locator("summary").click();
+  const workers = await finished.locator("[data-worker]").evaluateAll(nodes => nodes.map(n => n.getAttribute("data-worker")));
+  expect(workers).toHaveLength(2);
 
   // Expand the delegation to inspect its workers.
   await page.locator(`#sidebar [data-session="${chief}"] a`).first().click();
@@ -118,8 +103,8 @@ test("workers nest under their chief, collapsed, running while they run; the del
   await page.locator(`h2[data-conversation="${workers[1]}"]`).waitFor();
   await page.locator("#drawer").waitFor();
   expect(await page.locator("#analysis-view").inputValue()).toBe("inspector");
-  // The shown worker is marked current in the sidebar, its chief's workers open.
-  expect(await page.locator(`#sidebar [data-session="${workers[1]}"]`).getAttribute("aria-current")).toBe("true");
+  // Its chief remains the sidebar navigation target.
+  expect(await page.locator(`#sidebar [data-session="${chief}"]`).getAttribute("aria-current")).toBe("true");
 
   // Usage: the tree's total by unit, the same as `qm cost --tree` gives.
   await page.locator("#analysis-view").selectOption("usage");

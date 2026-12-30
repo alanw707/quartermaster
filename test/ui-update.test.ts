@@ -127,14 +127,19 @@ test("a failed update is reported at the next launch until dismissed; an install
 
   page = await browser.newPage();
   await open({ QM_INSTALL: "npx" });
-  await page.locator("#sidebar .sidebar-footer").waitFor();
+  await page.locator("#sidebar").waitFor();
   await Bun.sleep(500);
   expect(await banner().count()).toBe(0);
 }, 30_000);
 
-test("the sidebar's foot names the version running, with its commit and how it was installed on hover, for every install", async () => {
+test("Settings names the version running, with its commit and how it was installed on hover, for every install", async () => {
   await open();
-  const version = page.locator("#sidebar .sidebar-footer #app-version");
+  const settings = async () => {
+    await page.getByRole("button", { name: "App menu" }).click();
+    await page.locator("#app-menu").getByRole("link", { name: "Settings", exact: true }).click();
+  };
+  await settings();
+  const version = page.locator("#settings #app-version");
   await version.getByText("Quartermaster 0.2.0").waitFor();
   expect(await version.getAttribute("title")).toMatch(/^commit [0-9a-f]{7,}(-dirty)?, installed with npm, updates itself$/);
   await page.close();
@@ -143,6 +148,7 @@ test("the sidebar's foot names the version running, with its commit and how it w
   // A copy that does not update itself still says which version it is.
   page = await browser.newPage();
   await open({ QM_INSTALL: "", QM_INSTALL_VERSION: "" });
-  await page.locator("#sidebar #app-version").getByText(/^Quartermaster \d+\.\d+\.\d+/).waitFor();
-  expect(await page.locator("#sidebar #app-version").getAttribute("title")).toContain("installed from a release file, or built from source");
+  await settings();
+  await page.locator("#settings #app-version").getByText(/^Quartermaster \d+\.\d+\.\d+/).waitFor();
+  expect(await page.locator("#settings #app-version").getAttribute("title")).toContain("installed from a release file, or built from source");
 }, 30_000);

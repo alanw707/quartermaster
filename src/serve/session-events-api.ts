@@ -145,9 +145,9 @@ export function addSessionEventRoutes(router: Router, sessions: LiveSessions, up
           try {
             events.push(eventOf(change, sessions));
             // A session's title comes with its first message, which is recorded as its turn runs: looked for at each change in where it stands until found.
-            if (change.type === "status" && !titled.has(change.live.id)) {
+            if (change.type === "status" && (!change.busy || !titled.has(change.live.id))) {
               const entry = listEntry(summariseFile(change.live.record));
-              if (entry.title !== undefined) events.push({ type: "changed", session: withStatus(entry, sessions) });
+              if (!change.busy || entry.title !== undefined) events.push({ type: "changed", session: withStatus(entry, sessions) });
               else if (change.live.busy) lookForTitle(change.live);
             }
           } catch (error) {

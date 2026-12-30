@@ -91,7 +91,7 @@ test("a folder's heading shows its branch, a worktree's says whose worktree it i
 
   // Revealing actions must not push the branch or the sessions below it down.
   const heading = tree.locator(".folder-head");
-  const actions = tree.locator(".folder-actions .sidebar-edit");
+  const actions = tree.locator(".folder-actions .sidebar-icon");
   const geometry = () => tree.evaluate(folder => [".folder-head", ".folder-git", ".session-item"].map(selector => {
     const { top, height } = folder.querySelector(selector)!.getBoundingClientRect();
     return { top, height };

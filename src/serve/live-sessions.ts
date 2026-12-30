@@ -203,7 +203,7 @@ export type LiveChange =
 export type LiveChangeListener = (change: LiveChange) => void;
 
 /** A worker started by a running chief's `delegate`, or ended (`LiveSessions.watchWorkers`, milestone ten, ticket 07). */
-export type WorkerChange = { type: "started" | "ended"; chief: string; id: string; record: string };
+export type WorkerChange = { type: "started" | "ended" | "reviewed"; chief: string; id: string; record: string };
 
 export type WorkerChangeListener = (change: WorkerChange) => void;
 
@@ -1108,11 +1108,10 @@ export class LiveSessions {
   /** The workers running now, by chief: each one's record, until its chief's `delegate` result. */
   private readonly runningWorkers = new Map<string, Map<string, string>>();
 
-  /**
-   * Hear each worker a running chief's `delegate` starts, and each one ended, once the call's result
-   * is in (milestone ten, ticket 07). Workers are sessions of their chief's process, not live sessions
-   * of their own: this is what the session list shows of them. Returns the function that stops listening.
-   */
+  workerReviewed(chief: string, record: string) {
+    for (const watcher of this.workerWatchers) watcher({ type: "reviewed", chief, id: chief, record });
+  }
+
   watchWorkers(listener: WorkerChangeListener): () => void {
     this.workerWatchers.add(listener);
     return () => this.workerWatchers.delete(listener);

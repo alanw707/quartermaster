@@ -7,13 +7,6 @@ import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { startFakeRegistry, type FakeRegistry } from "./fake-registry.ts";
 import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
 
-/**
- * The sidebar with many sessions and an update under way, driven in the
- * installed Edge through Playwright against the real `qm serve`: only the
- * sessions scroll, a folder's collapse stays with it as the groups reorder,
- * and the update banner keeps its Cancel while an update waits.
- */
-
 const KEY = "sk-ant-test-0000-not-a-real-key";
 
 let browser: Browser;
@@ -102,6 +95,7 @@ test("the delete confirmation stays when the window narrows and hides the sideba
   const id = await startByApi();
   const row = page.locator(`#sidebar [data-session="${id}"]`);
   await row.hover();
+  await row.locator(".sidebar-icon").click();
   await row.locator(".delete-session").click();
   const modal = page.getByRole("dialog", { name: "Delete session?" });
   await modal.waitFor();
@@ -115,6 +109,7 @@ test("a collision after preview refuses Trash without ending the live Chief", as
   const id = await startByApi();
   const row = page.locator(`#sidebar [data-session="${id}"]`);
   await row.hover();
+  await row.locator(".sidebar-icon").click();
   await row.locator(".delete-session").click();
   const modal = page.getByRole("dialog", { name: "Delete session?" });
   await modal.getByRole("button", { name: "Preview storage" }).click();
@@ -139,6 +134,7 @@ test("preview checks selected sidecars and clears stale totals without moving an
   await open();
   const item = page.locator('#sidebar [data-session="parent"]');
   await item.hover();
+  await item.locator(".sidebar-icon").click();
   await item.locator(".delete-session").click();
   const modal = page.getByRole("dialog", { name: "Delete session?" });
   const preview = modal.getByRole("button", { name: "Preview storage" });
@@ -166,6 +162,7 @@ test("a pinned, interrupted Chief warns before Trash and the preview counts it a
   await open();
   const item = page.locator('#sidebar [data-session="halted"]').first();
   await item.hover();
+  await item.locator(".sidebar-icon").click();
   await item.locator(".delete-session").click();
   const modal = page.getByRole("dialog", { name: "Delete session?" });
   await modal.getByText("Includes a pinned conversation.").waitFor();
@@ -197,6 +194,7 @@ test("Chief deletion keeps workers by default and offers all nested workers acro
   for (const root of ["keep", "all"]) {
     const item = page.locator(`#sidebar [data-session="${root}"]`);
     await item.hover();
+    await item.locator(".sidebar-icon").click();
     await item.locator(".delete-session").click();
     const modal = page.getByRole("dialog", { name: "Delete session?" });
     const option = modal.getByRole("checkbox", { name: "Also delete 2 worker sessions" });
@@ -223,6 +221,7 @@ test("delete opens for the current idle session with an empty or image-only draf
       await page.getByAltText("Screenshot preview").waitFor({ timeout: 5000 });
     }
     await row.hover();
+    await row.locator(".sidebar-icon").click();
     await row.locator(".delete-session").click();
     await modal.waitFor({ timeout: 3000 });
     expect(await modal.getByText(/Unsent drafts/).isVisible()).toBe(attached);
@@ -246,7 +245,7 @@ test("folder removal includes hidden handoffs and nested workers, protects unrel
   await open();
   const folder = group(box.work);
   const button = folder.locator(".remove-folder");
-  await folder.locator(".folder-head").hover();
+  await folder.locator(".folder-actions .sidebar-icon").click();
   await button.click();
   const modal = page.getByRole("dialog", { name: "Remove folder?" });
   await modal.getByText(/4 sessions will move/).waitFor({ timeout: 4000 });
@@ -256,7 +255,7 @@ test("folder removal includes hidden handoffs and nested workers, protects unrel
   const stale = await post("/api/session-trash", { target: { folder: box.work }, ids: ["old", "current", "nested", "child"], stop: [] });
   expect(stale.status).toBe(409);
   expect(inTrash("nested")).toBe(false);
-  await folder.locator(".folder-head").hover();
+  await folder.locator(".folder-actions .sidebar-icon").click();
   await button.click();
   await modal.getByRole("button", { name: "Stop and remove" }).click();
   await folder.waitFor({ state: "detached", timeout: 5000 });
@@ -267,19 +266,20 @@ test("folder removal includes hidden handoffs and nested workers, protects unrel
   expect(existsSync(join(box.home, "sessions", "unrelated.jsonl"))).toBe(true);
 });
 
-test("with many sessions only they scroll: the update banner, Settings and the version stay in view", async () => {
+test("expanded sessions scroll separately from the update banner and app menu", async () => {
   await page.setViewportSize({ width: 1200, height: 480 });
   await open();
   await banner().getByText("Quartermaster 0.3.0 is ready").waitFor();
   for (let i = 0; i < 10; i++) await startByApi();
 
-  // How much more each holds than it shows: the sessions overflow, the sidebar as a whole does not.
+  expect(await group(box.work).locator("[data-session]").count()).toBe(3);
+  await group(box.work).getByRole("button", { name: "7 more" }).click();
+  expect(await group(box.work).locator("[data-session]").count()).toBe(10);
   const overflow = (selector: string) => page.locator(selector).evaluate((element: any) => element.scrollHeight - element.clientHeight);
   expect(await overflow("#sidebar .sidebar-sessions")).toBeGreaterThan(0);
   expect(await overflow("#sidebar")).toBeLessThanOrEqual(0);
-  // Offscreen timestamps must not give the document a second scrollbar.
   expect(await overflow("html")).toBe(0);
-  for (const locator of [banner(), page.getByRole("button", { name: "App menu" }), page.locator("#app-version")]) {
+  for (const locator of [banner(), page.getByRole("button", { name: "App menu" })]) {
     const box = (await locator.boundingBox())!;
     expect(box.y + box.height).toBeLessThanOrEqual(480);
   }
@@ -289,10 +289,8 @@ test("a collapsed folder stays collapsed when a newer session moves its group to
   const other = join(box.home, "..", "other-project");
   mkdirSync(other, { recursive: true });
   await open();
-  // Sessions started in the same second list by their start to the millisecond, as the core lists them.
   await startByApi(box.work);
   await startByApi(other);
-  // The newest session's folder is listed first.
   expect(await page.locator("#sidebar details.folder summary").first().getAttribute("title")).toBe(other);
 
   await group(box.work).locator("summary").click();
@@ -302,6 +300,9 @@ test("a collapsed folder stays collapsed when a newer session moves its group to
   expect(await page.locator("#sidebar details.folder summary").first().getAttribute("title")).toBe(box.work);
   expect(await group(box.work).locator(".folder").getAttribute("open")).toBeNull();
   expect(await group(other).locator(".folder").getAttribute("open")).not.toBeNull();
+  await page.goto("about:blank");
+  await page.goto(core!.open);
+  expect(await group(box.work).locator(".folder").getAttribute("open")).toBeNull();
 }, 30_000);
 
 test("waiting to restart, the banner and its Cancel stay even when a later check cannot reach the new version's tarball", async () => {
@@ -332,7 +333,7 @@ async function pastSession(): Promise<string> {
   return basename(box.recordFiles().find((f) => !before.has(f) && f.endsWith(".jsonl"))!, ".jsonl");
 }
 
-test("an ended session is deleted from its item: Delete, then Delete? Yes; No keeps it; a live session stops and moves to Trash after confirmation", async () => {
+test("session actions confirm deletion, including stopping a live session", async () => {
   const kept = await pastSession();
   const shown = await pastSession();
   await open();
@@ -342,17 +343,18 @@ test("an ended session is deleted from its item: Delete, then Delete? Yes; No ke
   const trashed = (id: string) => join(box.home, "trash", "sessions", `${id}.jsonl`);
 
   await item(running).hover();
+  await item(running).locator(".sidebar-icon").click();
   await item(running).locator(".delete-session").click();
   await page.getByRole("dialog", { name: "Delete session?" }).getByRole("button", { name: "Cancel" }).click();
   expect(existsSync(record(running))).toBe(true);
 
-  // By keyboard: Right arrow from the item's link reaches Pin, Rename, then Delete; Delete? then No leaves the session.
   await item(kept).locator("a").focus();
-  for (const action of ["Pin session", "Rename session"]) {
-    await page.keyboard.press("ArrowRight");
-    expect(await item(kept).locator(":focus").getAttribute("aria-label")).toContain(action);
-  }
   await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Enter");
+  for (const action of ["Pin session", "Rename session"]) {
+    expect(await item(kept).locator(":focus").getAttribute("aria-label")).toContain(action);
+    await page.keyboard.press("ArrowRight");
+  }
   expect(await page.evaluate(`document.activeElement.getAttribute("aria-label")`)).toMatch(/^Delete session: /);
   expect(await page.evaluate(`getComputedStyle(document.activeElement).opacity`)).toBe("1");
   await page.keyboard.press("Enter");
@@ -361,9 +363,9 @@ test("an ended session is deleted from its item: Delete, then Delete? Yes; No ke
   await item(kept).getByRole("button", { name: /^Delete session: / }).waitFor();
   expect(existsSync(record(kept))).toBe(true);
 
-  // Left goes back to the link, and Tab from there to the next session: one stop each.
   await item(kept).locator(".delete-session:focus").waitFor();
-  for (let n = 0; n < 3; n++) await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("ArrowLeft");
   await item(kept).locator("a:focus").waitFor();
   await page.keyboard.press("Shift+Tab");
   const before = await page.evaluate(`document.activeElement.closest("[data-session]")?.dataset.session`);
@@ -374,7 +376,7 @@ test("an ended session is deleted from its item: Delete, then Delete? Yes; No ke
   // The session open in the main pane, by hover: Yes moves its record to the trash and the sessions home shows.
   await item(shown).locator("a").click();
   await page.locator(`h2[data-conversation="${shown}"]`).waitFor();
-  await item(shown).hover();
+  await item(shown).locator(".sidebar-icon").click();
   await item(shown).getByRole("button", { name: /^Delete session: / }).click();
   await item(shown).getByRole("button", { name: "Yes" }).click();
   await item(shown).waitFor({ state: "detached" });
@@ -391,6 +393,7 @@ test("an ended session is deleted from its item: Delete, then Delete? Yes; No ke
   await page.locator("#live").getByText("Busy", { exact: true }).waitFor({ timeout: 5000 });
   await input.fill("unsent");
   await item(running).hover();
+  await item(running).locator(".sidebar-icon").click();
   await item(running).locator(".delete-session").click();
   const modal = page.getByRole("dialog", { name: "Delete session?" });
   await modal.getByText(/Unsent drafts/).waitFor({ timeout: 3000 });
@@ -412,10 +415,11 @@ test("a session's row is titled by its first message, with its model and its sta
 
   await item(past).locator(".title", { hasText: "hi" }).waitFor();
   expect((await item(past).boundingBox())!.height).toBeLessThanOrEqual(36);
-  // Its time stands at the row's end: the actions hidden there keep no room.
-  const [row, when] = [(await item(past).boundingBox())!, (await item(past).locator(".when").boundingBox())!];
-  expect(row.x + row.width - when.x - when.width).toBeLessThan(12);
-  expect(await page.locator("#sidebar .sidebar-footer a").count()).toBe(0);
+  const when = item(past).locator(".when");
+  const opacity = () => when.evaluate(el => el.ownerDocument.defaultView!.getComputedStyle(el).opacity);
+  expect(await opacity()).toBe("0");
+  await item(past).hover();
+  expect(await opacity()).toBe("1");
   const gear = page.getByRole("button", { name: "App menu" });
   await gear.press("Enter");
   await page.locator("#app-menu").waitFor();

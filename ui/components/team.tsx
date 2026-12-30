@@ -150,11 +150,30 @@ export function TeamMap({ id }: { id: string }) {
   const jobs = session?.backgroundJobs.value ?? [];
   const checks = session?.activeChecks.value;
   if (!rows.length && !jobs.length && !checks) return null;
-  const count = rows.filter(r => r.state === "running").length + jobs.filter(j => j.endedAt === undefined).length + Number(!!checks);
+  const activeRows = rows.filter(r => r.state === "running" || r.state === "cancelling" || r.entry.live?.status === "waiting");
+  const finished = rows.filter(r => !activeRows.includes(r));
+  const reviewed = new Set(listed.value.find(e => e.id === id)?.reviewedWorkers);
+  const review = finished.filter(r => r.entry.changedFiles && !reviewed.has(r.id)).length;
+  const member = (row: typeof rows[number]) => {
+    const a = session?.workers.value.get(row.id)?.activity;
+    const active = row.state === "running";
+    return <li key={row.id} data-worker={row.id}>
+      <button type="button" class="team-member" onClick={() => openListed(row.entry)}>
+        <Beacon active={active}/>
+        <strong>{a?.brief || entries.find(e => e.id === row.id)?.title || "Worker " + row.job}</strong>
+        <span class={active ? "team-status" : ""}>{row.entry.failed ? "Failed" : active && a ? a.action : row.words}</span>
+        {active && a?.action === "Writing" && a.reply && <q>{a.reply.slice(-150)}</q>}
+        {active && a?.output && <q>{a.output.trim().split("\n").at(-1)?.slice(-140)}</q>}
+        <small>{row.model}{a && <> · {a.steps} tool {a.steps === 1 ? "call" : "calls"}{active && <> · <Elapsed start={a.started}/></>}</>}</small>
+        <span class="team-link">Open conversation ›</span>
+      </button>
+    </li>;
+  };
+  const count = activeRows.length + jobs.filter(j => j.endedAt === undefined).length + Number(!!checks);
   return <section class="team-map" aria-label="Team activity">
     <header><Beacon active={!!session?.busy.value}/><strong>Chief</strong>
       <span>{count ? count + " active" : "No active tasks"}</span></header>
-    <details class="activity-history" open={count > 0}>
+    {(count > 0 || jobs.length > 0) && <details class="activity-history" open={count > 0}>
     <summary>{count ? "Live activity" : "Activity history"}</summary>
     <ul>
       {checks && <li><button class="team-member" type="button" onClick={() => drawerTab.value = "checks"}>
@@ -163,21 +182,7 @@ export function TeamMap({ id }: { id: string }) {
         <Progress data={checks} check />
         <span class="team-link">Open Checks ›</span>
       </button></li>}
-      {rows.map(row => {
-        const a = session?.workers.value.get(row.id)?.activity;
-        const active = row.state === "running";
-        return <li key={row.id}>
-          <button type="button" class="team-member" onClick={() => openListed(row.entry)}>
-            <Beacon active={active}/>
-            <strong>{a?.brief || entries.find(e => e.id === row.id)?.title || "Worker " + row.job}</strong>
-            <span class={active ? "team-status" : ""}>{active && a ? a.action : row.words}</span>
-            {active && a?.action === "Writing" && a.reply && <q>{a.reply.slice(-150)}</q>}
-            {active && a?.output && <q>{a.output.trim().split("\n").at(-1)?.slice(-140)}</q>}
-            <small>{row.model}{a && <> · {a.steps} tool {a.steps === 1 ? "call" : "calls"}{active && <> · <Elapsed start={a.started}/></>}</>}</small>
-            <span class="team-link">Open conversation ›</span>
-          </button>
-        </li>;
-      })}
+      {activeRows.map(member)}
       {jobs.map(job => <li key={"job-" + job.id}>
         <div class="team-member">
           <Beacon active={job.endedAt === undefined}/>
@@ -194,6 +199,10 @@ export function TeamMap({ id }: { id: string }) {
         </div>
       </li>)}
     </ul>
-    </details>
+    </details>}
+    {finished.length > 0 && <details class="activity-history" open={finished.some(r => r.entry.failed)}>
+      <summary>{finished.length} finished{review > 0 && (", " + review + " to review")}</summary>
+      <ul>{finished.map(member)}</ul>
+    </details>}
   </section>;
 }

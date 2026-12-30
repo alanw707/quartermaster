@@ -1,3 +1,4 @@
+import { Version } from "../components/version.tsx";
 import { DefaultModel, draftOf, optionName, shown, type SettingRow } from "./settings-value.tsx";
 import { Loading } from "../components/common.tsx";
 import { useEffect, useRef, useState } from "preact/hooks";
@@ -81,11 +82,11 @@ export function SettingsView() {
     setLoading(false);
   }
   const pending = typed.trim() !== cwd;
-  // Which folder to open with is known: drawn before that, a section would be replaced, and the focus in it lost.
   const settled = recent !== undefined || !!cwd;
   return (
     <div id="settings">
       <h2>{section === "general" ? "Settings" : SETTINGS_SECTIONS.find(({ id }) => id === section)!.label}</h2>
+      <Version />
       {section !== "appearance" && section !== "network" && <>
       <form
         class="settings-folder"

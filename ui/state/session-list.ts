@@ -1,3 +1,4 @@
+import type { WorkerFacts } from "../../src/workers/list-facts.ts";
 import { newestFirst } from "./session-order.ts";
 import { autoCollapseOutput } from "./details.ts";
 import type { SidebarPreferences } from "../../src/serve/sidebar.ts";
@@ -19,7 +20,7 @@ import { visibleSessions, type TrashTarget } from "../../src/workers/trash.ts";
 import type { TreeNode } from "../../src/workers/tree.ts";
 
 /** One session as the core lists it (`ServedListEntry`). `live` is set while this core runs it. */
-export type ListEntry = {
+export type ListEntry = WorkerFacts & {
   endedAt?: string;
   id: string;
   started?: string;
@@ -258,7 +259,7 @@ export function followSessionList(): void {
 /** The list's entry for a session, if listed. */
 /** A stable name across automatic continuations. IDs remain internal routing keys. */
 export function needsAttention(e: ListEntry) {
-  return e.live?.status === "waiting" || !!e.recoverable || !!e.handoffNotStarted;
+  return !!e.failed || e.live?.status === "waiting" || !!e.recoverable || !!e.handoffNotStarted;
 }
 
 /** What tells each conversation from others of its name ("continue"): its latest message, and when it started if that is not enough. */
