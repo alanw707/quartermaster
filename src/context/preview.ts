@@ -3,7 +3,7 @@ import { packCounters } from "./evidence.ts";
 import { capResult } from "../tools/cap.ts";
 import { asOp } from "../tools/file-op.ts";
 import type { OutputStore, Stored } from "./output-store.ts";
-import { SUMMARISERS, evidenceRule } from "./summarisers.ts";
+import { SUMMARISERS, evidenceRule, maximumShellRule } from "./summarisers.ts";
 import type { PreviewInput, PreviewRule, Shown } from "./preview-types.ts";
 export type { PreviewInput, PreviewRule, Shown } from "./preview-types.ts";
 
@@ -270,26 +270,27 @@ export const sliceRule: PreviewRule = {
 };
 
 /** Maximum uses tighter limits only for unbounded reads and searches. */
-const adaptive: PreviewRule = {
-  name: "adaptive",
+const adaptive = (name: string, readBudget: number, searchBudget: number): PreviewRule => ({
+  name,
   show(input) {
     if (input.isError || input.content.some(b => b.type !== "text")) return undefined;
     const via = input.toolName === "use_tool" ? input.args as { name?: string; arguments?: unknown } : undefined;
     const toolName = via?.name ?? input.toolName;
     const args = via ? via.arguments : input.args;
     if (ranged(args)) return undefined;
-    const budget = toolName === "read" ? 16000 : ["grep", "find", "ls"].includes(toolName) ? 6000 : undefined;
+    const budget = toolName === "read" ? readBudget : ["grep", "find", "ls"].includes(toolName) ? searchBudget : undefined;
     if (!budget || budget >= input.cap) return undefined;
     const full = textOf(input.content);
     if (full.length < budget * 1.5) return undefined;
     const call = { ...input, args, toolName, cap: budget };
     return toolName === "read" ? outlineRule.show(call) : previewRule.show(call);
   },
-};
+});
 
 export const PREVIEW_RULES: Record<string, PreviewRule> = {
   [evidenceRule.name]: evidenceRule,
-  [adaptive.name]: adaptive,
+  adaptive: adaptive("adaptive", 16000, 6000),
+  "maximum-adaptive": adaptive("maximum-adaptive", 8000, 3000),
   [capRule.name]: capRule,
   [previewRule.name]: previewRule,
   [sliceRule.name]: sliceRule,
@@ -327,7 +328,7 @@ export function choose(called: PreviewInput, rules: readonly string[]): Choice {
   const input: PreviewInput = { ...called, toolName: acting.name, args: acting.args };
   const { stored } = input;
   for (const name of rules) {
-    const rule = PREVIEW_RULES[name];
+    const rule = name === "shell-preview" && rules.includes("maximum-adaptive") ? maximumShellRule : PREVIEW_RULES[name];
     if (!rule) throw new Error(`no preview rule "${name}"`);
     let shown = rule.show(input);
     if (!shown) continue;

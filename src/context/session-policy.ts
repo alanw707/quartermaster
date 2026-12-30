@@ -11,6 +11,6 @@ export function sessionPreviewRules({ settings, sources }: LoadedSettings, provi
   let summaries = settings.summarisers;
   if (defaults) summaries = astra ? ["evidence", ...SUMMARISER_NAMES] : SUMMARISER_NAMES;
   const base = maximum && (defaults || summaries.includes("evidence"))
-    ? ["slice", "adaptive", "outline", "preview"] : DEFAULT_PREVIEW_RULES;
+    ? ["slice", "maximum-adaptive", "outline", "preview"] : DEFAULT_PREVIEW_RULES;
   return withSummarisers(base, summaries);
 }

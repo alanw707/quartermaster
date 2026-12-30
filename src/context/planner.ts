@@ -28,7 +28,7 @@ export type ContextPolicy = {
 
 /** The policy a session's preview rules and settings give. */
 export function contextPolicy(masking: Masking | null, summarising: Summarising | null, previewRules: readonly string[]): ContextPolicy {
-  return { masking, summarising, repeats: masking !== null && previewRules.includes("adaptive"), evidence: previewRules.includes("evidence") };
+  return { masking, summarising, repeats: masking !== null && (previewRules.includes("adaptive") || previewRules.includes("maximum-adaptive")), evidence: previewRules.includes("evidence") };
 }
 
 /** How a request is measured: the system prompt and tool definitions' characters, and the capped limit (null when unknown). */

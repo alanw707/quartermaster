@@ -1,4 +1,4 @@
-import { applyMasks, chooseBatch, estimateRequest, maskItems, type Masking } from "./masking.ts";
+import { applyMasks, chooseBatch, estimateRequest, maskItems, maskThreshold, type Masking } from "./masking.ts";
 import { applySummary, chooseSummary, type Summary, type Summarising } from "./summary.ts";
 
 export type PlanInput = {
@@ -16,7 +16,7 @@ export function planMasks(input: PlanInput, masking: Masking) {
   const { messages, masks, summary, fixedChars, limit } = input;
   const visible = applySummary(messages, summary);
   const tokens = estimateRequest(applyMasks(visible, masks), fixedChars);
-  if (tokens <= masking.contextShare * limit) return null;
+  if (tokens <= maskThreshold(masking, limit)) return null;
   const items = maskItems(visible, true);
   const last = visible.findLast(m => (m as { role?: string }).role === "assistant") as
     { model?: string; provider?: string; usage?: { input: number; cacheRead: number; cacheWrite: number }; stopReason?: string } | undefined;

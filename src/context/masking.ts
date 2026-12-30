@@ -22,7 +22,11 @@ export type MaskingSettings = { on: boolean; contextShare: number | null; keep: 
 export const DEFAULT_MASKING_SETTINGS: MaskingSettings = { on: false, contextShare: null, keep: 10 };
 
 /** Masking as a session runs it, recorded on `session_start`: the share of the context limit past which a batch is judged, and the newest tool results never masked. */
-export type Masking = { contextShare: number; keep: number };
+export type Masking = { contextShare: number; keep: number; activationCap?: number; batchCap?: number };
+
+export function maskThreshold(masking: Masking, limit: number): number {
+  return Math.min(masking.contextShare * limit, masking.activationCap ?? Infinity);
+}
 
 /** With handoffs off there is no handoff to stay under. */
 export const MASKING_SHARE_WITHOUT_HANDOFF = 0.6;
@@ -34,17 +38,25 @@ export const MASK_MIN_CHARS = 400;
 export const MIN_BATCH_SHARE = 0.05;
 
 /** The masking a new session runs with, or null when it is off. */
-export function resolveMasking(settings: MaskingSettings, handoffShare: number | null): Masking | null {
+export function resolveMasking(settings: MaskingSettings, handoffShare: number | null, maximum = false): Masking | null {
   if (!settings.on) return null;
+  if (maximum) return {
+    contextShare: settings.contextShare ?? 0.2, keep: settings.keep, batchCap: 8000,
+    ...(settings.contextShare === null ? { activationCap: 64000 } : {}),
+  };
   const contextShare = settings.contextShare ?? (handoffShare === null ? MASKING_SHARE_WITHOUT_HANDOFF : handoffShare * MASKING_SHARE_OF_HANDOFF);
   return { contextShare, keep: settings.keep };
 }
 
 /** The masking a record's session ran with: what `session_start` holds, off for a record from before masking. */
 export function recordedMasking(start: SessionEvent | undefined): Masking | null {
-  const m = start?.masking as { contextShare?: unknown; keep?: unknown } | null | undefined;
+  const m = start?.masking as Partial<Masking> | null | undefined;
   if (!m || typeof m.contextShare !== "number" || typeof m.keep !== "number") return null;
-  return { contextShare: m.contextShare, keep: m.keep };
+  return {
+    contextShare: m.contextShare, keep: m.keep,
+    ...(typeof m.activationCap === "number" && m.activationCap > 0 ? { activationCap: m.activationCap } : {}),
+    ...(typeof m.batchCap === "number" && m.batchCap > 0 ? { batchCap: m.batchCap } : {}),
+  };
 }
 
 const count = (n: number) => n.toLocaleString("en-US");
@@ -141,18 +153,20 @@ export type Batch = { toolCallIds: string[]; savedTokens: number; reason: string
  * results would save less than `MIN_BATCH_SHARE` of the limit.
  */
 export function chooseBatch(items: readonly MaskItem[], masked: ReadonlySet<string>, { tokens, limit, masking, cache }: BatchInput): Batch | null {
-  if (!(limit > 0) || tokens <= masking.contextShare * limit) return null;
+  if (!(limit > 0) || tokens <= maskThreshold(masking, limit)) return null;
   const old = items.slice(0, Math.max(0, items.length - masking.keep));
   const chosen = old.filter((item) => item.mask !== null && !masked.has(item.id) && item.chars >= MASK_MIN_CHARS && item.chars > item.mask.length);
   const savedTokens = estimate(chosen.reduce((sum, item) => sum + item.chars - item.mask!.length, 0));
-  if (chosen.length === 0 || savedTokens < MIN_BATCH_SHARE * limit) return null;
+  if (chosen.length === 0 || savedTokens < Math.min(MIN_BATCH_SHARE * limit, masking.batchCap ?? Infinity)) return null;
   // A warm prefix may cost more to replace than this batch saves. Pressure overrides the deferral.
   if (cache && tokens < limit * 0.8 && cache.cacheRead > cache.input + cache.cacheWrite + 2 * savedTokens) return null;
-  const share = `${Math.round(masking.contextShare * 100)}%`;
+  const threshold = maskThreshold(masking, limit);
+  const trigger = threshold < masking.contextShare * limit ? `the ${count(threshold)} token threshold`
+    : `${Math.round(masking.contextShare * 100)}% of the ${count(limit)} limit`;
   return {
     toolCallIds: chosen.map((item) => item.id),
     savedTokens,
-    reason: `the request was ≈ ${count(tokens)} tokens, past ${share} of the ${count(limit)} limit; ${count(chosen.length)} tool output${chosen.length === 1 ? "" : "s"} older than the newest ${masking.keep} go as references, saving ≈ ${count(savedTokens)} tokens`,
+    reason: `the request was ≈ ${count(tokens)} tokens, past ${trigger}; ${count(chosen.length)} tool output${chosen.length === 1 ? "" : "s"} older than the newest ${masking.keep} go as references, saving ≈ ${count(savedTokens)} tokens`,
   };
 }
 
