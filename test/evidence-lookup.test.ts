@@ -81,7 +81,7 @@ test("only new main Codex Astra Maximum compact defaults select the validated ru
   const model = "gpt-6.3-astra";
   const rules = () => sessionPreviewRules(loaded, "codex", model, true);
   const list = ["evidence", "bun-test", "tsc", "git-status", "install", "collapse", "shell-preview"];
-  expect(rules()).toEqual(["slice", ...list, "adaptive", "outline", "preview"]);
+  expect(rules()).toEqual(["slice", ...list, "maximum-adaptive", "outline", "preview"]);
   expect(rules()).toEqual(sessionPreviewRules(withOverrides(loaded, { summarisers: list }), "codex", model, true));
   expect(sessionPreviewRules(withOverrides(loaded, { summarisers: [] }), "codex", model, true)).not.toContain("evidence");
   expect(sessionPreviewRules(loaded, "codex", model, false)).not.toContain("evidence");

@@ -275,3 +275,19 @@ test("Maximum only shortens a fresh identical read while the earlier whole resul
   expect(events.filter(e => e.type === "tool_result")).toHaveLength(3);
   expect(checkRecord(events)).toEqual([]);
 }, 30000);
+
+test("Maximum caps activation and minimum savings without changing Balanced", () => {
+  const settings = { on: true, contextShare: null, keep: 0 };
+  const maximum = resolveMasking(settings, 0.6, true)!;
+  const balanced = resolveMasking(settings, 0.6)!;
+  const decide = (policy: typeof maximum, tokens: number, chars = 33000, limit = 842400) =>
+    chooseBatch([item("one", chars)], new Set(), { tokens, limit, masking: policy });
+  expect(maximum.contextShare).toBe(0.2);
+  expect(decide(maximum, 64000)).toBeNull();
+  expect(decide(maximum, 64001)).not.toBeNull();
+  expect(decide(maximum, 64001, 31000)).toBeNull();
+  expect(decide(maximum, 20001, 21000, 100000)).not.toBeNull();
+  expect(decide(balanced, 64001, 200000)).toBeNull();
+  expect(decide(balanced, 400000)).toBeNull();
+  expect(decide(resolveMasking({ ...settings, contextShare: 0.5 }, 0.6, true)!, 64001)).toBeNull();
+});

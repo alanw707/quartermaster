@@ -219,7 +219,7 @@ export function resolveSessionFacts(
     shellOn,
     toolOutputCap,
     previewRules,
-    masking: recorded ? recorded.masking : full ? null : resolveMasking(masking, settings.handoff.contextShare),
+    masking: recorded ? recorded.masking : full ? null : resolveMasking(masking, settings.handoff.contextShare, maximum),
     summarising: recorded ? recorded.summarising : full ? null : resolveSummarising(settings.history, settings.handoff.contextShare),
     toolInterface,
     explainReads,
