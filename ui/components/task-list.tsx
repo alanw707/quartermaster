@@ -15,16 +15,21 @@ function latestPlan(entries: readonly LiveEntry[]): Task[] | undefined {
 export function PinnedPlan({ session }: { session: LiveSession }) {
   const tasks = latestPlan(session.entries.value);
   const list = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
+  const centerCurrent = () => {
     const box = list.current;
     const current = box?.querySelector<HTMLElement>(".in_progress");
     if (box && current) box.scrollTop = current.offsetTop - (box.clientHeight - current.offsetHeight) / 2;
-  }, [tasks]);
-  if (!tasks?.length) return null;
-  return <section class="pinned-plan" aria-label="Plan" style={{ flex: "0 1 auto", minHeight: "3.5rem", maxHeight: "24vh", display: "flex", flexDirection: "column", background: "var(--surface)", borderRadius: "12px", padding: "var(--s-2) var(--s-3)", fontSize: "var(--text-sm)" }}>
-    <strong aria-live="polite">Plan · {progress(tasks)}</strong>
-    <div ref={list} style={{ overflowY: "auto", position: "relative", overflowWrap: "anywhere" }}><TaskItems tasks={tasks} /></div>
-  </section>;
+  };
+  useLayoutEffect(centerCurrent, [tasks]);
+  if (!tasks || tasks.every(task => task.status === "done")) return null;
+  const current = tasks.find(task => task.status === "in_progress");
+  return <details class="pinned-plan" onToggle={centerCurrent}>
+    <summary>
+      <span aria-live="polite">Plan · {progress(tasks)}</span>
+      {current && <span class="plan-current">{current.content}</span>}
+    </summary>
+    <div ref={list}><TaskItems tasks={tasks} /></div>
+  </details>;
 }
 
 export type TaskStatus = "pending" | "in_progress" | "done";

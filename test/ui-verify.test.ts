@@ -82,6 +82,10 @@ test("Run checks runs the checks: a check needing approval asks in the page, and
   const passed = page.locator('.check-run[data-check="typecheck"]');
   const failed = page.locator('.check-run[data-check="tests"]');
   await failed.waitFor();
+  expect(await passed.isVisible()).toBe(false);
+  expect(await page.locator("#live .meta.checks:visible").count()).toBe(0);
+  await page.keyboard.press("Control+o");
+  await passed.waitFor();
   expect(await passed.getAttribute("class")).toContain("passed");
   expect(await failed.getAttribute("class")).toContain("failed");
   expect(await failed.locator("summary").textContent()).toMatch(/^check tests: failed, exit 1 /);

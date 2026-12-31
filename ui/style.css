@@ -330,6 +330,14 @@ pre { white-space: pre-wrap; word-break: break-word; margin: var(--s-1) 0; font-
 /* A flex column would shrink each part to its content with auto margins: each takes the whole column. */
 .live-foot > * { flex: none; width: 100%; box-sizing: border-box; }
 .live-foot > #handoff { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
+.live-foot > .pinned-plan { flex: 0 1 auto; min-height: 2rem; font-size: var(--text-sm); }
+.pinned-plan summary { display: flex; align-items: center; gap: var(--s-2); min-height: 2rem; padding-inline: var(--s-2); cursor: pointer; color: var(--muted); white-space: nowrap; }
+.pinned-plan summary:hover { color: var(--text); }
+.pinned-plan summary::before { content: "›" / ""; }
+.pinned-plan[open] summary::before { transform: rotate(90deg); }
+.pinned-plan .plan-current { overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+.pinned-plan[open] .plan-current { display: none; }
+.pinned-plan > div { position: relative; max-height: 20vh; overflow-y: auto; overflow-wrap: anywhere; }
 /* An open Saved draft gives way first: it scrolls, so it never pushes Send and Stop out of the foot (#108). */
 .live-foot > #composer { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
 .live-foot > #composer > * { flex: none; width: 100%; box-sizing: border-box; }
@@ -881,9 +889,9 @@ details.item.thinking .markdown { margin-top: var(--s-1); color: var(--muted); f
 /* Wrap whole groups before squeezing the activity into the remaining width. */
 .foot-line .working-line { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .foot-line .activity, .foot-hint { white-space: nowrap; }
-.foot-hint { margin-left: auto; padding-top: var(--s-2); color: var(--muted); font-size: var(--text-xs); }
-/* The 12px floor, and the UI font: in Cascadia Mono at this size the O of Ctrl+O read as a zero (live#9). */
-.foot-hint kbd { font-size: var(--text-xs); font-family: var(--font-ui); }
+button.foot-hint { margin-left: auto; padding: 0; min-height: 1.5rem; background: none; border: none; color: var(--muted); font-size: var(--text-xs); }
+button.foot-hint:hover, button.foot-hint[aria-pressed="true"] { color: var(--text); }
+.foot-line .jump-latest[aria-hidden] { display: none; }
 /* The Working Line's context figure: a short bar and the share, warning from 80%; it opens Usage in the drawer. */
 .working-line.last { color: var(--faint); }
 .context-figure { display: inline-flex; align-items: baseline; gap: var(--s-1); padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
@@ -1551,7 +1559,9 @@ button.run-label {min-width:0; flex:1; justify-content:flex-start}
 .activity-lane { block-size: calc(4rem + var(--s-1)); margin-block-end: calc(-1 * var(--s-1)); display: grid; align-items: end; grid-template-columns: minmax(0,1fr); }
 .live-layout .activity-lane:empty { display: none; }
 .activity-lane > .team-status, .activity-failure { place-self: center; font-size: var(--text-sm); }
-.activity-failure { color: var(--bad); }
+.activity-lane:has(.activity-failure) { block-size: auto; margin: 0; }
+button.activity-failure { justify-self: start; color: var(--bad); font-size: var(--text-xs); background: none; border: none; padding: var(--s-1) 0; }
+button.activity-failure:hover { text-decoration: underline; }
 button.activity-card {
   box-sizing: border-box; block-size: 100%; width: calc(min(var(--column), 100%) - 1.5rem); margin-inline: auto;
   display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center;
@@ -1862,8 +1872,6 @@ button:is(.welcome-action,.changed-value):hover:not(:disabled) { color: var(--ac
 .working-line .work-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .working-line:not(.last) .context-figure { margin-inline-start: auto; flex: none; }
 .working-line:not(.last) :is(.turn-tokens, .usage-divider) { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
-.live-foot .foot-line:has(.working-line:not(.last)) .foot-hint { display: none; }
-.live-foot .foot-line:has(.working-line:not(.last)) .jump-latest[aria-hidden] { width: 0; min-width: 0; padding-inline: 0; border: 0; overflow: hidden; white-space: nowrap; margin-inline-start: calc(-1 * var(--s-3)); }
 @container turn-status (max-width: 26rem) {
   .working-line .context-figure .bar { display: none; }
   .working-line.last { display: flex; flex-wrap: wrap; column-gap: .35em; }
@@ -1882,8 +1890,7 @@ button:is(.welcome-action,.changed-value):hover:not(:disabled) { color: var(--ac
 #queue .chip img { height: 1.5rem; width: 2rem; object-fit: contain; }
 .draft-screenshot img { border-radius: var(--radius); }
 @container (max-width: 36rem) {
-  .live-foot .foot-hint { display: none; }
-  .live-foot .foot-line .working-line { flex-basis: 100%; }
+  .live-foot .foot-line .working-line { flex-basis: auto; }
 }
 
 /* Workspace dividers occupy the existing border. */
@@ -2106,9 +2113,9 @@ button.open-external:hover {background:var(--accent-soft)}
 @media (max-height: 26rem) {
   #live { padding-top: var(--s-2); }
   /* Held at both sides, not shrunk to fit: its size containment (`turn-status`) would make it 0 px wide, with Jump to latest hanging off the window. */
-  .live-foot .foot-line:has(> .working-line.last):not(:has(.verification-group, .pull-line)) { position: absolute; bottom: 100%; left: var(--s-3); right: var(--s-3); width: auto; min-height: 0; margin: 0 auto; padding: 0 0 var(--s-1); z-index: 1; pointer-events: none; }
+  .live-foot .foot-line:has(> .working-line.last):not(:has(.verification-group, .pull-line, .foot-hint)) { position: absolute; bottom: 100%; left: var(--s-3); right: var(--s-3); width: auto; min-height: 0; margin: 0 auto; padding: 0 0 var(--s-1); z-index: 1; pointer-events: none; }
   .live-foot .foot-line .jump-latest { pointer-events: auto; }
-  .live-foot .foot-line:not(:has(.verification-group, .pull-line)) > :is(.working-line.last, .foot-hint) { display: none; }
+  .live-foot .foot-line:not(:has(.verification-group, .pull-line)) > .working-line.last { display: none; }
   /* The dialog scrolls as one, not a sliver between its heading and its foot. */
   .studio-shell { display: block; overflow-y: auto; }
   .studio .studio-body { overflow: visible; }
