@@ -144,8 +144,19 @@ test("Ctrl+O shows every card's details and hides them again, from the composer 
   // A click changes one card only.
   await live.locator(".card[data-tool='write'] summary").click();
   expect(await openCount()).toBe(1);
-  // The hint says how.
-  expect(await page.locator(".foot-hint").textContent()).toBe("Ctrl+O details");
+  for (const viewport of [{ width: 360, height: 740 }, { width: 512, height: 320 }]) {
+    await page.setViewportSize(viewport);
+    const details = page.getByRole("button", { name: "Details", exact: true });
+    expect(await details.isVisible()).toBe(true);
+    await details.click();
+    expect(await openCount()).toBe(6);
+    const hide = page.getByRole("button", { name: "Hide details", exact: true });
+    const bounds = (await hide.boundingBox())!;
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(viewport.width);
+    expect(bounds.y + bounds.height).toBeLessThanOrEqual(viewport.height);
+    await hide.click();
+    expect(await openCount()).toBe(0);
+  }
 }, 30_000);
 
 test("the Working Line in the footer counts the turn's tokens and the context as it runs, then says the last turn's", async () => {

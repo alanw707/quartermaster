@@ -7,7 +7,7 @@ import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
  * The task list in the app (milestone five, ticket 07), driven in the
  * installed Edge through Playwright against the real `qm serve` with the fake
  * provider: each `tasks` call's card says how far along the list is and what
- * is being worked on. The current list stays above the composer, including after reload.
+ * is being worked on. Only unfinished plans appear above the composer during a turn.
  *
  * `bun run test:ui` runs these with the other page tests.
  */
@@ -73,7 +73,7 @@ const composer = () => page.getByLabel("Message");
 const cards = () => page.locator('#live .card[data-tool="tasks"]');
 const itemsOf = async (n: number) => (await cards().nth(n).locator(".task").allTextContents()).map((text) => text.trim());
 
-test("the current plan stays expanded above the composer and each completed snapshot remains under Worked", async () => {
+test("the current plan expands above the composer and each completed snapshot remains under Worked", async () => {
   fake.script(
     { chunks: [], toolUse: { id: "toolu_t1", name: "tasks", input: { items: PLAN } } },
     // Held after the first call, so the list can be seen while the turn runs.
@@ -85,9 +85,11 @@ test("the current plan stays expanded above the composer and each completed snap
   await composer().fill("rename the widget");
   await composer().press("Enter");
   await page.locator("#live").getByText("Renaming").waitFor();
-  const plan = page.getByRole("region", { name: "Plan", exact: true });
+  const plan = page.locator(".pinned-plan");
   await plan.getByText("Plan · 1 of 3 done").waitFor();
   expect(await cards().count()).toBe(0);
+  expect(await plan.locator(".task:visible").count()).toBe(0);
+  await plan.locator("summary").press("Enter");
   expect(await plan.locator(".task:visible").allTextContents()).toEqual(["done Find the widget", "in progress Rename it", "pending Run the tests"]);
   expect(await page.locator(".prompt").count()).toBe(0);
   expect(await plan.evaluate(el => el.getBoundingClientRect().bottom <= el.ownerDocument.querySelector("#composer")!.getBoundingClientRect().top)).toBe(true);
@@ -110,11 +112,25 @@ test("the current plan stays expanded above the composer and each completed snap
   await page.goto(core!.open);
   await page.locator(`#sidebar [data-session="${id}"]`).getByRole("link").click();
   await composer().waitFor();
-  await page.locator(".pinned-plan").getByText("Plan · 3 of 3 done").waitFor();
+  expect(await page.locator(".pinned-plan").count()).toBe(0);
   await cards().nth(1).waitFor({ state: "attached" });
   await page.keyboard.press("Control+o");
   await cards().nth(1).locator(".task").first().waitFor({ state: "attached" });
   expect(await itemsOf(1)).toEqual(["done Find the widget", "done Rename it", "done Run the tests"]);
+});
+
+test("a completed plan disappears while the turn is still running", async () => {
+  fake.script(
+    { chunks: [], toolUse: { id: "first", name: "tasks", input: { items: PLAN } } },
+    { chunks: [], toolUse: { id: "last", name: "tasks", input: { items: ALL_DONE } } },
+    { chunks: ["Wrapping up.", " Done."], holdLast: true },
+  );
+  await openLive();
+  await composer().fill("rename the widget");
+  await composer().press("Enter");
+  await page.locator("#live .turn.running").getByText("Wrapping up.").waitFor();
+  expect(await page.locator(".pinned-plan").count()).toBe(0);
+  fake.release();
 });
 
 test("a running turn shows only the current plan after a progress update", async () => {
@@ -128,8 +144,8 @@ test("a running turn shows only the current plan after a progress update", async
   await composer().press("Enter");
   await page.locator("#live .turn.running").getByText("Testing now.").waitFor();
   expect(await cards().count()).toBe(0);
-  expect(await page.locator(".live-foot .pinned-plan strong").allTextContents()).toEqual(["Plan · 2 of 3 done"]);
-  expect(await page.locator(".pinned-plan .in_progress .task-content").textContent()).toBe("Run the tests");
+  expect(await page.locator(".live-foot .pinned-plan [aria-live]").allTextContents()).toEqual(["Plan · 2 of 3 done"]);
+  expect(await page.locator(".pinned-plan .plan-current:visible").textContent()).toBe("Run the tests");
   fake.release();
   await page.locator("#live").getByText("Testing now. Done.").waitFor();
 });

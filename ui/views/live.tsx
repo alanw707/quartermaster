@@ -19,6 +19,7 @@ import { PinnedPlan } from "../components/task-list.tsx";
 import { ReplyText } from "../components/reply-text.tsx";
 import { PermissionPrompt } from "../components/permission-prompt.tsx";
 import { BudgetPrompt } from "../components/budget-prompt.tsx";
+import { details, toggleDetails } from "../state/details.ts";
 import { ToolCard, useDetailsKey, type ToolResult } from "../components/tool-card.tsx";
 import { DraftingChoices, HandoffPanel, HandoffStarted } from "../components/handoff.tsx";
 import { DialogModal, Toasts } from "../components/dialog.tsx";
@@ -73,12 +74,11 @@ export function Live({ session }: { session: LiveSession }) {
           <LiveVerification session={session} />
           <PullFoot session={session} />
           <JumpLatest jump={jump} />
-          {/* Only once there is a card to open. */}
-          {session.hasCards.value && (
-            <span class="foot-hint">
-              <kbd>Ctrl</kbd>+<kbd>O</kbd> details
-            </span>
-          )}
+          {(session.hasCards.value || session.verdict.value?.checks.length) ? (
+            <button type="button" class="foot-hint" title="Toggle details (Ctrl+O)" aria-pressed={details.value.shown} onClick={toggleDetails}>
+              {details.value.shown ? "Hide details" : "Details"}
+            </button>
+          ) : null}
         </div>
         {/* Milestone thirteen: a workflow gate waiting for the developer's approval. */}
         {session.running && session.gate.value && (
@@ -496,7 +496,14 @@ function WorkingLine({ session }: { session: LiveSession }) {
       )}
     </>
   );
-  if (!busy) return <div class="working-line last">{`Last turn ${elapsed(lastMs!)}`}{figures}</div>;
+  if (!busy) return (
+    <div class="working-line last">
+      <span class={context && !details.value.shown ? "spoken" : undefined}>
+        {`Last turn ${elapsed(lastMs!)} · ${tokenWords(progress!)}${context ? " · " : ""}`}
+      </span>
+      {context && contextButton(contextWords(context))}
+    </div>
+  );
   const timeOf = (entry: LiveEntry | undefined) => (entry ? rowOf(entry, null).time : undefined);
   const start = session.turnStartedAt ?? timeOf(entries[turnStart]) ?? timeOf(entries.find((entry) => timeOf(entry) !== undefined));
   let waits: { what: string; since?: number } | undefined;
@@ -574,6 +581,7 @@ const sameFacts = (a: RowFacts, b: RowFacts) =>
 const Entry = memo(function Entry({ session, entry, result, running, asking, jobSubject, after }: { session: LiveSession; entry: LiveEntry; result?: ToolResult; running: boolean; asking: boolean; jobSubject?: string; after?: any }) {
   switch (entry.kind) {
     case "exchange":
+      if (entry.item.kind === "check_run" && entry.item.passed && !details.value.shown) return null;
       // A `delegate` card lists its workers itself (components/workers.tsx), each cancellable while it runs.
       return <ExchangeItem item={entry.item} after={after} result={result} running={running} asking={asking} jobSubject={jobSubject} live={entry.item?.kind === "tool_call" && !result ? session.outputs.value.get(entry.item.toolCallId) : undefined} />;
     case "reply":
@@ -588,6 +596,7 @@ const Entry = memo(function Entry({ session, entry, result, running, asking, job
     case "tool":
       return <ToolCard name={entry.name} args={entry.arguments} skillName={entry.skillName} previous={entry.previous} result={result} running={running} asking={asking} live={result ? undefined : session.outputs.value.get(entry.toolCallId)} callId={entry.toolCallId} jobSubject={jobSubject} />;
     case "line":
+      if (entry.cls === "meta checks" && !details.value.shown) return null;
       if (entry.usage) return <UsageRow words={usageWords(entry.usage.tokens, entry.usage.cost)} full={entry.text} />;
       return (
         <div class={`item ${entry.cls}`}>
