@@ -1,4 +1,23 @@
 import { FILE, FILE_OPS } from "../tools/file-op.ts";
+import { TOOL_NAMES } from "../settings-defaults.ts";
+import { CODE_TOOL_NAMES } from "../code/tools.ts";
+
+const known = new Set<string>([...TOOL_NAMES, ...CODE_TOOL_NAMES, FILE, "job", "browser", "web_search", "tasks",
+  "tool_search", "use_tool", "delegate", "stage_done", "memory_search", "memory_get", "result_search"]);
+
+/** Don't start an MCP server just to validate a name, or report missing tools if listing failed. */
+export function toolDiscovery(names: readonly string[], registered: readonly { name: string }[], sourceCount: number) {
+  const missing = new Set(names.map(name => name.replace(/^-/, "")).filter(name => name !== "all" && !known.has(name)));
+  for (const tool of registered) missing.delete(tool.name);
+  const listed = new Set<number>();
+  return {
+    listed(index: number, tools: readonly { name: string }[]) {
+      for (const tool of tools) missing.delete(tool.name);
+      listed.add(index);
+    },
+    notice: () => listed.size === sourceCount && missing.size ? `Unknown agent tools: ${[...missing].join(", ")}.` : undefined,
+  };
+}
 
 /** Continuations use the original ceiling, not a possibly edited profile. */
 export function recordedAgentTools(agent: unknown): string[] | undefined {
