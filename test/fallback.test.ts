@@ -238,22 +238,24 @@ test("mid-turn, after a tool call: the fallback answers the rest, by role, and e
   expect(events.find((e) => e.type === "turn_ended")).toMatchObject({ ok: true });
 });
 
-for (const allowed of [false, true]) {
-  test(`a worker fallback is ${allowed ? "permitted" : "blocked"} by the effective model list`, async () => {
-    const from = "anthropic/claude-sonnet-4-5", to = "anthropic/claude-haiku-4-5";
+for (const deniedBy of ["workers.allowedModels", "agents.providers", undefined]) {
+  test(`worker fallback: ${deniedBy ? `blocked by ${deniedBy}` : "permitted"}`, async () => {
+    const allowed = !deniedBy;
+    const from = "anthropic/claude-sonnet-4-5";
+    const to = deniedBy === "agents.providers" ? "copilot/gpt-4.1" : "anthropic/claude-haiku-4-5";
     const match = "You are a worker. Another session, the chief";
     const limit = () => ({...rateLimited(), match});
     fake.script(
       {chunks: [], toolUse: {id: "job", name: "delegate", input: {jobs: [{brief: "Count lines.", access: "read"}]}}},
       limit(), limit(), {chunks: ["Counted."], match: HAIKU}, {chunks: ["Chief done."]},
     );
-    const {s} = await session({fallbacks: [{from, to}]}, undefined, allowed ? [from, to] : [from]);
+    const {s} = await session({fallbacks: [{from, to}]}, undefined, deniedBy === "workers.allowedModels" ? [from] : [from, to]);
     await s.turn("delegate");
     s.end("user_exit");
     const requests = fake.requests.filter(r => JSON.stringify(r.json.messages).includes(match));
     expect(requests.map(r => r.json.model)).toEqual(["claude-sonnet-4-5", "claude-sonnet-4-5", ...(allowed ? ["claude-haiku-4-5"] : [])]);
     const worker = recordFiles().map(readEvents).find(record => record.some(e => e.type === "started_from" && e.kind === "brief"))!;
     expect(worker.filter(e => e.type === "model_changed")).toHaveLength(allowed ? 1 : 0);
-    if (!allowed) expect(JSON.stringify(worker.find(e => e.type === "worker_report"))).toContain("workers.allowedModels");
+    if (deniedBy) expect(JSON.stringify(worker.find(e => e.type === "worker_report"))).toContain(deniedBy);
   });
 }

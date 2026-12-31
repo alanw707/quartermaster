@@ -12,17 +12,21 @@ import { cappedLimit } from "./handoff-settings.ts";
 import { routeProblem } from "./agents/routing.ts";
 import { type RunnerContext, type ModelChoice, SwitchRefused, TurnRunningError } from "./runner-contract.ts";
 
-export function workerModelAllowed(this: RunnerContext, target: string): boolean {
-  const allowed = this.settings.settings.workers.allowedModels;
-  if (!this.access) return true;
-  if (!this.workerProviders) return !allowed || allowed.includes(target);
+function workerModelProblem(session: RunnerContext, target: string): string | undefined {
+  if (!session.access) return;
+  const allowed = session.settings.settings.workers.allowedModels;
+  if (!session.workerProviders) return allowed && !allowed.includes(target) ? "Model outside workers.allowedModels." : undefined;
   const spec = parseModelSpec(target);
-  return !("problem" in spec) && !routeProblem(spec, this.workerProviders, allowed, this.agentSearch);
+  return "problem" in spec ? spec.problem : routeProblem(spec, session.workerProviders, allowed, session.agentSearch);
+}
+
+export function workerModelAllowed(this: RunnerContext, target: string): boolean {
+  return !workerModelProblem(this, target);
 }
 
 export function assertWorkerModel(this: RunnerContext, connection: Connection): void {
-  if (!this.workerModelAllowed(connection.provider + "/" + connection.model.id))
-    throw new SwitchRefused("Model outside workers.allowedModels.");
+  const problem = workerModelProblem(this, connection.provider + "/" + connection.model.id);
+  if (problem) throw new SwitchRefused(problem);
 }
 export function keepModel(this: RunnerContext): void {
   if (this.objective) this.switchModel(this.connection, this.contextLimit ? { contextTokens: this.contextLimit.tokens } : {});
@@ -149,8 +153,9 @@ export async function fallBack(this: RunnerContext, limit: ProviderLimitError, t
   }
   for (const to of fallbacksFor(from, this.role, limit.kind, this.settings.settings.models, tried)) {
     const target = specText(to);
-    if (!this.workerModelAllowed(target)) {
-      this.fallbackNotes.push(`The fallback ${target} is outside workers.allowedModels`);
+    const problem = workerModelProblem(this, target);
+    if (problem) {
+      this.fallbackNotes.push(`The fallback ${target} was not used: ${problem.replace(/\.$/, "")}`);
       continue;
     }
     if (autoTurn && !this.settings.settings.models.auto?.some(entry => entry.model === target)) {
