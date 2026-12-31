@@ -1,3 +1,4 @@
+import { comparisons } from "./estimates.ts";
 import { parseArgs } from "node:util";
 import { fail } from "../cli-fail.ts";
 import { formatCost, groupCosts, type Cost } from "../cost.ts";
@@ -14,6 +15,7 @@ export function agentReport(days: number | null = 30, now = Date.now(), paths = 
   const since = days === null ? -Infinity : now - days * 86_400_000;
   const decisions = new Map<string, { seqTime: string; kind: "accepted" | "discarded" }>();
   const workers: ReturnType<typeof indexedSession>[] = [];
+  const chiefs = new Map<string, ReturnType<typeof indexedSession>>();
   let skipped = 0;
   for (const path of paths) {
     let record;
@@ -28,6 +30,7 @@ export function agentReport(days: number | null = 30, now = Date.now(), paths = 
       if (days === null || Date.parse(summary.started ?? "") >= since) workers.push(record);
       continue;
     }
+    chiefs.set(summary.id, record);
     for (const event of index.facts) {
       if (typeof event.workerId !== "string") continue;
       const kind = event.type === "worker_discarded" ? "discarded" : event.type === "worker_accepted" && event.applied ? "accepted" : null;
@@ -59,14 +62,25 @@ export function agentReport(days: number | null = 30, now = Date.now(), paths = 
     if (!cost) row.unpriced++;
     row.costs.push(...(cost ? [cost] : costs ?? []));
   }
+  const estimate = comparisons(workers, chiefs);
   const rows = [...groups.values()].map(row => {
     const costs = groupCosts(row.costs);
     const cost = costs.length === 1 && !row.unpriced ? costs[0] : undefined;
-    return { ...row, costs, tokensPerJob: row.tokens / row.jobs,
+    return { ...row, costs, estimates: estimate(row.agent), tokensPerJob: row.tokens / row.jobs,
       msPerJob: row.timedJobs ? row.elapsedMs / row.timedJobs : null,
       costPerJob: cost ? { ...cost, amount: cost.amount / row.jobs, alsoIn: cost.alsoIn?.map(x => ({ ...x, amount: x.amount / row.jobs })) } : null };
   });
-  return { days, skipped, rows, notice: "Agents get different work. These figures show trends, not proof." };
+  return { days, skipped, rows, method: "Estimates require 10 finished jobs with size data on each side. Tokens: four characters per token at unchanged request counts, including loaded skills and each chief list once. Cost: same usage at chief rates, including cache. Never add the two.", notice: "Agents get different work. These figures show trends, not proof." };
+}
+
+function tokenEstimate(n?: number): string {
+  return n === undefined ? "—" : `${Math.abs(n)} ${n < 0 ? "extra" : "saved"}`;
+}
+
+function costEstimate(cost?: Cost | null): string {
+  if (!cost) return "—";
+  const amount = Math.abs(cost.amount);
+  return `${formatCost({ ...cost, amount, alsoIn: cost.alsoIn?.map(c => ({ ...c, amount: Math.abs(c.amount) })) })} ${cost.amount < 0 ? "extra" : "saved"}`;
 }
 
 export function agentsCommand(args: string[]) {
@@ -76,9 +90,10 @@ export function agentsCommand(args: string[]) {
   const report = agentReport(values.all ? null : days);
   if (values.json) return console.log(JSON.stringify(report));
   if (!report.rows.length) return console.log("No worker jobs in this period.");
-  console.log("Agent\tJobs\tFinished\tFailed\tStopped\tIncomplete\tRefused\tTokens/job\tCost/job\tSeconds/job\tAccepted\tSent back\tDiscarded\tUndecided");
+  console.log("Agent\tJobs\tFinished\tFailed\tStopped\tIncomplete\tRefused\tTokens/job\tCost/job\tSeconds/job\tAccepted\tSent back\tDiscarded\tUndecided\tEstimated tokens\tEstimated chief-model difference");
   for (const r of report.rows) console.log([r.agent ?? "Without agent", r.jobs, r.finished, r.failed, r.stopped, r.incomplete, r.refused,
     Math.round(r.tokensPerJob), r.costPerJob ? formatCost(r.costPerJob) : "—", r.msPerJob === null ? "—" : (r.msPerJob / 1000).toFixed(1),
-    r.accepted, r.sentBack, r.discarded, r.undecided].join("\t"));
+    r.accepted, r.sentBack, r.discarded, r.undecided, tokenEstimate(r.estimates?.tokensNotSent), costEstimate(r.estimates?.chiefModelSavings)].join("\t"));
+  console.log(report.method);
   console.log(report.notice);
 }

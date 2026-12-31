@@ -27,9 +27,9 @@ export function recordRevision(path: string): string {
     modified: String(s.mtimeNs), changed: String(s.ctimeNs) });
 }
 
-// A disposable local cache; its version goes up when what an index holds changes (v6: specialist model choices). Never store prompts, transcripts, request bodies or blocks.
+// Invalidate older caches without size facts. Never store prompts, transcripts, request bodies or blocks.
 function location(path: string) {
-  return join(qmHome(), "cache", "history-v6", Bun.SHA256.hash(path, "hex") + ".json");
+  return join(qmHome(), "cache", "history-v7", Bun.SHA256.hash(path, "hex") + ".json");
 }
 
 export function discardIndex(path: string) {

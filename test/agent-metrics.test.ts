@@ -41,6 +41,41 @@ test("300 workers: follow-ups, missing chiefs, later decisions, mixed prices and
   } finally { box.cleanup(); }
 });
 
+test("estimates require ten on each side, charge the chief once, and price cached input separately", () => {
+  const box = sandbox();
+  const files: string[] = [];
+  const save = (id: string, events: object[]) => {
+    const path = join(box.work, `${id}.jsonl`);
+    if (!files.includes(path)) files.push(path);
+    writeFileSync(path, events.map((event, seq) => JSON.stringify({ seq, time: "2026-12-15T00:00:00Z", ...event })).join("\n") + "\n");
+  };
+  const turn = { type: "turn_usage", provider: "anthropic", model: "claude-sonnet-4-5", requests: 2,
+    tokens: { input: 0, output: 0, cacheRead: 1000, cacheWrite: 0 }, cost: { provider: "anthropic", unit: "USD", amount: 0.001 } };
+  const chief = (model: string) => save("chief", [
+    { type: "session_start", sessionId: "chief", provider: "anthropic", model, agentSizes: { overhead: 40 } }, turn,
+  ]);
+  const estimate = () => agentReport(null, Date.now(), files).rows.find(r => r.agent === "explorer")!.estimates;
+  try {
+    chief(turn.model);
+    for (let i = 0; i < 20; i++) {
+      const named = i < 10;
+      save(`w${i}`, [
+        { type: "session_start", sessionId: `w${i}`, ...(named ? { agent: { name: "explorer" } } : {}),
+          agentSizes: { tools: named ? 80 : 120, skills: named ? 12 : 0, ordinaryTools: 120, ordinarySkills: 0, text: "private-marker" } },
+        { type: "started_from", kind: "brief", chief: "chief" }, turn, { type: "worker_report", changedFiles: 0 },
+      ]);
+      if (i === 18) expect(estimate()).toBeNull();
+    }
+    expect(estimate()).toMatchObject({ jobs: 10, ordinaryJobs: 10, tokensNotSent: 120 });
+    expect(estimate()?.chiefModelSavings?.amount).toBeCloseTo(-0.007, 8);
+    expect(JSON.stringify(indexedSession(files[1]!).index.facts)).not.toContain("private-marker");
+    chief("missing-price");
+    expect(estimate()).toMatchObject({ tokensNotSent: 120, chiefModelSavings: null });
+    files.shift();
+    expect(estimate()).toBeNull();
+  } finally { box.cleanup(); }
+});
+
 test("qm agents supports JSON, a bounded date range and mutually exclusive switches", async () => {
   const box = sandbox();
   try {

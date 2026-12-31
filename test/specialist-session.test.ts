@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { agentSizes } from "../src/agents/sizes.ts";
 import { sandbox, type Sandbox } from "./harness.ts";
 import { loginToFakeCodex, startFakeCodex, type FakeCodex } from "./fake-codex.ts";
 import { startFakeProvider, type FakeProvider, type Script } from "./fake-provider.ts";
@@ -20,6 +21,27 @@ const done = { chunks: ["Done."] };
 const sonnet = "claude-sonnet-4-5";
 const job = (agent: string, model = `anthropic/${sonnet}`) => call("delegate", { jobs: [{ agent, model, brief: "Verify the release date." }] });
 const worker = () => box.records().find(record => record[0]?.agent)!;
+
+test("the specialist baseline matches a plain worker in the same folder", async () => {
+  const folder = join(box.work, ".agents", "skills", "guide");
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, "SKILL.md"), "---\nname: guide\ndescription: Local instructions\n---\nPrivate instructions.\n");
+  fake.script(call("delegate", { jobs: [{ brief: "first", agent: "explorer", model: `anthropic/${sonnet}` }, { brief: "second" }] }), done, done, done);
+  const result = await box.run(["run", "--provider", "anthropic", "--model", sonnet], "compare\n", { QM_ANTHROPIC_BASE_URL: fake.url });
+  expect(result.code).toBe(0);
+  const records = box.records();
+  const plain = records.find(r => !r[0]?.agent && r.some(e => e.kind === "brief"))![0]!;
+  const specialist = worker()[0]!;
+  const ordinaryTools = JSON.stringify(plain.tools).length;
+  expect(plain.agentSizes).toMatchObject({ tools: ordinaryTools, ordinaryTools });
+  const sizes = agentSizes(plain.agentSizes);
+  const chief = agentSizes(records.find(r => !r.some(e => e.kind === "brief"))![0]!.agentSizes);
+  if (!sizes || !("tools" in sizes) || !chief || !("overhead" in chief)) throw new Error("Missing size facts");
+  expect(sizes.ordinarySkills).toBeGreaterThan(0);
+  expect(specialist.agentSizes).toEqual({ tools: JSON.stringify(specialist.tools).length, skills: 0, ordinaryTools, ordinarySkills: sizes.skills });
+  expect(chief.overhead).toBeGreaterThan(0);
+  expect(fake.requests).toHaveLength(4);
+}, 60000);
 
 for (const provider of ["codex", "anthropic"]) {
   test(`read-only researcher on ${provider} searches without sending local data and returns untrusted findings`, async () => {

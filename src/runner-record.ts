@@ -13,7 +13,7 @@ import { logicalTurns } from "./checkpoints/restore.ts";
 import { CheckLedger } from "./checks/ledger.ts";
 import { type RunnerContext } from "./runner-contract.ts";
 
-export function startRecord(this: RunnerContext, options: SessionOptions, recorded: ReturnType<typeof recordedSettings> | undefined, memoryStart: ReturnType<SessionMemory["selectStartup"]> | undefined) {
+export function startRecord(this: RunnerContext, options: SessionOptions, recorded: ReturnType<typeof recordedSettings> | undefined, memoryStart: ReturnType<SessionMemory["selectStartup"]> | undefined, sizes?: import("./agents/sizes.ts").AgentSizes) {
   const { continuing: earlier, connection } = options;
   const { chatOnly: chat, shell } = this;
   const { settings } = this.settings;
@@ -75,6 +75,7 @@ export function startRecord(this: RunnerContext, options: SessionOptions, record
       ...(options.agent ? { agent: { name: options.agent.name, strength: options.agent.strength, model: this.model.id, reason: options.workerRoute?.reason, skills: [...(this.agentSkills ?? [])], source: options.agent.source, hash: `sha256:${options.agent.hash.replace(/^sha256:/, "")}`, ...(options.agent.tools ? { tools: options.agent.tools } : {}) } } : {}),
       systemPrompt: this.systemPrompt,
       tools: toolDefinitions(this.tools),
+      ...(sizes && { agentSizes: sizes }),
       skillLayout: this.prompts?.skillLayout,
       promptProvenance: {
         version: 1,

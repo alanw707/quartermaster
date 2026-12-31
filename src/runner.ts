@@ -256,6 +256,7 @@ class SessionEngine extends RunnerFields implements RunnerContext {
     const { recorded, chat } = initial;
     const { settings } = this.settings;
     let memoryStart: ReturnType<SessionMemory["selectStartup"]> | undefined;
+    let sizes: ReturnType<typeof installTools>;
     if (chat) {
       // No project discovery, even for a chat continued in a different environment.
       this.memory = new SessionMemory({ cwd: this.cwd, ...settings.memory, disabled: true });
@@ -278,9 +279,9 @@ class SessionEngine extends RunnerFields implements RunnerContext {
       const project = prepareProject.call(this, options, initial);
       const families = prepareFamilies.call(this, options, project, recorded, opts => new SessionEngine(opts));
       memoryStart = families.memoryStart;
-      installTools.call(this, options, recorded, project, families);
+      sizes = installTools.call(this, options, recorded, project, families);
     }
-    startRecord.call(this, options, recorded, memoryStart);
+    startRecord.call(this, options, recorded, memoryStart, sizes);
     attachServices.call(this, options);
   }
 }

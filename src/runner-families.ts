@@ -8,7 +8,7 @@ import { CodeTools } from "./code/tools.ts";
 import { typescriptAdapter } from "./code/typescript.ts";
 import { stageDoneTool } from "./workflows/tool.ts";
 import { browserTool } from "./browser/tool.ts";
-import { webSearchTool, WEB_SEARCH } from "./web/search.ts";
+import { webSearchTool } from "./web/search.ts";
 import { type RunnerContext } from "./runner-contract.ts";
 import type { setup, prepareProject } from "./runner-setup.ts";
 
@@ -62,19 +62,24 @@ export function prepareFamilies(this: RunnerContext, options: SessionOptions, { 
   this.code = on.code
     ? new CodeTools({ cwd: this.cwd, adapter: typescriptAdapter(this.cwd), outputCap: this.toolOutputCap, checkpoints: { store: this.checkpoints, seen: this.seen } })
     : undefined;
-  const code = (this.code?.tools() ?? []).filter(policy.include);
+  const allCode = this.code?.tools() ?? [];
+  const code = allCode.filter(policy.include);
   // `stage_done` (milestone thirteen): a new session's when its folder has workflows or its Handoff carries one.
   const stageTools = on.stageDone && !this.bot ? [stageDoneTool(() => (summary) => this.flow.claim(summary))] : [];
   // `browser` (milestone fourteen, ADR-0029): resident, right before `delegate`, when the config approves origins or
   // has a visual check.
-  const browser = on.browser && policy.permits("browser") ? [browserTool(() => this.browserHost())] : [];
+  const allBrowser = on.browser ? [browserTool(() => this.browserHost())] : [];
+  const browser = allBrowser.filter(policy.include);
   // `web_search` (ADR-0031): resident, right after it, where the provider can search.
-  const web = on.web && policy.permits(WEB_SEARCH) ? [webSearchTool((toolCallId, query, signal) => this.searchWeb(toolCallId, query, signal))] : [];
+  const allWeb = on.web ? [webSearchTool((toolCallId, query, signal) => this.searchWeb(toolCallId, query, signal))] : [];
+  const web = allWeb.filter(policy.include);
   // A new session's `{{memory}}`, fixed now; a continued one sends its recorded system prompt.
   const memoryStart = recorded ? undefined : this.memory.selectStartup(undefined, pinsOnly(this.cwd, settings.memory));
   // Extension tools come after the built-ins, with their own descriptions (ticket 01; ticket 02 puts them behind the lookup).
   this.extensions = options.extensions;
-  const extensionTools: AgentTool<any>[] = options.extensions.tools.filter(tool => policy.include(tool) && (!this.bot || (tool.name === "tasks" && tool.source === "builtin"))).map(({ readOnly: _r, by: _b, core: _c, ...tool }) => tool);
+  const allExtensions: AgentTool<any>[] = options.extensions.tools.filter(tool => !this.bot || (tool.name === "tasks" && tool.source === "builtin")).map(({ readOnly: _r, by: _b, core: _c, ...tool }) => tool);
+  const extensionTools = allExtensions.filter(policy.include);
+  const ordinary = { extensionTools: allExtensions, code: allCode, web: allWeb, browser: allBrowser };
   const sourceOf = (name: string) => options.extensions.tools.find((tool) => tool.name === name)?.source ?? BUILTIN_SOURCE;
   this.readOnlyTools = new Set(options.extensions.tools.filter((tool) => tool.readOnly).map((tool) => tool.name));
   const sourced = <T extends { name: string }>(tools: readonly T[]) => tools.map((tool) => ({ tool, source: sourceOf(tool.name) }));
@@ -97,5 +102,5 @@ export function prepareFamilies(this: RunnerContext, options: SessionOptions, { 
     },
   };
   const lateNames = late.sources.map((source) => source.name);
-  return { code, browser, web, delegate, steerableDelegate, stageTools, extensionTools, sourced, late, lateNames, memoryStart };
+  return { ordinary, code, browser, web, delegate, steerableDelegate, stageTools, extensionTools, sourced, late, lateNames, memoryStart };
 }

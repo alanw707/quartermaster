@@ -97,6 +97,7 @@ export function prepareProject(this: RunnerContext, options: SessionOptions, { r
   this.memory = new SessionMemory({ cwd: this.cwd, ...settings.memory, ...(earlier ? { earlier } : {}) });
   this.disabledSkills = settings.skills.off;
   const found = discoverSkills(this.cwd, this.disabledSkills);
+  const ordinarySkills = { ...found };
   const prior = earlier?.[0]?.agent;
   const selected = options.agent?.skills;
   const shared = new Set(options.sharedSkills);
@@ -170,13 +171,18 @@ export function prepareProject(this: RunnerContext, options: SessionOptions, { r
   for (const name of TOOL_NAMES) restricted[name] = enabled[name] && policy.permits(name);
   const excludePath = this.agentSkills && skillExclusion(
     skillRoots(this.cwd).filter(root => root.layer === "project").map(root => root.path), () => this.discoveredSkills);
-  const available = scanShellTools(
+  const build = (tools: typeof restricted) => scanShellTools(
     undescribedTools(
       { cwd: this.cwd, outputCap: this.toolOutputCap, gitignore: settings.search.gitignore, ...(excludePath ? { excludePath } : {}), readRoots, skills: () => this.discoveredSkills, checkpoints: { store: this.checkpoints, seen: this.seen } },
-      { on: restricted, shell, ...memoryTools, ...jobs, ...resultSearch, fileTool: toolInterface === "file" },
+      { on: tools, shell, ...memoryTools, ...jobs, ...resultSearch, fileTool: toolInterface === "file" },
     ),
     this.shellScan,
-  ).filter(policy.include);
+  );
+  const available = build(restricted).filter(policy.include);
+  const ordinary = options.agent && !recorded ? () => ({
+    available: build(enabled), found: ordinarySkills,
+    loading: alwaysOnSkills(ordinarySkills.skills, settings.skills.alwaysOn, this.disabledSkills),
+  }) : undefined;
   this.access = brief?.access;
   const providers = earlier?.[0]?.workerProviders ?? options.workerRoute?.providers;
   if (Array.isArray(providers)) this.workerProviders = providers.filter(isProvider);
@@ -190,5 +196,5 @@ export function prepareProject(this: RunnerContext, options: SessionOptions, { r
     this.skillNotices.push(...agents.notices, ...(leftOut.length ? [leftOutNotice(leftOut)] : []));
     this.projectFiles.push(...agents.projectFiles);
   }
-  return { on, policy, available, agents, toolInterface, found, loading };
+  return { on, policy, available, ordinary, agents, toolInterface, found, loading };
 }
