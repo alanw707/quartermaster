@@ -125,7 +125,7 @@ export function grepTool(context: ToolContext): UndescribedTool<typeof parameter
               }
               return true;
             },
-            { gitignore, ...(signal ? { signal } : {}) },
+            { gitignore, excludePath: context.excludePath, ...(signal ? { signal } : {}) },
           );
         }
         while (!full && window.length > 0) {

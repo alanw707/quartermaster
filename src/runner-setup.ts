@@ -11,7 +11,8 @@ import { familiesOn } from "./tools/registry.ts";
 import { TOOL_NAMES, type ToolName } from "./settings.ts";
 import type { SessionOptions } from "./session-options.ts";
 import { loadSettings } from "./settings.ts";
-import { alwaysOnOf, alwaysOnSkills, BUILTIN_COMMANDS, discoverSkills, commandSkills } from "./skills.ts";
+import { skillExclusion } from "./tools/context.ts";
+import { alwaysOnOf, alwaysOnSkills, BUILTIN_COMMANDS, discoverSkills, commandSkills, skillRoots } from "./skills.ts";
 import { SessionMemory } from "./memory/session.ts";
 import { CheckpointStore } from "./checkpoints/store.ts";
 import { gitRepo } from "./checkpoints/git.ts";
@@ -167,9 +168,11 @@ export function prepareProject(this: RunnerContext, options: SessionOptions, { r
   const enabled = recorded ? allOn : settings.tools;
   const restricted = { ...enabled };
   for (const name of TOOL_NAMES) restricted[name] = enabled[name] && policy.permits(name);
+  const excludePath = this.agentSkills && skillExclusion(
+    skillRoots(this.cwd).filter(root => root.layer === "project").map(root => root.path), () => this.discoveredSkills);
   const available = scanShellTools(
     undescribedTools(
-      { cwd: this.cwd, outputCap: this.toolOutputCap, gitignore: settings.search.gitignore, readRoots, skills: () => this.discoveredSkills, checkpoints: { store: this.checkpoints, seen: this.seen } },
+      { cwd: this.cwd, outputCap: this.toolOutputCap, gitignore: settings.search.gitignore, ...(excludePath ? { excludePath } : {}), readRoots, skills: () => this.discoveredSkills, checkpoints: { store: this.checkpoints, seen: this.seen } },
       { on: restricted, shell, ...memoryTools, ...jobs, ...resultSearch, fileTool: toolInterface === "file" },
     ),
     this.shellScan,

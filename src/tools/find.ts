@@ -32,7 +32,7 @@ export function findTool(context: ToolContext): UndescribedTool<typeof parameter
             if (!matches(entry.path)) return true;
             return out.add(entry.kind === "file" ? entry.path : `${entry.path}/`);
           },
-          { gitignore, ...(signal ? { signal } : {}) },
+          { gitignore, excludePath: context.excludePath, ...(signal ? { signal } : {}) },
         );
       }
       if (signal?.aborted) throw new Error("The search was interrupted.");

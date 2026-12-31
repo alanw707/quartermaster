@@ -30,6 +30,7 @@ export type WalkEntry = {
 };
 
 export type WalkOptions = {
+  excludePath?: ((full: string) => boolean) | undefined;
   /** Skip what `.gitignore` files ignore (default true). `.git/` is skipped either way. */
   gitignore?: boolean;
   /** Stops the walk between folders. */
@@ -64,6 +65,7 @@ export async function walkFolder(
   const ignore = options.gitignore === false ? undefined : new Gitignore(root);
   const realRoot = realpathSync.native(root);
   const begin = start === "." ? "" : start.replace(/\/+$/, "");
+  if (options.excludePath?.(join(root, begin))) return { hidden: 0 };
   let hidden = 0;
   let stopped = false;
 
@@ -86,6 +88,7 @@ export async function walkFolder(
       if (stopped || options.signal?.aborted) return;
       const path = folder === "" ? dirent.name : `${folder}/${dirent.name}`;
       const full = join(root, path);
+      if (options.excludePath?.(full)) continue;
       let kind: WalkEntry["kind"];
       if (dirent.isSymbolicLink()) {
         let target;
@@ -94,6 +97,7 @@ export async function walkFolder(
         } catch {
           continue; // A broken link.
         }
+        if (options.excludePath?.(target)) continue;
         const fromRoot = relative(realRoot, target);
         if (fromRoot.startsWith("..") || isAbsolute(fromRoot)) continue;
         kind = statSync(target).isDirectory() ? "link" : "file";

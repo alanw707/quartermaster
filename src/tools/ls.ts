@@ -36,7 +36,7 @@ export function lsTool(context: ToolContext): UndescribedTool<typeof parameters>
           }
           return out.add(`${name}${size}`);
         },
-        { gitignore: context.gitignore !== false, shallow: true, ...(signal ? { signal } : {}) },
+        { gitignore: context.gitignore !== false, shallow: true, excludePath: context.excludePath, ...(signal ? { signal } : {}) },
       );
       if (signal?.aborted) throw new Error("The listing was interrupted.");
       let text = out.lines.length === 0 && !out.cut ? `${start.shown} is empty.` : out.text("entries", "List a folder further down instead.");

@@ -40,6 +40,7 @@ export type ToolContext = {
    * writes there: `write` and `edit` stay inside the session's folder.
    */
   readRoots?: readonly string[];
+  excludePath?: (full: string) => boolean;
   /**
    * The session's skills as they stand (issue #101), for a `read` of `skill:<name>`: the name is resolved to
    * that skill's folder, and the file read there under the same limits as any path inside a read root.
@@ -60,6 +61,13 @@ export function outputCapOf(context: ToolContext): number {
 function inside(root: string, full: string): boolean {
   const fromFolder = relative(root, full);
   return !(fromFolder === ".." || fromFolder.startsWith(".." + sep) || fromFolder.startsWith("../") || isAbsolute(fromFolder));
+}
+
+/** Workspace membership alone must not grant access to an excluded project skill. */
+export function skillExclusion(roots: string[], skills: () => readonly { folder: string }[]) {
+  const folders = [...new Set([...roots, ...roots.map(realOrNearest)])];
+  return (full: string) => folders.some(root => inside(root, full)) &&
+    !skills().some(skill => inside(skill.folder, full) || inside(full, skill.folder));
 }
 
 /** The real path of `full`, or of the nearest folder above it that exists, with the rest joined on. */
@@ -86,7 +94,9 @@ export function resolveInFolder(context: ToolContext, path: string): string {
   if (!inside(context.cwd, full)) {
     throw new Error(`${path} is outside the session's folder.`);
   }
-  if (!inside(realOrNearest(resolve(context.cwd)), realOrNearest(full))) {
+  const real = realOrNearest(full);
+  if (context.excludePath?.(full) || context.excludePath?.(real)) throw new Error(`${path} is outside this agent's skills.`);
+  if (!inside(realOrNearest(resolve(context.cwd)), real)) {
     throw new Error(`${path} is outside the session's folder: it leads out through a link.`);
   }
   return full;
