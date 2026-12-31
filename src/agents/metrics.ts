@@ -1,0 +1,84 @@
+import { parseArgs } from "node:util";
+import { fail } from "../cli-fail.ts";
+import { formatCost, groupCosts, type Cost } from "../cost.ts";
+import { indexedSession, recordPaths } from "../sessions.ts";
+
+function empty(agent: string | null) {
+  return { agent, jobs: 0, finished: 0, failed: 0, stopped: 0, incomplete: 0, refused: 0,
+    accepted: 0, discarded: 0, undecided: 0, sentBack: 0, tokens: 0, elapsedMs: 0, timedJobs: 0,
+    unpriced: 0, costs: [] as Cost[] };
+}
+
+/** Aggregate only compact index facts. A decision can live in a later chief session after handoff. */
+export function agentReport(days: number | null = 30, now = Date.now(), paths = recordPaths()) {
+  const since = days === null ? -Infinity : now - days * 86_400_000;
+  const decisions = new Map<string, { seqTime: string; kind: "accepted" | "discarded" }>();
+  const workers: ReturnType<typeof indexedSession>[] = [];
+  let skipped = 0;
+  for (const path of paths) {
+    let record;
+    try { record = indexedSession(path); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      skipped++;
+      continue;
+    }
+    const { summary, index } = record;
+    if (summary.brief) {
+      if (days === null || Date.parse(summary.started ?? "") >= since) workers.push(record);
+      continue;
+    }
+    for (const event of index.facts) {
+      if (typeof event.workerId !== "string") continue;
+      const kind = event.type === "worker_discarded" ? "discarded" : event.type === "worker_accepted" && event.applied ? "accepted" : null;
+      if (kind && event.time >= (decisions.get(event.workerId)?.seqTime ?? "")) decisions.set(event.workerId, { seqTime: event.time, kind });
+    }
+  }
+  const groups = new Map<string | null, ReturnType<typeof empty>>();
+  for (const { summary, index } of workers) {
+    const start = index.facts.find(e => e.type === "session_start");
+    const agent = typeof start?.agentName === "string" ? start.agentName : null;
+    const row = groups.get(agent) ?? empty(agent);
+    groups.set(agent, row);
+    row.jobs++;
+    const reports = index.facts.filter(e => e.type === "worker_report");
+    const last = reports.at(-1);
+    if (!last) row.incomplete++;
+    else if (last.failed) row.failed++;
+    else if (last.stopped) row.stopped++;
+    else row.finished++;
+    row.refused += index.facts.filter(e => e.type === "permission").length;
+    if (index.facts.find(e => e.type === "started_from")?.access === "write") {
+      if (reports.length > 1) row.sentBack++;
+      row[decisions.get(summary.id)?.kind ?? "undecided"]++;
+    }
+    const ms = Date.parse(summary.endedAt ?? last?.time ?? "") - Date.parse(summary.started ?? "");
+    if (ms >= 0) { row.elapsedMs += ms; row.timedJobs++; }
+    const { tokens, cost, costs } = summary.total;
+    row.tokens += tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite;
+    if (!cost) row.unpriced++;
+    row.costs.push(...(cost ? [cost] : costs ?? []));
+  }
+  const rows = [...groups.values()].map(row => {
+    const costs = groupCosts(row.costs);
+    const cost = costs.length === 1 && !row.unpriced ? costs[0] : undefined;
+    return { ...row, costs, tokensPerJob: row.tokens / row.jobs,
+      msPerJob: row.timedJobs ? row.elapsedMs / row.timedJobs : null,
+      costPerJob: cost ? { ...cost, amount: cost.amount / row.jobs, alsoIn: cost.alsoIn?.map(x => ({ ...x, amount: x.amount / row.jobs })) } : null };
+  });
+  return { days, skipped, rows, notice: "Agents get different work. These figures show trends, not proof." };
+}
+
+export function agentsCommand(args: string[]) {
+  const { values } = parseArgs({ args, options: { all: { type: "boolean" }, days: { type: "string" }, json: { type: "boolean" } } });
+  const days = Number(values.days ?? 30);
+  if ((values.all && values.days !== undefined) || !Number.isSafeInteger(days) || days < 1) fail("usage: qm agents [--days <positive integer> | --all] [--json]");
+  const report = agentReport(values.all ? null : days);
+  if (values.json) return console.log(JSON.stringify(report));
+  if (!report.rows.length) return console.log("No worker jobs in this period.");
+  console.log("Agent\tJobs\tFinished\tFailed\tStopped\tIncomplete\tRefused\tTokens/job\tCost/job\tSeconds/job\tAccepted\tSent back\tDiscarded\tUndecided");
+  for (const r of report.rows) console.log([r.agent ?? "Without agent", r.jobs, r.finished, r.failed, r.stopped, r.incomplete, r.refused,
+    Math.round(r.tokensPerJob), r.costPerJob ? formatCost(r.costPerJob) : "—", r.msPerJob === null ? "—" : (r.msPerJob / 1000).toFixed(1),
+    r.accepted, r.sentBack, r.discarded, r.undecided].join("\t"));
+  console.log(report.notice);
+}

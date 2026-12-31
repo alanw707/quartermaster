@@ -14,6 +14,7 @@ const USAGE = `qm, the Quartermaster command line
   qm login copilot                         log in to Copilot with a device code
   qm login codex                           sign in with ChatGPT in the browser, for OpenAI's Codex models
   qm logout <provider>                     remove stored credentials (copilot, codex, ${API_KEY_PROVIDERS.join(", ")})
+  qm agents [--days <n> | --all] [--json]  worker outcomes and usage from local records (default: 30 days)
   qm models [copilot | codex]              list a provider's models and their context limits (default copilot)
   qm run --provider <name> --model <id>    start a session in the current folder (${PROVIDERS.join(", ")});
                                            either flag may be left out when config.json sets "provider" and "model"
@@ -87,6 +88,7 @@ type Command = (args: string[]) => unknown;
 const COMMANDS = new Map<string, Command>([
   ["login", async (args) => (await import("./cli-setup.ts")).login(args)],
   ["logout", async (args) => (await import("./copilot-commands.ts")).logout(args)],
+  ["agents", async (args) => (await import("./agents/metrics.ts")).agentsCommand(args)],
   ["models", async (args) => (await import("./copilot-commands.ts")).models(args)],
   ["run", async (args) => (await import("./cli-run.ts")).run(args)],
   ["config", async (args) => (await import("./cli-setup.ts")).config(args)],

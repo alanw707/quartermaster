@@ -1,0 +1,52 @@
+import { expect, test } from "bun:test";
+import { join } from "node:path";
+import { writeFileSync } from "node:fs";
+import { agentReport } from "../src/agents/metrics.ts";
+import { indexedSession } from "../src/sessions.ts";
+import { sandbox } from "./harness.ts";
+
+test("300 workers: follow-ups, missing chiefs, later decisions, mixed prices and indexed privacy", () => {
+  const box = sandbox();
+  const now = Date.parse("2026-12-15T00:00:00Z");
+  const files: string[] = [];
+  const save = (id: string, events: object[], old = false) => {
+    const path = join(box.work, `${id}.jsonl`);
+    files.push(path);
+    writeFileSync(path, events.map((event, seq) => JSON.stringify({ seq, time: new Date(now - (old ? 40 : 1) * 86400000 + seq * 1000).toISOString(), ...event })).join("\n") + "\n");
+  };
+  try {
+    for (let i = 0; i < 300; i++) save(`w${i}`, [
+      { type: "session_start", sessionId: `w${i}`, provider: "test", model: "a", ...(i < 298 ? { agent: { name: "developer", instructions: "private-marker" } } : {}) },
+      { type: "started_from", kind: "brief", chief: "gone", access: "write" },
+      { type: "permission", decision: "denied", arguments: "private-marker" },
+      { type: "turn_usage", provider: "test", model: "a", requests: 1, tokens: { input: 10, output: 3, cacheRead: 5, cacheWrite: 2 },
+        cost: i >= 298 ? null : { provider: "test", unit: i ? "USD" : "credits", amount: 1 } },
+      ...(i === 2 ? [{ type: "worker_report", failed: true }] : []),
+      { type: "worker_report", changedFiles: 1, text: "private-marker", failed: i === 3 },
+      { type: "session_end" },
+    ], i === 299);
+    save("successor", [{ type: "session_start", sessionId: "successor" }, { type: "started_from", kind: "handoff", sessionId: "gone" },
+      { type: "worker_accepted", workerId: "w0", files: [{ result: "applied" }] },
+      { type: "worker_discarded", workerId: "w1" }]);
+    const report = agentReport(30, now, files);
+    expect(report.rows[0]).toMatchObject({ agent: "developer", jobs: 298, finished: 297, failed: 1, accepted: 1, discarded: 1, sentBack: 1,
+      undecided: 296, refused: 298, tokensPerJob: 20, costPerJob: null });
+    expect(report.rows[0]!.costs).toHaveLength(2);
+    expect(report.rows[1]).toMatchObject({ agent: null, jobs: 1, costPerJob: null, unpriced: 1 });
+    expect(agentReport(null, now, files).rows[1]!.jobs).toBe(2);
+    const cache = indexedSession(files[0]!).index;
+    expect(JSON.stringify(cache.facts)).not.toContain("private-marker");
+    expect(agentReport(30, now, files)).toEqual(report);
+    expect(indexedSession(files[0]!).index).toBe(cache);
+  } finally { box.cleanup(); }
+});
+
+test("qm agents supports JSON, a bounded date range and mutually exclusive switches", async () => {
+  const box = sandbox();
+  try {
+    const result = await box.run(["agents", "--days", "7", "--json"]);
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({ days: 7, rows: [] });
+    expect((await box.run(["agents", "--all", "--days", "2"])).code).toBe(1);
+  } finally { box.cleanup(); }
+});

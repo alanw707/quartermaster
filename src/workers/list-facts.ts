@@ -5,7 +5,7 @@ export type WorkerFacts = { changedFiles?: number; failed?: true; reviewedWorker
 /** Never index report text, diffs or the contents of accepted files. */
 export function workerFact(event: SessionEvent): SessionEvent | undefined {
   const { type, seq, time, workerId } = event;
-  if (type === "worker_report") return { type, seq, time, changedFiles: event.changedFiles, failed: event.failed };
+  if (type === "worker_report") return { type, seq, time, changedFiles: event.changedFiles, failed: event.failed, ...(event.stopped || event.cancelled ? { stopped: true } : {}) };
   if (type === "worker_discarded") return { type, seq, time, workerId };
   if (type === "worker_accepted") {
     const applied = Array.isArray(event.files) && event.files.length > 0 && event.files.every(file => file?.result === "applied");

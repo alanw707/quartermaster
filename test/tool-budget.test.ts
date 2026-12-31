@@ -48,8 +48,10 @@ import { sandbox } from "./harness.ts";
  *
  * Raised again for the shell tool's `summary` (ADR-0034): 154 characters, about 38 tokens a request, so the
  * app can say what a command does and not only show it. The set measures 5,964: 6,000.
+ * Raised for 0.6.0's agents (the `agent` parameter and how to choose): 6,678 with ten specialists
+ * within the limit of 6,700, and 8,800 in a TypeScript folder.
  */
-const BUDGET = 6_000;
+const BUDGET = 6_700;
 
 const saved = {
   home: process.env.QM_HOME,
@@ -102,7 +104,7 @@ test("the default Resident Tools' definitions stay within their budget", async (
  * paid only where the folder holds TypeScript. The set measures 8,086: 8,150, with `web_search` and shell's `summary`. The default set's budget
  * above is unchanged: the default folder holds no TypeScript.
  */
-const TYPESCRIPT_BUDGET = 8_150;
+const TYPESCRIPT_BUDGET = 8_800;
 
 test("in a TypeScript folder the Resident Tools, the code tools with them, stay within their budget", async () => {
   const box = sandbox();
@@ -124,19 +126,19 @@ test("in a TypeScript folder the Resident Tools, the code tools with them, stay 
  * tools in a sentence or two (`prompts/tools/short/`), schemas unchanged; `file` sends one `file` tool in place of
  * read, write and edit. Measured when written, in a folder without memory or TypeScript:
  *
- *   default  5,964 characters (read, write and edit 1,283)
- *   short    5,357 (read, write and edit 1,179): 607 fewer, about 152 tokens a request
- *   file     5,759 (file 1,078): 205 fewer, about 51 tokens a request
+ *   default  6,678 characters (read, write and edit 1,283)
+ *   short    6,025 (read, write and edit 1,179): 653 fewer, about 163 tokens a request
+ *   file     6,473 (file 1,078): 205 fewer, about 51 tokens a request
  *
  * Pinned exactly, so a change to an arm's definitions is a change to the comparison, made on purpose.
  */
 const ARMS = {
-  default: { size: 5_964, names: ["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "web_search", "delegate"] },
-  short: { size: 5_357, names: ["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "web_search", "delegate"] },
-  file: { size: 5_759, names: ["file", "shell", "grep", "find", "ls", "job", "tasks", "web_search", "delegate"] },
+  default: { size: 6_678, plainSize: 5_964, names: ["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "web_search", "delegate"] },
+  short: { size: 6_025, plainSize: 5_357, names: ["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "web_search", "delegate"] },
+  file: { size: 6_473, plainSize: 5_759, names: ["file", "shell", "grep", "find", "ls", "job", "tasks", "web_search", "delegate"] },
 } as const;
 
-for (const [arm, { size, names }] of Object.entries(ARMS)) {
+for (const [arm, { size, plainSize, names }] of Object.entries(ARMS)) {
   test(`the ${arm} tool interface's definitions measure ${size.toLocaleString("en-US")} characters`, async () => {
     const box = sandbox();
     root = dirname(box.work);
@@ -146,8 +148,22 @@ for (const [arm, { size, names }] of Object.entries(ARMS)) {
 
     const preview = await previewPrompts(box.work);
     expect(preview.tools.map((tool) => tool.name)).toEqual([...names]);
+    const description = preview.tools.find(tool => tool.name === "delegate")!.description;
+    expect(description).toContain("before acceptance");
+    expect(description).toContain("original worker");
+    expect(description).toContain("permissions");
+    expect(description).toContain("model");
+    expect(description).not.toContain("{{");
     expect(JSON.stringify(preview.tools).length).toBe(size);
     expect(size).toBeLessThanOrEqual(BUDGET);
+
+    writeFileSync(join(box.home, "config.json"), JSON.stringify({ tools: { interface: arm }, agents: { enabled: false } }));
+    const plain = await previewPrompts(box.work);
+    const delegate = plain.tools.find(tool => tool.name === "delegate")!;
+    expect(delegate.description).not.toContain("original worker");
+    expect(delegate.description).not.toContain("{{");
+    expect(JSON.stringify(delegate.parameters)).not.toContain('"agent"');
+    expect(JSON.stringify(plain.tools).length).toBe(plainSize);
   });
 }
 
