@@ -1,6 +1,16 @@
 import type { SessionEvent } from "../record.ts";
 
-export type WorkerFacts = { changedFiles?: number; failed?: true; reviewedWorkers?: string[] };
+export type WorkerFacts = { changedFiles?: number; failed?: true; reviewedWorkers?: string[]; route?: WorkerRoute };
+export type WorkerRoute = { name: string; strength: string; reason: string; model: string };
+
+export function workerRoute(value: unknown): WorkerRoute | undefined {
+  if (!value || typeof value !== "object" || !("name" in value && "strength" in value && "reason" in value && "model" in value)) return;
+  const { name, strength, reason, model } = value;
+  if (typeof name !== "string" || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(name) || typeof model !== "string" || model.length > 200 ||
+      typeof strength !== "string" || !["fast", "standard", "strong"].includes(strength) || typeof reason !== "string" ||
+      !/^(fast|standard|strong|job|profile pin|models\.pin|role [\w-]+|chief fallback: (model listing failed|no suitable model))$/.test(reason)) return;
+  return { name, strength, reason, model };
+}
 
 /** Never index report text, diffs or the contents of accepted files. */
 export function workerFact(event: SessionEvent): SessionEvent | undefined {
@@ -18,6 +28,10 @@ export function workerFacts(events: readonly SessionEvent[], worker: boolean): W
   const facts: WorkerFacts = {};
   const reviewed = new Set<string>();
   for (const event of events) {
+    if (worker && event.type === "session_start") {
+      const route = workerRoute(event.agent ?? event.route);
+      if (route) facts.route = route;
+    }
     if (event.type === "worker_report" && typeof event.changedFiles === "number") {
       facts.changedFiles = event.changedFiles;
       if (event.failed) facts.failed = true;

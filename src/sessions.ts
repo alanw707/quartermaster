@@ -168,6 +168,7 @@ export function listEntry(s: SessionSummary): SessionListEntry {
     ...(s.askedAt ? { askedAt: s.askedAt } : {}),
     ...(s.workedAt ? { workedAt: s.workedAt } : {}),
     ...(s.brief ? { brief: s.brief } : {}),
+    ...(s.route ? { route: s.route } : {}),
     ...(s.failed && { failed: s.failed }),
     ...(s.changedFiles !== undefined && { changedFiles: s.changedFiles }),
     ...(s.reviewedWorkers && { reviewedWorkers: s.reviewedWorkers }),

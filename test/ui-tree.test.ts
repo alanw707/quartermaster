@@ -56,7 +56,7 @@ test("workers appear in the Workers drawer, not the sidebar; the delegate card o
   const chief = ((await response.json()) as any).id as string;
 
   fake.script(
-    { chunks: [], toolUse: { id: "call_ui", name: "delegate", input: { jobs: [{ brief: "UI-ONE: look at a." }, { brief: "UI-TWO: look at b." }] } } },
+    { chunks: [], toolUse: { id: "call_ui", name: "delegate", input: { jobs: [{ brief: "UI-ONE: look at a.", agent: "explorer", model: "anthropic/claude-sonnet-4-5" }, { brief: "UI-TWO: look at b." }] } } },
     // Held until both have arrived: the workers run, and the sidebar says so, meanwhile.
     { chunks: ["One ", "done."], match: "UI-ONE", holdLast: true, usage: { input: 2000, output: 100 } },
     { chunks: ["Two ", "done."], match: "UI-TWO", holdLast: true, usage: { input: 3000, output: 100 } },
@@ -80,6 +80,8 @@ test("workers appear in the Workers drawer, not the sidebar; the delegate card o
   await team.getByText("2 active").waitFor({ timeout: 5000 });
   await team.locator("q").filter({ hasText: "One" }).waitFor({ timeout: 5000 });
   expect(await team.locator("button.team-member").count()).toBe(2);
+  const choice = "explorer · claude-sonnet-4-5, fast · job choice";
+  await team.getByText(choice, { exact: false }).waitFor({ timeout: 5000 });
   if (process.env.QM_TEAM_SHOT) await page.locator("#drawer").screenshot({ path: process.env.QM_TEAM_SHOT });
   await team.locator("button.team-member").filter({ hasText: "UI-ONE" }).click();
   await page.locator(".worker-now").getByText("One", { exact: true }).waitFor({ timeout: 5000 });
@@ -89,6 +91,7 @@ test("workers appear in the Workers drawer, not the sidebar; the delegate card o
   await finished.locator("summary").click();
   const workers = await finished.locator("[data-worker]").evaluateAll(nodes => nodes.map(n => n.getAttribute("data-worker")));
   expect(workers).toHaveLength(2);
+  await finished.getByText(choice, { exact: false }).waitFor({ timeout: 5000 });
 
   // Expand the delegation to inspect its workers.
   await page.locator(`#sidebar [data-session="${chief}"] a`).first().click();

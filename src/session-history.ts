@@ -1,4 +1,4 @@
-import { workerFact, workerFacts, type WorkerFacts } from "./workers/list-facts.ts";
+import { workerFact, workerFacts, workerRoute, type WorkerFacts } from "./workers/list-facts.ts";
 import { existsSync, readdirSync } from "node:fs";
 import { buildIndex, loadIndex, project, recordRevision, type SessionIndex } from "./session-index.ts";
 import { basename, join } from "node:path";
@@ -88,7 +88,8 @@ function summaryFact(e: SessionEvent): SessionEvent | undefined {
     case "session_start": {
       const agent = e.agent && typeof e.agent === "object" && "name" in e.agent ? e.agent.name : undefined;
       const valid = typeof agent === "string" && /^[a-z0-9][a-z0-9-]{0,39}$/.test(agent);
-      return { ...base, sessionId, provider, model, cwd: e.cwd, ...(valid ? { agentName: agent } : {}) };
+      const route = workerRoute(e.agent);
+      return { ...base, sessionId, provider, model, cwd: e.cwd, ...(valid ? { agentName: agent } : {}), ...(route && { route }) };
     }
     case "permission": return e.decision === "denied" ? base : undefined;
     case "model_changed": return { ...base, provider, model };

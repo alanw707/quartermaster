@@ -181,7 +181,8 @@ export async function runJob(host: Chief, run: JobRun): Promise<JobReport> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const interrupt = () => worker.interrupt();
   try {
-    host.emit({ type: "worker_started", toolCallId: run.toolCallId, job: number, workerId: sessionId, provider: spec.provider, model: spec.model, access: job.access, ...kept });
+    host.emit({ type: "worker_started", toolCallId: run.toolCallId, job: number, workerId: sessionId, provider: spec.provider, model: spec.model, access: job.access,
+      ...(run.agent ? { route: { name: run.agent.name, strength: run.agent.strength, reason: spec.reason, model: spec.model } } : {}), ...kept });
     progress({ action: "Working" });
     run.signal?.addEventListener("abort", interrupt);
     // A longer delay than a timer holds would fire at once.
