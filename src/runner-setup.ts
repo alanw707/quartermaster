@@ -20,7 +20,7 @@ import { shellJournal } from "./checkpoints/shell-journal.ts";
 import { scanShellTools, ShellScan } from "./checkpoints/shell-scan.ts";
 import { BOT_TOOLS, botProfile, isBot } from "./bots.ts";
 import { agentToolPolicy, recordedAgentTools } from "./agents/tool-policy.ts";
-import { agentChoices, leftOutNotice, loadAgents } from "./agents/profiles.ts";
+import { agentChoices, botAgents, leftOutNotice, loadAgents } from "./agents/profiles.ts";
 import { isCodeTool } from "./code/tools.ts";
 import { hasTypeScript } from "./code/typescript.ts";
 import { discoverWorkflows } from "./workflows/file.ts";
@@ -179,11 +179,9 @@ export function prepareProject(this: RunnerContext, options: SessionOptions, { r
   if (Array.isArray(providers)) this.workerProviders = providers.filter(isProvider);
   this.assertWorkerModel(connection);
   // Agents are found once, from the chief's folder, so a worker in a worktree gets what the chief was offered.
-  const agents = on.delegate && settings.agents.enabled ? loadAgents(this.cwd, options.extensions.agents, settings.skills.alwaysOn, settings.agents.off) : undefined;
-  if (agents && this.bot) {
-    const allowed = this.bot.agents;
-    agents.agents = agents.agents.filter(agent => allowed.includes(agent.name));
-  }
+  const agents = !on.delegate || !settings.agents.enabled ? undefined
+    : this.bot ? botAgents(this.bot.agents, settings.agents.off)
+    : loadAgents(this.cwd, options.extensions.agents, settings.skills.alwaysOn, settings.agents.off);
   if (agents) {
     const leftOut = agentChoices(agents.agents).leftOut;
     this.skillNotices.push(...agents.notices, ...(leftOut.length ? [leftOutNotice(leftOut)] : []));

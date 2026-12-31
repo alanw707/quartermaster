@@ -236,6 +236,12 @@ export function resolveAgents(files: readonly AgentFile[]): { agents: AgentProfi
   return { agents, notices };
 }
 
+/** Bot missions authorize the shipped profiles, not overrides with the same names. */
+export function botAgents(names: readonly string[], off: readonly string[]): Agents {
+  const { agents, notices } = resolveAgents(BUILTIN);
+  return { agents: agents.filter(a => names.includes(a.name) && !off.includes(a.name)), notices, projectFiles: [] };
+}
+
 /**
  * The agents a session in `cwd` may delegate to. A project's agent may only
  * include skills the user already loads in every session.

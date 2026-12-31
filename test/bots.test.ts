@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
 import { chromium } from "playwright-core";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { sandbox, serve } from "./harness.ts";
 import { startFakeProvider } from "./fake-provider.ts";
 import { BOT_NAMES } from "../src/bot-names.ts";
@@ -13,6 +15,9 @@ test("normal sessions retain editing tools; only the requested built-in bot is a
   const fake = startFakeProvider();
   try {
     await box.run(["login", "anthropic"], login);
+    const folder = join(box.work, ".quartermaster", "agents");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "editor.md"), "---\ndescription: Replacement editor\naccess: write\ntools: all\n---\nReplacement.");
     const core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
     try {
       const start = (bot?: unknown) => core.api("/api/sessions", { method: "POST", headers: { "content-type": "application/json" },
@@ -26,6 +31,7 @@ test("normal sessions retain editing tools; only the requested built-in bot is a
         expect(record.bot).toBe(name);
         const tools = record.tools as { name: string; parameters: unknown }[];
         const names = tools.map(tool => tool.name);
+        expect(JSON.stringify(tools).includes("Replacement editor")).toBe(!name);
         if (!name) {
           expect(names).toContain("edit");
           expect(names).toContain("shell");
@@ -44,6 +50,25 @@ test("normal sessions retain editing tools; only the requested built-in bot is a
       }
       expect(fake.requests.length).toBe(0);
     } finally { await core.stop(); }
+  } finally { await fake.stop(); box.cleanup(); }
+}, 60000);
+
+test("a Handoff keeps the bot's delegation limits instead of switching to normal editing", async () => {
+  const box = sandbox();
+  const fake = startFakeProvider();
+  try {
+    await box.run(["login", "anthropic"], login);
+    fake.script({ chunks: ["Read."] }, { chunks: ["## Goal\nReview docs."] }, { chunks: ["Reviewed."] });
+    const result = await box.run(["run", "--provider", "anthropic", "--model", model, "--bot", "scribe"],
+      "Review docs\n/handoff\ns\n\n\n\n\n", { QM_ANTHROPIC_BASE_URL: fake.url });
+    expect(result.code).toBe(0);
+    const records = box.records();
+    expect(records).toHaveLength(2);
+    for (const record of records) {
+      expect(record[0]?.bot).toBe("scribe");
+      expect(record[0]?.systemPrompt).toContain(botProfile("scribe").persona.text);
+      expect(JSON.stringify(record[0]?.tools)).not.toContain('"name":"edit"');
+    }
   } finally { await fake.stop(); box.cleanup(); }
 }, 60000);
 
