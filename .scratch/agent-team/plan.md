@@ -100,7 +100,7 @@ timeLimitMinutes: 20
 Prefer primary sources. Give a link for every claim, and say what you could not confirm.
 ```
 
-Built-in team, ten specialists (full list in the [spec](spec.md)):
+Built-in team, ten specialists, all optional (full list in the [spec](spec.md)):
 
 | Profile | Can change files | Strength | On Codex today |
 | --- | --- | --- | --- |
@@ -115,7 +115,9 @@ Built-in team, ten specialists (full list in the [spec](spec.md)):
 | Performance reviewer | No | Strong | gpt-6.3-astra |
 | Editor | Own worktree | Fast | gpt-6-luna |
 
-- Tools are limited by Quartermaster, not just by instructions.
+- Tools and skills are limited by Quartermaster, not just by instructions. An agent is sent only what its job needs, which also saves tokens on every request.
+- An agent is never required. Turn off one or all, and jobs run as plain workers.
+- The Agents page shows what each agent cost, how its work turned out and roughly what it saved ([ticket 12](issues/12-do-agents-pay.md)). If agents don't pay, we stop and rethink.
 - A project's profile can't raise permissions or send code to a provider you haven't approved. Cloned repositories must not gain that power.
 - Settings gets an **Agents** page: list, edit, duplicate, reset, and which model each would use right now.
 
@@ -291,11 +293,11 @@ Each one is useful on its own.
 
 | Release | What you get | Done when |
 | --- | --- | --- |
-| **0.6.0 Right agent, right model, no leftovers** | Profiles, the ten built-in specialists, the Agents page, model picking, web search for the Researcher, review and send-back, a calmer left panel without workers, clean-up rules | A mixed job runs with four profiles on at least two models. A limited tool is really refused. No unaccepted work is ever removed |
+| **0.6.0 Right agent, right model, no leftovers** | Profiles, the ten built-in specialists (optional, each with only its tools and skills), figures that show whether they pay, the Agents page, model picking, web search for the Researcher, review and send-back, a calmer left panel without workers, clean-up rules | A mixed job runs with four profiles on at least two models. A limited tool is really refused. No unaccepted work is ever removed |
 | **0.7.0 A lead that leads** | First: Team mode, waking the lead, questions to the lead, stall handling, automatic review. Then: task board and messages between agents | Two agents settle an API question between them. A stalled one is noticed and replaced. The lead changes no file |
 | **0.8.0 Several repositories** | Workspaces, tasks per repository, grouped review | One request changes an API and its client in two repositories, each checked |
 | **0.9.0 Bots** | Quartermaster as a lasting lead, Home, three more ready-made bots, your own bots, memory, schedules, triggers, alerts and pause | After a week of real use, everything that needed you was on Home, nothing started that you hadn't allowed, and scheduled work stayed inside its budget. Opening Home and a check with no news each made zero model requests |
-| **0.10.0 It learns** | Results per profile and model, proposals | A proposal shows its numbers and applies only after your yes |
+| **0.10.0 It learns** | Proposals from the results 0.6.0 starts collecting | A proposal shows its numbers and applies only after your yes |
 
 **Before Team mode becomes a default anywhere**, compare it with a single agent on the same tasks: success, cost and time, several runs each. This uses paid model quota, so ask first. If a single agent wins on small work, Team mode stays something you choose.
 
