@@ -117,7 +117,7 @@ export function bundleUi(): BundledUi {
     for (const name of (existsSync(dir) ? readdirSync(dir, { withFileTypes: true }) : []).filter((e) => e.isFile()).map((e) => e.name)) {
       chunks[`chunks/${name}`] = readFileSync(join(dir, name), "utf8");
     }
-    const { css, fonts } = hashFonts(readFileSync(join(ui, "style.css"), "utf8"), ui);
+    const { css, fonts } = hashFonts(["style.css", "plan-activity.css"].map(name => readFileSync(join(ui, name), "utf8")).join("\n"), ui);
     return {
       html: preloadFonts(readFileSync(join(ui, "index.html"), "utf8"), fonts),
       js: readFileSync(join(out, "app.js"), "utf8"),

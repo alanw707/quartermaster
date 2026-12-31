@@ -72,6 +72,9 @@ test("workers appear in the Workers drawer, not the sidebar; the delegate card o
   await searchWorker.press("Escape");
   await page.locator("#sidebar .session-item.worker").waitFor({ state: "detached" });
   await page.locator(`#sidebar [data-session="${chief}"] a`).first().click();
+  await page.getByRole("button", { name: /^Open: UI-TWO/ }).click({ timeout: 6000 });
+  await page.locator(".worker-now").getByText("Two", { exact: true }).waitFor();
+  await page.locator(`#sidebar [data-session="${chief}"] a`).first().click();
   await page.locator(".team-strip").click({ timeout: 6000 });
   const team = page.locator(".team-map");
   await team.getByText("2 active").waitFor({ timeout: 5000 });

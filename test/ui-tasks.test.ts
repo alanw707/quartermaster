@@ -51,14 +51,14 @@ afterEach(async () => {
 });
 
 /** The core, the page on it, and a live session started through the API, open in its tab. */
-async function openLive(): Promise<string> {
+async function openLive(permissionLevel = "ask"): Promise<string> {
   core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
   await page.goto(core.open);
   const response = await core.api("/api/sessions", {
     method: "POST",
     headers: { "content-type": "application/json" },
     // "ask": the task list never needs an answer.
-    body: JSON.stringify({ provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "ask" }),
+    body: JSON.stringify({ provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel }),
   });
   expect(response.status).toBe(201);
   const id = ((await response.json()) as any).id;
@@ -149,3 +149,44 @@ test("a running turn shows only the current plan after a progress update", async
   fake.release();
   await page.locator("#live").getByText("Testing now. Done.").waitFor();
 });
+
+test("the plan and command share a compact surface, with recent output one click away", async () => {
+  const items = [...PLAN, ...Array.from({ length: 9 }, () => ({ content: "LongStep".repeat(24), status: "pending" }))];
+  fake.script(
+    { chunks: [], toolUse: { id: "plan", name: "tasks", input: { items } } },
+    { chunks: [], toolUse: { id: "start", name: "shell", input: {
+      command: "while (-not (Test-Path 'finish.txt')) { 'progress'; Start-Sleep -Milliseconds 500 }", timeout: 1,
+    } } },
+    { chunks: [], toolUse: { id: "poll", name: "job", input: { id: 1, wait: 120 } } },
+    { chunks: ["Finished."] },
+  );
+  await openLive("yolo");
+  await composer().fill("run checks");
+  await composer().press("Enter");
+  const plan = page.locator(".pinned-plan");
+  const activity = page.locator(".activity-card");
+  await activity.filter({ hasText: "Waiting for command" }).waitFor();
+  await composer().fill("keep my draft");
+  for (const width of [320, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.emulateMedia({ colorScheme: width === 320 ? "dark" : "light" });
+    await plan.locator("summary").click();
+    const bounds = await plan.evaluate(el => {
+      const doc = el.ownerDocument;
+      const box = el.getBoundingClientRect();
+      const lane = doc.querySelector(".activity-lane")!.getBoundingClientRect();
+      return [Math.abs(box.bottom - lane.top), Math.abs(box.width - lane.width), doc.documentElement.scrollWidth - doc.documentElement.clientWidth];
+    });
+    expect(bounds).toEqual([0, 0, 0]);
+    expect(await plan.locator(".task").count()).toBe(items.length);
+    await plan.locator("summary").click();
+    expect(await plan.locator(".task:visible").count()).toBe(0);
+    expect(await plan.locator(".plan-current").innerText()).toBe("Rename it");
+  }
+  await activity.getByRole("button", { name: /^Output:/ }).click();
+  await page.locator(".job-command[open] .job-preview").filter({ hasText: "progress" }).waitFor({ timeout: 5000 });
+  await page.keyboard.press("Escape");
+  await Bun.write(`${box.work}/finish.txt`, "done");
+  await activity.waitFor({ state: "detached" });
+  expect(await composer().inputValue()).toBe("keep my draft");
+}, 45_000);

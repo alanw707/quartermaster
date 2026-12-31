@@ -26,6 +26,7 @@ export function PinnedPlan({ session }: { session: LiveSession }) {
   return <details class="pinned-plan" onToggle={centerCurrent}>
     <summary>
       <span aria-live="polite">Plan · {progress(tasks)}</span>
+      <progress aria-hidden="true" max={tasks.length} value={tasks.filter(task => task.status === "done").length} />
       {current && <span class="plan-current">{current.content}</span>}
     </summary>
     <div ref={list}><TaskItems tasks={tasks} /></div>
