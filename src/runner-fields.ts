@@ -47,6 +47,7 @@ import { SessionBrowser } from "./browser/session-browser.ts";
 
 /** Initialized in order by the session constructor before accepting a turn. */
 export abstract class RunnerFields {
+  bot?: ReturnType<typeof import("./bots.ts").botProfile>;
   abstract emit(event: RunnerEvent): void;
   chatOnly!: boolean;
   record!: SessionRecord;

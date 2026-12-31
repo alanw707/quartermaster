@@ -18,6 +18,7 @@ import { gitRepo } from "./checkpoints/git.ts";
 import { SeenFiles } from "./checkpoints/seen.ts";
 import { shellJournal } from "./checkpoints/shell-journal.ts";
 import { scanShellTools, ShellScan } from "./checkpoints/shell-scan.ts";
+import { BOT_TOOLS, botProfile, isBot } from "./bots.ts";
 import { agentToolPolicy, recordedAgentTools } from "./agents/tool-policy.ts";
 import { agentChoices, leftOutNotice, loadAgents } from "./agents/profiles.ts";
 import { isCodeTool } from "./code/tools.ts";
@@ -155,7 +156,12 @@ export function prepareProject(this: RunnerContext, options: SessionOptions, { r
   // so the scan wraps them where they are made, behind the lookup too.
   this.shellScan = this.repo ? new ShellScan(this.cwd, this.repo, this.checkpoints,
     shellJournal(this.cwd, this.checkpoints, (toolCallId, checkpoint) => this.record.append("shell_checkpoint", { toolCallId, ...checkpoint }))) : undefined;
-  const names = earlier ? recordedAgentTools(earlier[0]?.agent) : options.agent?.tools;
+  const selectedBot = earlier ? earlier[0]?.bot : brief ? undefined : this.settings.bot;
+  if (selectedBot !== undefined) {
+    if (!isBot(selectedBot) || brief) throw new Error("Invalid bot session");
+    this.bot = botProfile(selectedBot);
+  }
+  const names = this.bot ? BOT_TOOLS : earlier ? recordedAgentTools(earlier[0]?.agent) : options.agent?.tools;
   const policy = agentToolPolicy(names, brief?.access === "read" && !!(options.agent || earlier?.[0]?.agent));
   this.agentSearch = names?.includes(WEB_SEARCH) ?? false;
   const enabled = recorded ? allOn : settings.tools;
@@ -174,6 +180,10 @@ export function prepareProject(this: RunnerContext, options: SessionOptions, { r
   this.assertWorkerModel(connection);
   // Agents are found once, from the chief's folder, so a worker in a worktree gets what the chief was offered.
   const agents = on.delegate && settings.agents.enabled ? loadAgents(this.cwd, options.extensions.agents, settings.skills.alwaysOn, settings.agents.off) : undefined;
+  if (agents && this.bot) {
+    const allowed = this.bot.agents;
+    agents.agents = agents.agents.filter(agent => allowed.includes(agent.name));
+  }
   if (agents) {
     const leftOut = agentChoices(agents.agents).leftOut;
     this.skillNotices.push(...agents.notices, ...(leftOut.length ? [leftOutNotice(leftOut)] : []));

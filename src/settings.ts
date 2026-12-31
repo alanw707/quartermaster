@@ -51,6 +51,8 @@ export class ConfigError extends Error {
 export type UnknownSetting = { key: string; value: unknown; source: "user" | "project"; file: string };
 
 export type LoadedSettings = {
+  /** Explicit new-session selection, never read from config.json. */
+  bot?: import("./bot-names.ts").BotName;
   /** The values in effect. */
   settings: Settings;
   /** Where each value in effect came from. */

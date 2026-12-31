@@ -1,8 +1,8 @@
-import { parseArgs } from "node:util";
+import { requireProvider, runOptions, NO_HANDOFF, chooseAfterFailure } from "./cli-run-options.ts";
 import { defaultModel, OBJECTIVES, type Objective } from "./model-roles.ts";
 import { printEvent } from "./cli-output.ts";
 import { connect, GatewayError } from "./gateway.ts";
-import { isProvider, PROVIDERS } from "./providers.ts";
+import { PROVIDERS } from "./providers.ts";
 import { ReprintError } from "./reprint.ts";
 import { LineReader } from "./input.ts";
 import { SteeringInput, steersFromInput } from "./steer-input.ts";
@@ -22,14 +22,13 @@ import {
   startedFromHandoffOf,
   startFromHandoff,
   type Handoff,
-  type HandoffRequest,
 } from "./handoff.ts";
 import { chooseSettings, chooseStart, editText, showHandoff } from "./handoff-cli.ts";
 import type { RunnerEvent } from "./events.ts";
 import { CannotContinue, continueSession } from "./continue.ts";
 import { runEndLine } from "./verify-cli.ts";
 import { workflowCommand, workflowSteps } from "./workflows/cli.ts";
-import { goalTokens, runGoal } from "./goal-cli.ts";
+import { runGoal } from "./goal-cli.ts";
 import { fail } from "./cli-fail.ts";
 
 /** `qm run`: a session in the terminal, started new, from a Handoff or continued. Loaded only when it runs (`cli.ts`). */
@@ -37,36 +36,8 @@ import { fail } from "./cli-fail.ts";
 /** The line `qm run` prints when a session starts at the yolo level. */
 const YOLO_WARNING = "qm: warning: permission level yolo: every write, edit and command runs without asking.";
 
-function requireProvider(name: string | undefined) {
-  if (!name) fail(`name a provider: ${PROVIDERS.join(", ")}`);
-  if (!isProvider(name)) fail(`unknown provider "${name}". Known: ${PROVIDERS.join(", ")}`);
-  return name;
-}
-
 export async function run(args: string[]) {
-  const { values } = parseArgs({
-    args,
-    options: {
-      provider: { type: "string" },
-      model: { type: "string" },
-      "tool-output-cap": { type: "string" },
-      permissions: { type: "string" },
-      from: { type: "string" },
-      continue: { type: "string" },
-      goal: { type: "string" },
-      "goal-tokens": { type: "string" },
-    },
-  });
-  const goalLimit = goalTokens(values["goal-tokens"]);
-  if (goalLimit === "invalid") fail("--goal-tokens takes a whole number of tokens above zero");
-  if (values.goal !== undefined && !values.goal.trim()) fail("--goal takes the objective to pursue");
-  if (goalLimit !== undefined && values.goal === undefined) fail("--goal-tokens sets the budget of a --goal");
-  const capText = values["tool-output-cap"];
-  const toolOutputCap = capText === undefined ? undefined : Number(capText);
-  if (toolOutputCap !== undefined && !(Number.isInteger(toolOutputCap) && toolOutputCap > 0)) {
-    fail("--tool-output-cap takes a whole number of characters above zero");
-  }
-
+  const { values, bot, goalLimit, capText, toolOutputCap } = runOptions(args);
   // One reader for turns and permission answers, so neither takes the other's line.
   const input = new LineReader();
   const say = (text: string) => process.stderr.write(text);
@@ -236,6 +207,7 @@ qm: the Handoff is not started; start it later with qm run --from ${handoff.sess
     let loaded;
     try {
       loaded = loadSettings(cwd);
+      if (bot) loaded.bot = bot;
     } catch (error) {
       if (error instanceof ConfigError) fail(error.message);
       throw error;
@@ -392,25 +364,4 @@ qm: the Handoff is not started; start it later with qm run --from ${handoff.sess
   const verdictLine = runEndLine(readRecord(session.record.path, () => {}), session.verdict());
   if (verdictLine) console.error(verdictLine);
   session.end("user_exit");
-}
-
-/** Why `/handoff` drafted nothing, as `qm run` says it. */
-const NO_HANDOFF: Record<Exclude<HandoffRequest, { ok: true }>["reason"], string> = {
-  failed: "the drafting request failed",
-  interrupted: "the drafting turn was interrupted",
-  no_text: "the reply had no text",
-};
-
-/**
- * After a drafting request failed (not at the context limit), with its retries, or its reply had no text:
- * `[r]etry drafting · [b]uild by fixed rules`. Input ending is undefined: no Handoff.
- */
-async function chooseAfterFailure(input: LineReader): Promise<"retry" | "rules" | undefined> {
-  while (true) {
-    process.stdout.write("\n[r]etry drafting · [b]uild by fixed rules ");
-    const answer = (await input.next())?.trim().toLowerCase();
-    if (answer === undefined) return undefined;
-    if (answer === "r" || answer === "retry") return "retry";
-    if (answer === "b" || answer === "build") return "rules";
-  }
 }

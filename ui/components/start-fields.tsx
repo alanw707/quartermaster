@@ -10,6 +10,7 @@ import { canPickFolder, pickFolder } from "../state/folder-picker.ts";
 import { levelName, shortTokens } from "../state/model-menu.ts";
 import { THINKING_ORDER, type StartForm } from "../state/start-settings.ts";
 import { providerTitle } from "../state/providers.ts";
+import { BOT_NAMES, isBot } from "../../src/bot-names.ts";
 import { Field } from "./common.tsx";
 
 export function StartFields({ form, workIn = false }: { form: StartForm; workIn?: boolean }) {
@@ -66,12 +67,21 @@ export function StartFields({ form, workIn = false }: { form: StartForm; workIn?
       <FolderChoices form={form} />
       {workIn && <WorkPlace form={form} />}
       {workIn && <WorkInChoice form={form} />}
+      {workIn && <Field label="Session mode">
+        <select name="bot" value={form.bot.value ?? ""} onChange={event => {
+          const name = event.currentTarget.value;
+          form.bot.value = isBot(name) ? name : undefined;
+        }}>
+          <option value="">Normal</option>
+          {Object.entries(BOT_NAMES).map(([id, name]) => <option key={id} value={id}>Bot · {name}</option>)}
+        </select>
+      </Field>}
   </>;
   return (
     <>
       {workIn ? <>{where}<div class="start-choices">{who}</div></> : <>{who}{where}</>}
       {/* The level is the settings', not a choice here (ADR-0032); what it means is said before anything starts. */}
-      <p class="field" id="start-permissions"><span class="muted">{LEVEL_LINE[form.permissionLevel.value]}{form.sandbox.value && " Commands can change files only in the project."}</span></p>
+      <p class="field" id="start-permissions"><span class="muted">{form.bot.value ? "Bots read and suggest. Changes go through specialist workers for your review." : LEVEL_LINE[form.permissionLevel.value]}{form.sandbox.value && " Commands can change files only in the project."}</span></p>
     </>
   );
 }

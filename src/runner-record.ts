@@ -60,6 +60,7 @@ export function startRecord(this: RunnerContext, options: SessionOptions, record
       ? memoryStart!.recorded : { index: [], pinned: [] };
     this.record.append("session_start", {
       ...(chat ? { chatOnly: true } : {}),
+      ...(this.bot ? { bot: this.bot.name } : {}),
       sessionId: this.record.sessionId,
       cwd: this.cwd,
       provider: connection.provider,

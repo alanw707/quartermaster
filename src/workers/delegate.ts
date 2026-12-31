@@ -18,7 +18,7 @@ export const WORKER_PROMPT = "WORKER.md";
 export const WORKER_PLACEHOLDERS = ["brief", "access"] as const;
 
 /** Parameter descriptions stay in code (ADR-0012); the tool's own description is `prompts/tools/delegate.md`. */
-export function delegateParameters(roles: Record<string, string>, agents: readonly AgentProfile[] = []) {
+export function delegateParameters(roles: Record<string, string>, agents: readonly AgentProfile[] = [], requireAgent = false) {
   const choices = agentChoices(agents).text;
   const skills = Type.Optional(Type.Array(Type.String(), { description: "Share listed skills." }));
   const names = Object.keys(roles);
@@ -28,7 +28,7 @@ export function delegateParameters(roles: Record<string, string>, agents: readon
       Type.Object({
         brief: Type.String({ description: "Self-contained brief." }),
         // Typed as always optional; left out of the schema when there is nobody to name.
-        ...((choices ? { agent: Type.Optional(Type.String({ description: choices })) } : {}) as { agent: ReturnType<typeof Type.Optional<ReturnType<typeof Type.String>>> }),
+        ...((choices ? { agent: Type.Optional(Type.String({ description: requireAgent ? `Required for bot sessions. ${choices}` : choices })) } : {}) as { agent: ReturnType<typeof Type.Optional<ReturnType<typeof Type.String>>> }),
         ...((choices ? { skills } : {}) as { skills: typeof skills }),
         model: Type.Optional(Type.String({ description: model })),
         access: Type.Optional(Type.Union([Type.Literal("read"), Type.Literal("write")], { description: choices ? "Default the agent's, else read." : "Default read." })),
@@ -42,13 +42,13 @@ export function delegateParameters(roles: Record<string, string>, agents: readon
 }
 
 /** The `delegate` tool for the chief `chief()` describes. */
-export function delegateTool(chief: () => Chief, roles: Record<string, string>, agents: readonly AgentProfile[] = []): UndescribedTool<ReturnType<typeof delegateParameters>> {
+export function delegateTool(chief: () => Chief, roles: Record<string, string>, agents: readonly AgentProfile[] = [], requireAgent = false): UndescribedTool<ReturnType<typeof delegateParameters>> {
   let reserved = 0;
   return {
     name: DELEGATE,
     readOnly: true,
     label: "Delegate",
-    parameters: delegateParameters(roles, agents),
+    parameters: delegateParameters(roles, agents, requireAgent),
     async execute(toolCallId, args, signal) {
       const jobs = readJobs(args);
       const host = chief();
@@ -61,6 +61,10 @@ export function delegateTool(chief: () => Chief, roles: Record<string, string>, 
       const profiles: (AgentProfile | undefined)[] = [];
       const problems: string[] = [];
       for (const [i, job] of jobs.entries()) {
+        if (requireAgent && !job.agent) {
+          problems.push(`Job ${i + 1}: bot sessions require a listed specialist.`);
+          continue;
+        }
         for (const skill of job.skills ?? []) {
           if (!host.skillNames?.includes(skill)) problems.push(`Job ${i + 1}: unknown skill "${skill}".`);
         }

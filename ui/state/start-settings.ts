@@ -8,7 +8,7 @@ import { api } from "../api.ts";
 import { count, messageOf } from "../format.ts";
 
 /** The settings a session starts with, as a client gives them. */
-export type StartSettings = { provider: string; model: string; cwd: string; permissionLevel: string; thinking?: string; contextWindow?: number; workIn?: WorkIn };
+export type StartSettings = { bot?: import("../../src/bot-names.ts").BotName; provider: string; model: string; cwd: string; permissionLevel: string; thinking?: string; contextWindow?: number; workIn?: WorkIn };
 
 /** Where a new session works: its folder, or a new worktree of it (milestone eight, ticket 07). */
 export type WorkIn = "folder" | "worktree";
@@ -49,6 +49,7 @@ export class StartForm {
   /** Where a session works when no project is chosen (`GET /api/start-defaults`); empty until the core says. */
   readonly defaultFolder = signal("");
   /** The settings' level, or the old session's in a Handoff: shown, never chosen here (ADR-0032). */
+  readonly bot = signal<StartSettings["bot"]>(undefined);
   readonly permissionLevel = signal("ask");
   /** Whether commands run in the sandbox, by the user's settings. */
   readonly sandbox = signal(false);
@@ -209,6 +210,7 @@ export class StartForm {
       model: this.model.value,
       cwd: this.cwd.value.trim(),
       permissionLevel: this.permissionLevel.value,
+      ...(this.bot.value ? { bot: this.bot.value } : {}),
       ...(thinking !== undefined ? { thinking } : {}),
       ...(contextWindow !== undefined ? { contextWindow } : {}),
       // Recheck an untouched folder at launch; never downgrade a promised worktree.

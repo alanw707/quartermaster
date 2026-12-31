@@ -88,6 +88,11 @@ export async function checkPermission(this: RunnerContext, toolCallId: string, n
   const asked = inner ? inner.name : name;
   const askedArgs = inner ? inner.arguments : args;
   const via = inner ? { inner: inner.name } : {};
+  if (this.bot && asked !== "delegate" && asked !== "tasks" && !this.readOnlyCall(asked, askedArgs)) {
+    const reason = "Bots must delegate changes to an approved specialist.";
+    this.record.append("permission", { toolCallId, name, ...via, decision: "denied", by: "access", how: "access", reason });
+    return { block: true, reason };
+  }
   // An extension's `tool_call` handler may block the call (ticket 03), before anyone is asked about it.
   // It sees the tool that would run: for `use_tool`, the inner tool, by its name and arguments.
   if (this.extensions.events.handles("tool_call")) {

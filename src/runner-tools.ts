@@ -82,7 +82,7 @@ export function installTools(this: RunnerContext, options: SessionOptions, recor
       catalogue: catalogueText(sourced(split.hidden), lateNames),
       skills: found,
       alwaysOn: loading?.skills ?? [],
-      ...(options.agent ? { agent: { name: `agents/${options.agent.name}.md`, text: options.agent.instructions, source: options.agent.source,
+      ...(this.bot ? { agent: this.bot.persona } : options.agent ? { agent: { name: `agents/${options.agent.name}.md`, text: options.agent.instructions, source: options.agent.source,
         // Its project file is listed by the chief, not as a prompt file.
         layer: options.agent.layer === "builtin" ? "builtin" as const : "user" as const } } : {}),
       skillCatalogue: settings.skills.catalogue,

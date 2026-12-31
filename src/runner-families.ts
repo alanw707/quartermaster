@@ -15,7 +15,7 @@ import type { setup, prepareProject } from "./runner-setup.ts";
 export function prepareFamilies(this: RunnerContext, options: SessionOptions, { on, policy, agents }: ReturnType<typeof prepareProject>, recorded: ReturnType<typeof setup>["recorded"], makeWorker: (opts: SessionOptions) => RunnerContext) {
   const { settings } = this.settings;
   // `delegate` (milestone ten): a chief's resident tool, last in the tool set but for `stage_done`. Never a worker's: one level.
-  const delegate = on.delegate
+  const delegate = on.delegate && (!this.bot || agents?.agents.length || recorded)
     ? [
         delegateTool(() => ({
           sessionId: this.record.sessionId,
@@ -40,7 +40,7 @@ export function prepareFamilies(this: RunnerContext, options: SessionOptions, { 
           workers: this.workers,
           gate: this.sharedGate,
           ...(this.admission.budget ? { budget: this.admission.budget } : {}),
-        }), settings.models.roles, agents?.agents),
+        }), settings.models.roles, agents?.agents, !!this.bot),
       ]
     : [];
   // A desktop chief's `delegate` lets a steer through while its workers run: they go on in the background.
@@ -64,7 +64,7 @@ export function prepareFamilies(this: RunnerContext, options: SessionOptions, { 
     : undefined;
   const code = (this.code?.tools() ?? []).filter(policy.include);
   // `stage_done` (milestone thirteen): a new session's when its folder has workflows or its Handoff carries one.
-  const stageTools = on.stageDone ? [stageDoneTool(() => (summary) => this.flow.claim(summary))] : [];
+  const stageTools = on.stageDone && !this.bot ? [stageDoneTool(() => (summary) => this.flow.claim(summary))] : [];
   // `browser` (milestone fourteen, ADR-0029): resident, right before `delegate`, when the config approves origins or
   // has a visual check.
   const browser = on.browser && policy.permits("browser") ? [browserTool(() => this.browserHost())] : [];
@@ -74,14 +74,14 @@ export function prepareFamilies(this: RunnerContext, options: SessionOptions, { 
   const memoryStart = recorded ? undefined : this.memory.selectStartup(undefined, pinsOnly(this.cwd, settings.memory));
   // Extension tools come after the built-ins, with their own descriptions (ticket 01; ticket 02 puts them behind the lookup).
   this.extensions = options.extensions;
-  const extensionTools: AgentTool<any>[] = options.extensions.tools.filter(policy.include).map(({ readOnly: _r, by: _b, core: _c, ...tool }) => tool);
+  const extensionTools: AgentTool<any>[] = options.extensions.tools.filter(tool => policy.include(tool) && (!this.bot || (tool.name === "tasks" && tool.source === "builtin"))).map(({ readOnly: _r, by: _b, core: _c, ...tool }) => tool);
   const sourceOf = (name: string) => options.extensions.tools.find((tool) => tool.name === name)?.source ?? BUILTIN_SOURCE;
   this.readOnlyTools = new Set(options.extensions.tools.filter((tool) => tool.readOnly).map((tool) => tool.name));
   const sourced = <T extends { name: string }>(tools: readonly T[]) => tools.map((tool) => ({ tool, source: sourceOf(tool.name) }));
   // Sources whose tools the first search lists (ticket 08): they join the lookup then, recorded as
   // `lookup_added`, so a continued session rebuilds the same lookup. A tool named like one sent is left out.
   const late = {
-    sources: options.extensions.toolSources.map((source) => ({
+    sources: this.bot ? [] : options.extensions.toolSources.map((source) => ({
       name: source.name,
       list: async () =>
         (await source.list())
