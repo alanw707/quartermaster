@@ -1,6 +1,6 @@
 # 12: See whether agents pay off
 
-GitHub: not created yet
+GitHub: #285
 
 **What to build:** `qm agents` shows, for each agent and over all sessions, what it cost, how its work turned out and what it saved, so a developer can keep the ones that help and turn off the rest.
 
