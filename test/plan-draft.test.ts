@@ -19,6 +19,19 @@ test("each kind of run, as the model writes it, becomes a plan the engine accept
   expect(validate(planOf({ kind: "workers", goal: "Review", workers: [{ brief: "Review src" }] })).steps[0]!.jobs).toEqual([{ brief: "Review src", access: "read" }]);
 });
 
+test("workflow drafts keep optional agent, inherited access and file scope across saves", () => {
+  const worker = { brief: "Implement", agent: "developer", files: ["src/**"] };
+  const draft = { kind: "workflow", goal: "Build", steps: [{ name: "Code", instructions: "Build it", workers: [worker] }] };
+  const saved = validate(planOf(draft), true);
+  expect(saved.steps[0]!.jobs).toEqual([worker]);
+  const prompt = planRequest({ kind: "workflow" }, "Build", saved, [], "developer (Implement changes)");
+  expect(prompt).toContain("developer (Implement changes)");
+  expect(prompt).toContain('"agent":"developer"');
+  expect(planRequest({ kind: "workers" }, "Build", undefined, [])).not.toContain("agent");
+  expect(() => planOf({ kind: "workers", goal: "Build", workers: [{ ...worker, access: "typo" }] })).toThrow("read or write");
+  expect(() => planOf({ kind: "workers", goal: "Build", workers: [{ ...worker, agent: 42 }] })).toThrow("agent");
+});
+
 test("a plan that cannot run says what is missing, and one still being written is not shown as broken", () => {
   expect(planIn(reply({ kind: "goal", goal: "Faster" }))!.problem).toBe("The goal has no result that can be checked.");
   expect(planIn(reply({ kind: "workflow", goal: "x", steps: [] }))!.problem).toBe("The workflow has no steps.");

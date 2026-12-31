@@ -161,6 +161,9 @@ export interface Session {
   get workflowStageDue(): boolean;
   startWorkflow(name: string, request?: string, typed?: string, prepared?: import("./workflows/file.ts").Workflow): Promise<boolean>;
   get canDelegate(): boolean;
+  workerPromptChars(): number;
+  readonly bot?: ReturnType<typeof import("./bots.ts").botProfile>;
+  readonly workerProfiles: readonly import("./agents/profiles.ts").AgentProfile[];
   assignWorkers(jobs: import("./studio.ts").Assignment[], signal: AbortSignal, standalone?: boolean, target?: import("./studio.ts").DelegationTarget): Promise<{
       toolCallId: string;
       ok: boolean;

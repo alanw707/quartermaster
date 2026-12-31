@@ -15,12 +15,14 @@ import type { setup, prepareProject } from "./runner-setup.ts";
 export function prepareFamilies(this: RunnerContext, options: SessionOptions, { on, policy, agents }: ReturnType<typeof prepareProject>, recorded: ReturnType<typeof setup>["recorded"], makeWorker: (opts: SessionOptions) => RunnerContext) {
   const { settings } = this.settings;
   // `delegate` (milestone ten): a chief's resident tool, last in the tool set but for `stage_done`. Never a worker's: one level.
+  this.workerProfiles = agents?.agents ?? [];
+  this.workerPromptChars = () => this.systemPrompt.length + JSON.stringify(toolDefinitions(this.tools)).length;
   const delegate = on.delegate && (!this.bot || agents?.agents.length || recorded)
     ? [
         delegateTool(() => ({
           sessionId: this.record.sessionId,
           agents: agents?.agents ?? [],
-          promptChars: this.systemPrompt.length + JSON.stringify(toolDefinitions(this.tools)).length,
+          promptChars: this.workerPromptChars(),
           skillNames: this.discoveredSkills.filter(skill => !skill.commandOnly).map(skill => skill.name),
           cwd: this.cwd,
           settings: this.settings,

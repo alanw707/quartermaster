@@ -34,7 +34,7 @@ const MEANING: Record<Plan["kind"], string> = {
 };
 
 /** The message that opens the planning: the developer's words, then how to answer. `checks` are the project's check names. */
-export function planRequest(pick: PlanPick, request: string, template: Plan | undefined, checks: readonly string[]): string {
+export function planRequest(pick: PlanPick, request: string, template: Plan | undefined, checks: readonly string[], agents = "", bot = false): string {
   const base = template && draftOf(template);
   return [
     pickWords(pick, request),
@@ -48,6 +48,7 @@ export function planRequest(pick: PlanPick, request: string, template: Plan | un
         : pick.kind === "goal" ? "tokens (optional budget, default " + DEFAULT_GOAL_TOKENS + ")."
         : "steps (array of {name, instructions, checks?: \"all\" or [names], approval?: true to stop for the developer, skill?, model?, workers?}).") +
       (pick.kind === "goal" ? "" : " Optional limits: {requests, minutes}.") + " Leave out what you do not need.",
+    agents && `Workers: ${bot ? "Each job requires a listed agent." : "Choose the narrowest fitting agent, or omit if none fits."} Set agent to its name. Omit access for the agent's default, otherwise request no more than it allows. Review completed changes before acceptance. Return fixes to the original worker when appropriate without changing its permissions or model. Available agents: ${agents}.`,
     checks.length ? `The project's checks: ${checks.join(", ")}.` : "The project has no checks set up, so say in the criteria or instructions how to verify the result.",
     base && `Start from this workflow and keep its steps unless the request calls for a change:\n${JSON.stringify(base)}`,
   ].filter(Boolean).join("\n\n");
@@ -76,12 +77,15 @@ const whole = (value: unknown, or: number, max: number) => (Number.isInteger(val
 
 function job(value: unknown, n: number): Assignment {
   const it = (value ?? {}) as Record<string, unknown>;
+  const agent = it.agent === undefined ? undefined : str(it.agent, `The agent for worker ${n + 1}`);
+  if (it.access !== undefined && it.access !== "read" && it.access !== "write") throw new Error(`Choose read or write for worker ${n + 1}.`);
+  const access = it.access ?? (agent ? undefined : "read");
   const files = list(it.files).filter((file): file is string => typeof file === "string" && !!file.trim());
   return {
     brief: str(it.brief, `What worker ${n + 1} should do`),
-    // Reading is the default: a worker that may write says so.
-    access: it.access === "write" ? "write" : "read",
-    ...(it.access === "write" && files.length ? { files } : {}),
+    ...(agent ? { agent } : {}),
+    ...(access ? { access } : {}),
+    ...(access !== "read" && files.length ? { files } : {}),
     ...(typeof it.model === "string" && it.model.trim() ? { model: it.model.trim() } : {}),
   };
 }

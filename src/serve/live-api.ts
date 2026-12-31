@@ -133,6 +133,15 @@ export function addLiveRoutes(router: Router, sessions: LiveSessions): void {
     }
     return json({ turn: "started" }, 202);
   });
+  router.post("/api/sessions/:id/preview-plan", async ({ params, request }) => {
+    const live = running(params.id!);
+    const { plan } = await body(request);
+    try {
+      return json(await live.studio.preview(plan as Plan));
+    } catch (error) {
+      throw new ApiError(400, (error as Error).message);
+    }
+  });
   router.get("/api/sessions/:id/run", ({ params }) => {
     const live = running(params.id!);
     return json({ desktopRun: live.runProgress, busy: live.busy });

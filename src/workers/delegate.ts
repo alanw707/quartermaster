@@ -55,44 +55,7 @@ export function delegateTool(chief: () => Chief, roles: Record<string, string>, 
       const target = (args as { [destination]?: import("../studio.ts").DelegationTarget })[destination];
       // A job's model may be a role the chief's settings map, through the pin (milestone twelve, ADR-0026).
       const { maxPerRun } = host.settings.settings.workers;
-      const route = workerRouter(host.model, host.settings, host.agents ?? []);
-      const specs: WorkerRoute[] = [];
-      const ready: ReadyJob[] = [];
-      const profiles: (AgentProfile | undefined)[] = [];
-      const problems: string[] = [];
-      for (const [i, job] of jobs.entries()) {
-        if (requireAgent && !job.agent) {
-          problems.push(`Job ${i + 1}: bot sessions require a listed specialist.`);
-          continue;
-        }
-        for (const skill of job.skills ?? []) {
-          if (!host.skillNames?.includes(skill)) problems.push(`Job ${i + 1}: unknown skill "${skill}".`);
-        }
-        const agent = job.agent === undefined ? undefined : host.agents?.find((each) => each.name === job.agent);
-        if (job.agent !== undefined && !agent) {
-          problems.push(`Job ${i + 1}: there is no agent "${job.agent}". There are: ${(host.agents ?? []).map((each) => each.name).join(", ")}.`);
-          continue;
-        }
-        if (agent?.access === "read" && job.access === "write") {
-          problems.push(`Job ${i + 1}: agent ${agent.name} only reads; it cannot take a job that writes.`);
-          continue;
-        }
-        const estimated = Math.ceil((job.brief.length + (agent?.instructions.length ?? 0) + (host.promptChars ?? 0)) / 4);
-        const parsed = await route(agent, job.model, estimated);
-        if ("problem" in parsed) problems.push(`Job ${i + 1}: ${parsed.problem}`);
-        else {
-          specs.push(parsed);
-          profiles.push(agent);
-          const tokenLimit = job.tokenLimit ?? agent?.tokenLimit;
-          ready.push({
-            ...job,
-            access: job.access ?? agent?.access ?? "read",
-            timeLimitMinutes: job.timeLimitMinutes ?? agent?.timeLimitMinutes ?? DEFAULT_TIME_LIMIT_MINUTES,
-            ...(tokenLimit !== undefined ? { tokenLimit } : {}),
-          });
-        }
-      }
-      if (problems.length > 0) throw new Error(`No worker was started. ${problems.join(" ")}`);
+      const { ready, specs, profiles } = await prepareJobs(host, jobs, requireAgent);
       // Resolved once for the call, so every worker of it is framed by the same text.
       const standard = resolvePrompt(WORKER_PROMPT, host.cwd);
       const framing = host.settings.settings.tools.interface === "compact" && standard.layer === "builtin"
@@ -135,4 +98,46 @@ export function delegateTool(chief: () => Chief, roles: Record<string, string>, 
       };
     },
   };
+}
+
+export async function prepareJobs(host: Pick<Chief, "model" | "settings" | "agents" | "skillNames" | "promptChars">, jobs: ReturnType<typeof readJobs>, requireAgent: boolean) {
+  const route = workerRouter(host.model, host.settings, host.agents ?? []);
+  const specs: WorkerRoute[] = [];
+  const ready: ReadyJob[] = [];
+  const profiles: (AgentProfile | undefined)[] = [];
+  const problems: string[] = [];
+  for (const [i, job] of jobs.entries()) {
+    if (requireAgent && !job.agent) {
+      problems.push(`Job ${i + 1}: bot sessions require a listed specialist.`);
+      continue;
+    }
+    for (const skill of job.skills ?? []) {
+      if (!host.skillNames?.includes(skill)) problems.push(`Job ${i + 1}: unknown skill "${skill}".`);
+    }
+    const agent = job.agent === undefined ? undefined : host.agents?.find((each) => each.name === job.agent);
+    if (job.agent !== undefined && !agent) {
+      problems.push(`Job ${i + 1}: there is no agent "${job.agent}". There are: ${(host.agents ?? []).map((each) => each.name).join(", ")}.`);
+      continue;
+    }
+    if (agent?.access === "read" && job.access === "write") {
+      problems.push(`Job ${i + 1}: agent ${agent.name} only reads; it cannot take a job that writes.`);
+      continue;
+    }
+    const estimated = Math.ceil((job.brief.length + (agent?.instructions.length ?? 0) + (host.promptChars ?? 0)) / 4);
+    const parsed = await route(agent, job.model, estimated);
+    if ("problem" in parsed) problems.push(`Job ${i + 1}: ${parsed.problem}`);
+    else {
+      specs.push(parsed);
+      profiles.push(agent);
+      const tokenLimit = job.tokenLimit ?? agent?.tokenLimit;
+      ready.push({
+        ...job,
+        access: job.access ?? agent?.access ?? "read",
+        timeLimitMinutes: job.timeLimitMinutes ?? agent?.timeLimitMinutes ?? DEFAULT_TIME_LIMIT_MINUTES,
+        ...(tokenLimit !== undefined ? { tokenLimit } : {}),
+      });
+    }
+  }
+  if (problems.length > 0) throw new Error(`No worker was started. ${problems.join(" ")}`);
+  return { ready, specs, profiles };
 }

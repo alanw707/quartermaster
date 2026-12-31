@@ -1,3 +1,4 @@
+import { agentChoices } from "./agents/profiles.ts";
 import { WorkflowError } from "./session-workflow.ts";
 import { textOf } from "./message-text.ts";
 import { loadSettings } from "./settings.ts";
@@ -50,7 +51,8 @@ export function runSkill(this: RunnerContext, name: string, args: string, typed 
 
 /** Set up a run by talking (ADR-0037): the developer's words, with how to answer with a plan. Nothing starts until they start it. */
 export function planRun(this: RunnerContext, pick: PlanPick, request: string, template?: Plan): Promise<boolean> {
-  return this.turn(planRequest(pick, request, template, this.checks.map((check) => check.name)), undefined, { typed: pickWords(pick, request), planning: pick });
+  const choices = agentChoices(this.workerProfiles).text;
+  return this.turn(planRequest(pick, request, template, this.checks.map((check) => check.name), choices, !!this.bot), undefined, { typed: pickWords(pick, request), planning: pick });
 }
 
 // ------------------------------------------------------------ workflows (milestone thirteen)
