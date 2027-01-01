@@ -497,6 +497,7 @@ test("the new-session form preselects the settings' provider and model, lists re
     };
   }, other);
   await page.goto(core.open);
+  await page.locator(".cc-top").getByRole("button", { name: "Sessions" }).click();
 
   await page.getByRole("link", { name: "New session" }).click();
   await page.getByLabel("Project folder", { exact: true }).waitFor();

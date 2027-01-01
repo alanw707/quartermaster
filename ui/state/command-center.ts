@@ -100,16 +100,19 @@ export function commandCenter(entries: CenterEntry[], since: number, activity: O
     if (updated >= since && state !== "idle" && state !== "working")
       feed.push({ time: updated, title, event: states[state][1], entry });
   }
-  const order = Object.keys(states);
+  const order: JobState[] = ["waiting", "working", "stuck", "stopped", "done", "idle"];
   jobs.sort((a,b) => order.indexOf(a.state) - order.indexOf(b.state) || b.updated - a.updated);
   const count = (state: JobState) => jobs.filter(job => job.state === state).length;
   const waiting = count("waiting"), stuck = count("stuck"), working = count("working");
   const core = thinking ? "thinking" : typing ? "listening" : waiting ? "waiting" : stuck ? "stuck"
     : working ? "working" : count("done") ? "done" : "idle";
-  const sentence = [thinking ? "Thinking" : typing ? "Listening" : "",
+  const active = jobs.filter(j => j.state === "working");
+  const sessions = active.filter(j => !j.entry.brief);
+  const agents = active.filter(j => j.entry.brief);
+  const sentence = [thinking ? "Thinking" : typing ? "Listening" : working ? "Working" : "",
     waiting ? waiting + (waiting === 1 ? " needs you" : " need you") : "",
-    stuck ? stuck + " stuck" : "", working ? working + " working" : "",
-    count("stopped") ? count("stopped") + " stopped" : "", count("done") ? count("done") + " done" : ""]
+    stuck ? stuck + " stuck" : ""]
     .filter(Boolean).join(" · ") || "Ready when you are";
-  return { jobs, models, core, sentence, feed: feed.sort((a,b) => b.time - a.time).slice(0, 30) };
+  return { jobs, models, core, sentence, sessions: sessions.length, agents: agents.length,
+    orbit: [...sessions, ...agents].map(j => j.entry.id), feed: feed.sort((a,b) => b.time - a.time).slice(0, 30) };
 }

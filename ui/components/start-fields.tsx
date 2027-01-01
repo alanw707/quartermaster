@@ -13,7 +13,7 @@ import { providerTitle } from "../state/providers.ts";
 import { BOT_NAMES, isBot } from "../../src/bot-names.ts";
 import { Field } from "./common.tsx";
 
-export function StartFields({ form, workIn = false }: { form: StartForm; workIn?: boolean }) {
+export function StartFields({ form, workIn = false, lead = false }: { form: StartForm; workIn?: boolean; lead?: boolean }) {
   // A new session asks where first: the model starts as the settings say, and seldom changes.
   const who = <>
       <Field label="Provider">
@@ -67,7 +67,7 @@ export function StartFields({ form, workIn = false }: { form: StartForm; workIn?
       <FolderChoices form={form} />
       {workIn && <WorkPlace form={form} />}
       {workIn && <WorkInChoice form={form} />}
-      {workIn && <Field label="Session mode">
+      {workIn && !lead && <Field label="Session mode">
         <select name="bot" value={form.bot.value ?? ""} onChange={event => {
           const name = event.currentTarget.value;
           form.bot.value = isBot(name) ? name : undefined;

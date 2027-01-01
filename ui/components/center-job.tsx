@@ -129,7 +129,14 @@ export function CenterJob({ entry, all, close, choose, conversation, top, intent
   const siblings = brief && all.filter(row => row.brief?.chief === brief.chief && row.brief.toolCallId === brief.toolCallId);
   return <dialog ref={ref} class="cc-report cc-work" aria-labelledby="cc-work-title" onCancel={e => { e.preventDefault(); close(); }}>
     <header><button onClick={close}>← Back</button><h2 id="cc-work-title">{entry ? title : "All work"}</h2></header>
-    {entry && brief ? <>
+    {entry && !brief ? <>
+      <p>{entry.cwd}</p>
+      <p>{entry.statusText} · {entry.model}</p>
+      {entry.latest && <p>{entry.latest}</p>}
+      <button class="cc-report-link" onClick={() => go({ view: "session", id: entry.id, backToJob: {
+        job: entry.id, conversation, workPosition: position, threadTop: document.querySelector(".cc-thread")?.scrollTop, jobTop: ref.current?.scrollTop ?? 0,
+      } })}>See every step ↗</button>
+    </> : entry && brief ? <>
       {!active && <p role="status">{entry.statusText}</p>}
       {active ? <><RunningEvidence entry={entry} />
         <button disabled={stopping} onClick={stop}>Stop this job</button>

@@ -62,6 +62,7 @@ export class CannotContinue extends Error {
 export type ContinueOptions = {
   /** Hears the continued session's events, as `SessionOptions.onEvent`. */
   onEvent: RunnerEventListener;
+  coordinate?: SessionOptions["coordinate"];
   onWorker?: SessionOptions["onWorker"];
   readAnswer?: import("./session-phase.ts").ReadAnswer;
   /** Runs a turn an extension starts, as `SessionOptions.startTurn`. */
@@ -166,6 +167,7 @@ export async function continueSession(session: string, options: ContinueOptions)
         connection,
         cwd: String(start.cwd),
         onEvent: options.onEvent,
+        coordinate: options.coordinate,
         ...(options.onWorker ? { onWorker: options.onWorker } : {}),
         ...(options.readAnswer ? { readAnswer: options.readAnswer } : {}),
         ...(options.startTurn ? { startTurn: options.startTurn } : {}),

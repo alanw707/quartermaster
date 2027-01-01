@@ -60,6 +60,7 @@ import shortReferences from "../prompts/tools/short/references.md" with { type: 
 import shortDiagnostics from "../prompts/tools/short/diagnostics.md" with { type: "text" };
 import shortRename from "../prompts/tools/short/rename.md" with { type: "text" };
 // Workflows (milestone thirteen): how the model says a stage is done.
+import builtinCoordinate from "../prompts/tools/coordinate.md" with { type: "text" };
 import builtinStageDone from "../prompts/tools/stage_done.md" with { type: "text" };
 // The session's browser (milestone fourteen, ADR-0029).
 import builtinWebSearch from "../prompts/tools/web_search.md" with { type: "text" };
@@ -140,6 +141,7 @@ export const BUILTIN_PROMPTS: Readonly<Record<string, string>> = {
   "tools/short/references.md": shortReferences,
   "tools/short/diagnostics.md": shortDiagnostics,
   "tools/short/rename.md": shortRename,
+  "tools/coordinate.md": builtinCoordinate,
   "tools/stage_done.md": builtinStageDone,
   "tools/browser.md": builtinBrowser,
   "tools/web_search.md": builtinWebSearch,

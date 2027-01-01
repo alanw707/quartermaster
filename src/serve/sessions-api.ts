@@ -259,11 +259,11 @@ export function startFacts(events: readonly SessionEvent[]): StartFacts {
  * session (its record has no end yet), with `live`, where it stands
  * (`LiveStatus`: running or waiting for permission, and whether a turn runs).
  */
-export type ServedListEntry = SessionListEntry & { live?: LiveStatus; external?: true };
+export type ServedListEntry = SessionListEntry & { lead?: true; live?: LiveStatus; external?: true };
 
 export function withStatus(entry: SessionListEntry, live: LiveSessions | undefined): ServedListEntry {
   const running = live?.get(entry.id);
-  if (running) return { ...entry, status: "running", statusText: "running", live: liveStatus(running) };
+  if (running) return { ...entry, ...(running.lead ? { lead: true as const } : {}), status: "running", statusText: "running", live: liveStatus(running) };
   // A worker of a chief this core runs, while its `delegate` call runs (milestone ten, ticket 07).
   if (live?.workerRunning(entry.id)) return { ...entry, status: "running", statusText: "running", live: { status: "running", busy: true } };
   if (entry.status === "interrupted" && !entry.recoverable) return { ...entry, external: true };

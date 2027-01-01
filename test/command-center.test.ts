@@ -74,6 +74,15 @@ test("core order always counts decisions", () => {
   expect(state.sentence).toContain("1 needs you");
   expect(state.models.get("fast")).toBe(1);
 });
+test("only active sessions and subagents orbit, independent of history and waiting decisions", () => {
+  const running = {...worker, status: "running" as const, live: active.live};
+  const view = commandCenter([failed, ask, active, running, {...base, id:"old", status:"interrupted"}], 0, empty);
+  expect(view.orbit).toEqual(["a", "worker"]);
+  expect([view.sessions, view.agents]).toEqual([1, 1]);
+  expect(view.sentence).not.toContain("stopped");
+  expect(commandCenter([base, worker], 0, empty).orbit).toEqual([]);
+});
+
 test("unaccepted changes stay visible across days and stopped workers never appear running", () => {
   expect(commandCenter([base, worker], Infinity, empty).jobs[0]?.state).toBe("waiting");
   expect(commandCenter([{ ...base, reviewedWorkers: ["worker"] }, worker], Infinity, empty).jobs).toEqual([]);

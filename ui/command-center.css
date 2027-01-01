@@ -1,4 +1,4 @@
-#view:has(> .cc) { padding: 0; }
+#view:has(> .cc) { padding:0;min-height:0;overflow:clip }
 #view:has(> .cc)::after { display: none; }
 #app:has(.cc) > :is(#sidebar,.pane-grip,#drawer), #main:has(.cc) .window-bar { display:none; }
 .cc {
@@ -9,9 +9,11 @@
 }
 .cc :is(button,select):focus-visible,.cc-thread:focus-visible {outline:2px solid var(--cyan);outline-offset:-2px}
 .cc :is(.cc-top,.cc-begin,.cc-attention) :is(button,select) {min-height:38px; color:var(--ink); background:#0a1b2c; border:1px solid #30516d; padding:6px 14px; border-radius:8px}
-.cc .cc-top {display:flex;align-items:center;gap:10px;padding:14px clamp(12px,2vw,32px);border-bottom:1px solid var(--edge)}
+.cc .cc-top {display:flex;align-items:center;gap:10px;padding:8px clamp(12px,2vw,28px);border-bottom:1px solid var(--edge)}
 .cc .cc-top h2 {margin:0 auto 0 0;font-size:1.15rem;letter-spacing:-.02em}
-.cc .cc-top select {max-width:36%; text-overflow:ellipsis}
+.cc .cc-home {min-width:0;max-width:36%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.cc .cc-begin button + button {margin:6px;background:transparent;color:var(--ink)}
+.cc .cc-question {overflow-wrap:anywhere}
 .cc .cc-top button[aria-pressed=true],.cc .cc-begin button {background:var(--cyan);color:#041421;font-weight:650}
 .cc .cc-top button:hover,.cc .cc-begin button:hover {border-color:var(--cyan)}
 .cc-layout {display:grid;grid-template-columns:clamp(225px,22%,345px) minmax(0,1fr) clamp(215px,20%,315px);min-height:0;flex:1}
@@ -32,15 +34,31 @@
 .cc :is([data-state=idle],[data-state=stopped]) {--tone:var(--quiet)}
 .cc-job span {color:var(--tone);font-size:.88rem;font-weight:600}
 .cc-job b {margin-right:4px}
-.cc-middle {display:flex;flex-direction:column;align-items:stretch;overflow:auto;gap:14px;padding:clamp(12px,2vw,32px);background:radial-gradient(ellipse at 50% 10%,#0b2944,transparent 62%)}
-.cc-core {display:grid;justify-items:center;text-align:center;gap:6px;flex:none}
-.cc-core canvas {display:block;width:clamp(68px,13vh,144px);height:auto;aspect-ratio:1}
-.cc-core canvas:not([data-ready]) {border-radius:50%;border:2px solid var(--tone);background:radial-gradient(circle at 50% 120%,#236492,transparent 70%)}
+.cc-middle {display:flex;flex-direction:column;align-items:stretch;overflow:auto;gap:9px;padding:10px clamp(12px,1.6vw,24px) 14px;background:radial-gradient(ellipse at 50% 10%,#0b2944,transparent 62%)}
+.cc-core {display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;column-gap:10px;flex:none;padding-bottom:8px;border-bottom:1px solid var(--edge)}
+.cc-core strong {align-self:end}
+.cc-core span {align-self:start;line-height:1.35;font-size:.92rem}
+.cc-activity {flex:none;display:flex;align-items:center;gap:8px;color:var(--cyan);font-size:.92rem;line-height:1.45}
+.cc-activity strong {white-space:nowrap;font-variant-numeric:tabular-nums}
+.cc-activity span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--quiet)}
+.cc-core[data-state=thinking] {--tone:#c4b4ff}
+.cc-core em {font-style:normal;font-variant-numeric:tabular-nums}
+.cc-sessions {color:#59e6ff}
+.cc-workers {color:#61ffb5}
+.cc-globe {position:relative;grid-row:1 / 3;width:clamp(62px,9vh,80px);aspect-ratio:1;color:var(--tone);isolation:isolate}
+.cc-globe canvas,.cc-wire,.cc-orbit,.cc-orbit svg {position:absolute;inset:0;width:100%;height:100%;display:block}
+.cc-globe canvas[data-ready] ~ :is(.cc-wire,.cc-orbit) {display:none}
+.cc-globe::before {content:"";position:absolute;inset:15%;border-radius:50%;background:radial-gradient(circle at 34% 28%,currentColor,transparent 75%);opacity:.17}
+.cc-globe[data-active=true]::before {opacity:.42;box-shadow:0 0 18px currentColor,inset 0 -5px 14px currentColor}
+.cc-orbit {transform-origin:50% 50%;contain:strict}
+.cc-core > small {grid-column:2}
+.cc-job[data-state=working] b {color:#61ffb5}
 .cc .cc-top button:disabled {color:var(--quiet);cursor:default}
-.cc-core strong {font-size:clamp(1.3rem,2.4vw,2rem);letter-spacing:-.035em}
+.cc-core strong {font-size:1.2rem;letter-spacing:-.035em}
 .cc-core span {color:var(--tone);font-variant-numeric:tabular-nums}
 .cc-begin {margin:auto;text-align:center;overflow-wrap:anywhere}
-.cc-attention {max-height:25%;overflow:auto;flex:none}
+.cc-attention {display:flex;gap:6px;overflow-x:auto;flex:none}
+.cc .cc-attention button {max-width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;flex:none}
 .cc-failure {padding-inline-start:14px;border-inline-start:3px solid #ff918f;margin-block:1rem}
 .cc-failure strong {color:#ffaaa6}
 .cc .cc-failure button:disabled {color:var(--quiet);text-decoration:none;cursor:default}
@@ -52,8 +70,9 @@
 .cc-answer header button {margin-left:auto}
 .cc-answer p {margin:.25rem 0}
 .cc-answer > button {display:block;text-align:left;white-space:normal;overflow-wrap:anywhere;min-height:36px}
-.cc-thread {flex:1;min-height:120px;overflow:auto;overflow-wrap:anywhere;line-height:1.6}
-.cc-middle > :is(.cc-thread,#composer) {width:100%;max-width:74ch;margin-inline:auto;box-sizing:border-box}
+/* Keep positioned history labels inside the transcript after handoff. */
+.cc-thread {position:relative;flex:1;min-height:120px;overflow:auto;overscroll-behavior-y:contain;overflow-wrap:anywhere;line-height:1.6}
+.cc-middle > :is(.cc-thread,.cc-core,.cc-activity,.cc-attention,#composer) {width:100%;max-width:74ch;margin-inline:auto;box-sizing:border-box}
 .cc-user {margin:20px 0 20px auto;max-width:80%;width:fit-content;background:#133552;border-radius:14px 14px 3px 14px;padding:9px 14px;white-space:pre-wrap}
 .cc-side h3:not(:first-child) {border-top:1px solid var(--edge);padding-top:18px;margin-top:22px}
 .cc-side .cc-feed {flex:1;min-height:100px}
@@ -102,14 +121,18 @@
   .cc-middle {flex:1 0 max(420px,68vh)}
   .cc-layout .cc-side {flex:none;border:0}
   .cc-side .cc-feed {flex:auto;max-height:240px}
-  .cc-core canvas {width:56px}
+  .cc-globe {width:58px}
 }
 @container center (max-width:580px) {
   .cc .cc-top {flex-wrap:wrap;gap:6px}
   .cc .cc-top h2 {width:100%}
   .cc .cc-top :is(button,select) {padding-inline:8px;font-size:.9rem}
-  .cc .cc-top select {flex:1 0 100%;min-width:0;max-width:none}
+  .cc .cc-home {flex:1 0 100%;max-width:none}
 }
+@keyframes cc-light {0%,100% {opacity:.26;transform:scale(.96)} 50% {opacity:.6;transform:scale(1.05)}}
+@keyframes cc-spin {to {transform:rotate(1turn)}}
 @media (prefers-reduced-motion:no-preference) {
-  .cc-core canvas:not([data-ready]) {transition:border-color .3s ease-out}
+  .cc-globe[data-active=true][data-covered=false]::before {animation:cc-light 2.4s ease-in-out infinite}
+  .cc-globe[data-covered=false] .cc-orbit {will-change:transform;animation:cc-spin 7.6s linear infinite}
+  .cc-globe {transition:color .3s ease-out}
 }

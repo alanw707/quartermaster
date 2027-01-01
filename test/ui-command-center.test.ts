@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { chromium } from "playwright-core";
 import { startFakeProvider } from "./fake-provider.ts";
-import { sandbox, serve, type Served } from "./harness.ts";
+import { eventually, sandbox, serve, type Served } from "./harness.ts";
 
 test("Command center keeps the draft and earlier conversation during a live handoff", async () => {
   const browser = await chromium.launch({ channel: "msedge" });
@@ -12,6 +12,7 @@ test("Command center keeps the draft and earlier conversation during a live hand
     for (const args of [["init", "-q", "-b", "main"], ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "base"]])
       expect(Bun.spawnSync(["git", "-C", box.work, ...args]).exitCode).toBe(0);
     fake.script(
+      { chunks: ["Here is the earlier review.\n\n" + "A paragraph of notes about the release.\n\n".repeat(90) + "End of earlier review."] },
       { chunks: [], toolUse: { id: "pass", name: "delegate", input: { jobs: [{ agent: "editor", access: "write", brief: "Check status" }] } } },
       { chunks: ["Checking"], holdLast: true, toolUse: { id: "write", name: "write", input: { path: "status.txt", content: "done" } } },
       { chunks: ["I can respond now."] },
@@ -28,24 +29,48 @@ test("Command center keeps the draft and earlier conversation during a live hand
       body: JSON.stringify({ provider: "anthropic", model: "claude-sonnet-4-5", permissionLevel: "ask", cwd: box.work, mode: "lead" }) });
     await page.getByRole("button", { name: "Continue conversation" }).click();
     const field = page.locator(".cc #field-message");
+    await field.fill("Read the release notes");
+    await field.press("Enter");
+    await page.locator(".cc-thread").getByText("End of earlier review.", { exact: true }).waitFor();
     await field.fill("Look up status");
     await field.press("Enter");
     const transfer = page.getByRole("button", { name: "Hand off now" });
     await transfer.waitFor();
+    const activity = page.locator(".cc-activity");
+    await activity.getByText(/Working [0-9]+s/).waitFor();
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    const globe = page.locator(".cc-globe");
+    await page.locator(".cc-core").getByText(/1 session.*1 subagent/).waitFor();
+    expect(await globe.getAttribute("data-lights")).toBe("2");
+    expect(await globe.evaluate(el => el.getAnimations({subtree:true}).length)).toBeGreaterThan(0);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    expect(await globe.evaluate(el => el.getAnimations({subtree:true}).filter((a: object) => "animationName" in a).length)).toBe(0);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
     await field.fill("What's running?");
     await page.getByRole("button", { name: "Show here" }).click();
     const answer = page.getByRole("region", { name: "Local answer" });
     await answer.getByText("Running now").waitFor();
     expect(await answer.getByRole("button").count()).toBeGreaterThan(1);
-    expect(fake.requests.length).toBe(2);
+    expect(fake.requests.length).toBe(3);
     await answer.getByRole("button", { name: "Dismiss local answer" }).click();
     await field.fill("Can you respond now?");
     await transfer.click();
-    await page.locator(".cc-thread .conversation-history").getByText("Look up status").waitFor();
+    await page.locator(".cc-thread .conversation-history").getByText("Look up status").waitFor({state:"attached"});
+    await eventually("restored conversation follows the latest message", () => page.locator(".cc-thread").evaluate(thread =>
+      thread.scrollHeight - thread.clientHeight - thread.scrollTop < 2));
     expect(await field.inputValue()).toBe("Can you respond now?");
-    expect(fake.requests).toHaveLength(2);
+    expect(fake.requests).toHaveLength(3);
+    const overflow = await page.locator(".cc-thread").evaluate(thread => {
+      const outer = thread.closest("#view")!;
+      outer.scrollTop = outer.scrollHeight;
+      return { outer: outer.scrollTop, extra: outer.scrollHeight - outer.clientHeight, inner: thread.scrollHeight > thread.clientHeight };
+    });
+    expect(overflow).toEqual({outer: 0, extra: 0, inner: true});
     await field.press("Enter");
     await page.locator(".cc-thread").getByText("I can respond now.").waitFor();
+    const thread = page.locator(".cc-thread");
+    await thread.evaluate(el => { el.scrollTop = 0; });
+    await thread.getByText("Read the release notes", { exact: true }).waitFor();
     await field.fill("Keep this draft");
     fake.release();
     const prompt = page.locator(".cc .item.prompt");
@@ -53,7 +78,9 @@ test("Command center keeps the draft and earlier conversation during a live hand
     await prompt.waitFor({ state: "detached" });
     expect(await field.inputValue()).toBe("Keep this draft");
     await page.locator(".cc-thread").getByText("Status received.").waitFor();
-    expect(fake.requests).toHaveLength(5);
+    await activity.waitFor({ state: "detached" });
+    expect(await thread.evaluate(el => el.scrollTop)).toBe(0);
+    expect(fake.requests).toHaveLength(6);
   } finally {
     fake.release();
     await browser.close();
@@ -178,6 +205,85 @@ test("Command center follows real sessions, preserves drafts and Focus, and watc
     expect(fake.requests.length).toBe(requests);
     expect(errors).toEqual([]);
   } finally {
+    await browser.close();
+    await core?.stop();
+    await fake.stop();
+    box.cleanup();
+  }
+}, 30000);
+
+test("one desktop lead directs another project with consent and keeps the same draft for its approvals", async () => {
+  const browser = await chromium.launch({ channel: "msedge" });
+  const box = sandbox(), fake = startFakeProvider();
+  let core: Served | undefined;
+  try {
+    await box.run(["login", "anthropic"], "sk-ant-test-0000-not-a-real-key\n");
+    core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+    const post = async (path: string, body: object) => {
+      const response = await core!.api(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      if (!response.ok) throw Error(await response.text());
+      return await response.json() as { id: string };
+    };
+    const settings = { provider: "anthropic", model: "claude-sonnet-4-5", permissionLevel: "ask" };
+    const lead = await post("/api/sessions", { ...settings, cwd: box.work, mode: "lead" });
+    const cwd = (await import("node:path")).join(box.work, "Second");
+    (await import("node:fs")).mkdirSync(cwd);
+    const other = await post("/api/sessions", { ...settings, cwd });
+    const page = await browser.newPage();
+    page.setDefaultTimeout(5000);
+    await page.addInitScript("window.__TAURI_INTERNALS__ = { invoke: async () => null }");
+    await page.goto(core.open);
+    await page.locator(".cc-home").waitFor();
+    const field = page.locator(".cc #field-message");
+    const call = (id: string, input: Record<string,string>) => ({ chunks: [], toolUse: { id, name: "coordinate", input } });
+    const send = { action: "send", target: other.id, message: "Check the build" };
+    fake.script(call("listing", {action: "list"}), call("refusal", send), { chunks: ["Left it alone."] });
+    await field.fill("Check with the second project");
+    await field.press("Enter");
+    const decision = page.getByRole("dialog");
+    await decision.getByText("Send to Second?").waitFor();
+    expect(JSON.stringify(fake.requests[1])).toContain(other.id);
+    expect(JSON.stringify(fake.requests[1])).not.toContain(lead.id);
+    await decision.getByRole("button", { name: "No", exact: true }).click();
+    await page.locator(".cc-thread").getByText("Left it alone.").waitFor();
+    expect(fake.requests).toHaveLength(3);
+    fake.script(call("dispatch", send), {chunks: ["Sent."]}, {chunks: ["Sent."]});
+    await field.fill("Go ahead");
+    await field.press("Enter");
+    await decision.getByText("Send to Second?").waitFor();
+    await decision.getByRole("button", { name: "Yes" }).click();
+    await page.locator(".cc-thread").getByText("Sent.", {exact:true}).waitFor();
+    await page.locator(".cc-assigned").getByRole("button", { name: /Second/ }).waitFor();
+    expect(fake.requests).toHaveLength(6);
+    fake.script(call("report", { action: "report", target: other.id }), {chunks: ["Report received."]});
+    await field.fill("Read the other report");
+    await field.press("Enter");
+    await decision.getByText("Share this reply with Quartermaster?").waitFor();
+    await decision.getByRole("button", { name: "Yes" }).click();
+    await page.locator(".cc-thread").getByText("Report received.").waitFor();
+    fake.script({chunks:["Holding"], holdLast:true});
+    await post("/api/sessions/" + other.id + "/messages", {text:"Holding the build"});
+    await eventually("other provider request", () => fake.requests.length === 9);
+    fake.script(call("steer", { ...send, message: "Prioritize lint" }),
+      {match:"Holding the build", chunks:["Redirected."]}, {chunks:["Steered."]});
+    await field.fill("Redirect the other project");
+    await field.press("Enter");
+    await decision.getByText("Steer Second?").waitFor();
+    await decision.getByRole("button", { name: "Yes" }).click();
+    await page.locator(".cc-thread").getByText("Steered.", {exact:true}).waitFor();
+    await eventually("steer received before release", () => fake.requests.some(r =>
+      JSON.stringify(r).includes("Holding the build") && JSON.stringify(r).includes("Prioritize lint")));
+    fake.release();
+    await page.locator(".cc-assigned").getByRole("button", { name: /Second.*Idle/ }).first().waitFor();
+    await field.fill("Keep this in my main chat");
+    fake.script({ chunks: [], toolUse: { id: "shell2", name: "shell", input: { command: "echo other", summary: "Other project" } } }, {chunks:["Denied."]});
+    await post("/api/sessions/" + other.id + "/messages", {text:"Build in Second"});
+    await page.locator(".cc-question", {hasText:"Second"}).waitFor();
+    await page.locator(".cc .item.prompt").getByRole("button", {name:"Deny"}).click();
+    expect(await field.inputValue()).toBe("Keep this in my main chat");
+    await page.locator(".cc-thread").getByText("Report received.").waitFor();
+  } finally {
+    fake.release();
     await browser.close();
     await core?.stop();
     await fake.stop();

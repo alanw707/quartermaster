@@ -48,7 +48,7 @@ async function nativePort(pid: number, exe: string): Promise<number> {
   return port;
 }
 
-export async function desktopWindow(box: Sandbox, provider: string, system: boolean, endpoints: Record<string, string> = {}, reuseProfile = false, settings: object = { updates: { check: false } }) {
+export async function desktopWindow(box: Sandbox, provider: string, system: boolean, endpoints: Record<string, string> = {}, reuseProfile = false, settings: object = { updates: { check: false } }, view: "sessions" | "center" = "sessions") {
   assert.ok(process.platform === "win32" && process.env.QM_CLI, "Point QM_CLI at the extracted qm.exe on Windows");
   const exe = join(dirname(resolve(process.env.QM_CLI)), "quartermaster.exe");
   const software = process.env.QM_TEST_DISABLE_GPU === "1";
@@ -119,6 +119,7 @@ export async function desktopWindow(box: Sandbox, provider: string, system: bool
     const page = context.pages()[0] ?? await context.waitForEvent("page", { timeout: 10000 });
     // Present, not shown: a small or zoomed window opens with the list folded away.
     await page.locator("#sidebar").waitFor({ state: "attached" });
+    if (view === "sessions") await page.locator(".cc-top").getByRole("button", { name: "Sessions" }).click();
     const origin = new URL(page.url()).origin;
     assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
     const api: Served["api"] = (path, init = {}) => {

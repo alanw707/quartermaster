@@ -1,10 +1,12 @@
 import { useQuestionOwner, WorkerDecision } from "../components/worker-decision.tsx";
 import { computed } from "@preact/signals";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { tauri } from "../state/folder-picker.ts";
 import { api } from "../api.ts";
 import { combinedTold } from "../state/combined.ts";
 import { verificationLine } from "../state/verification.ts";
 import { count, money, messageOf } from "../format.ts";
+import { elapsed } from "../components/turns.tsx";
 import { CenterJob } from "../components/center-job.tsx";
 import { CenterCore } from "../components/center-core.tsx";
 import { useCenterVoice } from "../state/center-voice.ts";
@@ -12,7 +14,7 @@ import { Composer } from "../components/composer.tsx";
 import { EarlierMessages } from "../components/history.tsx";
 import { Markdown } from "../components/markdown.tsx";
 import { centerEntries, needsReview, workerOwner, commandCenter, statusQuestion, states, type CenterEntry, type Overview } from "../state/command-center.ts";
-import { listed, workerSteps, conversationList, listKnown, listDisconnected, openListed, type ListEntry } from "../state/session-list.ts";
+import { listed, workerSteps, conversationList, listKnown, listDisconnected, type ListEntry } from "../state/session-list.ts";
 import { folderLabels } from "../state/session-words.ts";
 import { openSession, openSessions, type LiveSession } from "../state/sessions.ts";
 import { go, route } from "../state/route.ts";
@@ -21,7 +23,7 @@ import css from "../command-center.css" with { type: "text" };
 const clock = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
 const empty: Overview = { tokens: 0, partial: false, actions: {}, stopped: [] };
 const focusKey = "qm.center.focus";
-let picked = "";
+let pinned = "";
 
 type Snapshot = { jobs: ReturnType<typeof commandCenter>["jobs"]; data?: Overview; notice: string; projects: Map<string, string> };
 type Lookup = NonNullable<ReturnType<typeof statusQuestion>>;
@@ -50,6 +52,20 @@ function LocalAnswer({ kind, snapshot, open, dismiss }: {
   </section>;
 }
 
+// Keep ticks local so a long transcript never rerenders just to update the clock.
+function Activity({ since, action }: { since?: number; action: string }) {
+  const [now, tick] = useState(Date.now);
+  useEffect(() => {
+    if (since === undefined) return;
+    const timer = setInterval(() => tick(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [since]);
+  return <div class="cc-activity" aria-live="off">
+    <strong>Working{since !== undefined && " " + elapsed(now - since)}</strong>
+    {action && <span title={action}>{action}</span>}
+  </div>;
+}
+
 function Conversation({ session, promptOwner = session, open, snapshot }: { snapshot: Snapshot; session: LiveSession; promptOwner?: LiveSession; open: (entry: ListEntry, intent?: "accept" | "discard") => void }) {
   const [lookup, show] = useState<Lookup>();
   const [answered, setAnswered] = useState("");
@@ -62,6 +78,17 @@ function Conversation({ session, promptOwner = session, open, snapshot }: { snap
       follow.current = log.current.scrollHeight - from.threadTop - log.current.clientHeight < 40;
     }
   }, [session.id]);
+  useLayoutEffect(() => {
+    const thread = log.current;
+    if (!thread?.firstElementChild) return;
+    // Earlier segments and streamed Markdown can grow independently of this component.
+    const resize = new ResizeObserver(() => {
+      if (follow.current) thread.scrollTop = thread.scrollHeight;
+    });
+    resize.observe(thread);
+    resize.observe(thread.firstElementChild);
+    return () => resize.disconnect();
+  }, []);
   const assigned = useMemo(() => {
     const groups = new Map<string, ListEntry[]>();
     for (const row of conversationList.value) {
@@ -75,7 +102,7 @@ function Conversation({ session, promptOwner = session, open, snapshot }: { snap
     return groups;
   }, [session.id, conversationList.value]);
   const owners = useMemo(() => new Map(listed.value.map(row => [row.id, row])), [listed.value]);
-  const reviews = [...assigned.values()].flat().filter(row => needsReview(row, owners));
+  const reviews = conversationList.value.filter(row => needsReview(row, owners));
   const lastReview = [...combinedTold.value].filter(([key]) => key.startsWith(session.id + " ")).at(-1)?.[1];
   const verdict = session.verdict.value;
   const hasDraft = useMemo(() => computed(() => !!session.draft.value || !!session.draftImages.value.length), [session]).value;
@@ -89,15 +116,28 @@ function Conversation({ session, promptOwner = session, open, snapshot }: { snap
     }}>Edit request</button>}
     <button type="button" class="cc-report-link" onClick={() => go({ view: "live", id: session.id })}>See session details</button>
   </div>;
+  const working = session.busy.value && !session.connectionNotice.value && owners.get(session.id)?.live?.status !== "waiting";
+  const workers = [...session.workers.value.values()].filter(worker => worker.state === "running");
+  const action = workers.length > 1 ? workers.length + " assigned here" : workers[0]?.activity?.action ||
+    (workers.length ? "Waiting for an agent" : snapshot.data?.actions[session.id] ?? "");
+  const transfers = new Map<string, string>();
   const messages = session.entries.value.flatMap((entry, i) => {
     if (entry.kind === "line" && entry.cls === "failure") return [failure(entry.text, lastRequest, i)];
     if (entry.kind === "reply") return [<Markdown key={i} text={entry.text.value} streaming={entry.streaming.value} />];
     const call = entry.kind === "tool" ? entry : entry.kind === "exchange" && entry.item.kind === "tool_call" ? entry.item : undefined;
+    if (call?.name === "coordinate" && call.arguments?.action === "send")
+      transfers.set(call.toolCallId, call.arguments.target);
     const group = call && assigned.get(call.toolCallId);
     if (group) return [<p key={i} class="cc-assigned">Started {group.map((worker: ListEntry) =>
       <button class="cc-report-link" key={worker.id} onClick={() => open(worker)}>{worker.title || worker.route?.name || "Job " + worker.brief?.job}</button>)}</p>];
     if (entry.kind !== "exchange") return [];
     const item = entry.item;
+    if (item.kind === "tool_result" && item.name === "coordinate" && !item.isError && /^(Instruction|Steering) sent\.$/.test(item.text)) {
+      const target = owners.get(transfers.get(item.toolCallId) ?? "");
+      if (target) return [<p key={i} class="cc-assigned">{item.text} <button class="cc-report-link" onClick={() => open(target)}>
+        {snapshot.projects.get(target.cwd ?? "") ?? target.title ?? "Session"} · {target.live?.status === "waiting" ? "Needs you" : target.live?.busy ? "Working" : target.live ? "Idle" : "Ended"}
+      </button></p>];
+    }
     if (item.kind === "user" && !item.by && !item.requestedBy) {
       lastRequest = item.image || item.images?.length ? "" : item.typed ?? item.text;
       return [<p key={i} class="cc-user">{item.typed ?? item.text}</p>];
@@ -113,21 +153,24 @@ function Conversation({ session, promptOwner = session, open, snapshot }: { snap
   return <>
     <div class="cc-thread" ref={log} role="region" aria-label="Conversation" tabIndex={0}
       onScroll={e => { const el = e.currentTarget; follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40; }}>
-      {session.session.autoFrom && <EarlierMessages from={session.session.autoFrom} />}
-      {messages.length ? messages : !session.session.autoFrom && <p>What would you like to work on?</p>}
-      {reviews.map(row => <div class="cc-decision" key={row.id} role="group" aria-label={"Changes from " + (row.title || row.route?.name || "worker")}>
-        <strong>{row.title || row.route?.name || "Worker"} · {row.changedFiles} {row.changedFiles === 1 ? "file" : "files"} to review</strong>
-        <button onClick={() => open(row, "accept")}>Accept…</button>
-        <button onClick={() => open(row)}>Look first</button>
-        <button onClick={() => open(row, "discard")}>Discard…</button>
-      </div>)}
-      {answered && <p class="cc-assigned" role="status">{answered}</p>}
-      {lookup && <LocalAnswer kind={lookup} snapshot={snapshot} open={open} dismiss={() => show(undefined)} />}
-      {lastReview && <p role="status">{lastReview} {verdict && verificationLine(verdict)?.words}</p>}
+      <div class="cc-messages">
+        {session.session.autoFrom && <EarlierMessages from={session.session.autoFrom} />}
+        {messages.length ? messages : !session.session.autoFrom && <p>What would you like to work on?</p>}
+        {reviews.map(row => <div class="cc-decision" key={row.id} role="group" aria-label={"Changes from " + (row.title || row.route?.name || "worker")}>
+          <strong>{row.title || row.route?.name || "Worker"} · {row.changedFiles} {row.changedFiles === 1 ? "file" : "files"} to review</strong>
+          <button onClick={() => open(row, "accept")}>Accept…</button>
+          <button onClick={() => open(row)}>Look first</button>
+          <button onClick={() => open(row, "discard")}>Discard…</button>
+        </div>)}
+        {answered && <p class="cc-assigned" role="status">{answered}</p>}
+        {lookup && <LocalAnswer kind={lookup} snapshot={snapshot} open={open} dismiss={() => show(undefined)} />}
+        {lastReview && <p role="status">{lastReview} {verdict && verificationLine(verdict)?.words}</p>}
+      </div>
     </div>
     {session.connectionNotice.value && <p role="alert">{session.connectionNotice.value}</p>}
     {session.problem.value && <p role="alert">{session.problem.value}</p>}
     <WorkerDecision session={session} promptOwner={promptOwner} onAnswer={setAnswered} />
+    {working && <Activity since={session.turnStartedAt} action={action} />}
     <Composer session={session} local={text => {
       const kind = statusQuestion(text);
       if (kind) return () => { follow.current = true; show(kind); };
@@ -188,7 +231,7 @@ export function CommandCenter() {
   const [focus, setFocus] = useState(() => localStorage.getItem(focusKey) === "1");
   const currentRoute = route.value.route;
   const started = currentRoute.view === "center" ? currentRoute.conversation : undefined;
-  const [project, setProject] = useState<string | undefined>();
+  const [selected, select] = useState(started ?? pinned);
   const [data, setData] = useState<Overview>();
   const [error, setError] = useState("");
   const [openError, setOpenError] = useState("");
@@ -212,24 +255,30 @@ export function CommandCenter() {
   }, [entries, known, retry, day]);
 
   const projects = useMemo(() => folderLabels([...new Set(entries.flatMap(e => !e.brief && e.cwd ? [e.cwd] : []))]), [entries]);
-  const created = entries.find(e => e.id === started)?.cwd;
-  const chosen = project ?? created ?? picked;
-  const folder = projects.has(chosen) ? chosen : projects.keys().next().value;
-  useEffect(() => { if (folder && (!started || created)) { picked = folder; setProject(folder); } }, [folder, created]);
   const tabs = openSessions.value;
-  const [selected, select] = useState(new Map<string, string>());
-  const selectedId = selected.get(folder ?? "") ?? started;
-  const current = entries.find(e => selectedId && e.autoFrom === selectedId && e.cwd === folder && e.live)
-    ?? entries.find(e => e.id === selectedId && e.cwd === folder && e.live)
-    ?? entries.find(e => !e.brief && e.cwd === folder && e.live && tabs.has(e.id))
-    ?? entries.find(e => !e.brief && e.cwd === folder && e.live);
+  const live = entries.filter(e => !e.brief && e.live);
+  const current = live.find(e => e.lead && e.autoFrom === selected)
+    ?? live.find(e => e.lead && e.id === selected)
+    ?? live.find(e => e.lead && tabs.has(e.id))
+    ?? live.find(e => e.lead)
+    // Standalone browser clients can still explicitly continue a normal session.
+    ?? (!tauri() ? live.find(e => tabs.has(e.id)) ?? live[0] : undefined);
+  const folder = current?.cwd;
   useEffect(() => {
-    if (folder && current && selected.get(folder) !== current.id) select(new Map(selected).set(folder, current.id));
-  }, [folder, current?.id]);
+    if (current?.lead) {
+      pinned = current.id;
+      select(current.id);
+    }
+  }, [current?.id, current?.lead]);
   const session = current && tabs.get(current.id);
-  // Keep the draft and conversation anchored while other sessions in this
-  // project ask for approval. Subscribe only to the next waiting owner.
-  const queue = listed.value.filter(e => e.cwd === folder && !e.brief && e.live?.status === "waiting")
+  useEffect(() => {
+    if (!tauri() || !current?.lead || session || !known) return;
+    let stale = false;
+    void openSession(current.id).catch(error => { if (!stale) setOpenError(messageOf(error)); });
+    return () => { stale = true; };
+  }, [current?.id, session, known]);
+  // The next question can belong to any project. Keep a single observer.
+  const queue = listed.value.filter(e => !e.brief && e.live?.status === "waiting")
     .sort((a,b) => (a.askedAt ?? "").localeCompare(b.askedAt ?? "") || a.id.localeCompare(b.id));
   const [prioritized, prioritize] = useState<string>();
   const first = queue.find(e => e.id === prioritized) ?? queue[0];
@@ -256,12 +305,8 @@ export function CommandCenter() {
     if (!entry.brief && entry.live?.status === "waiting" && entry.cwd) {
       const owner = owners.get(entry.decisionOwner ?? entry.id);
       if (owner?.live?.status === "waiting" && owner.cwd === entry.cwd) {
-        const conversation = entry.conversationId ?? entry.id;
         setDetail(undefined);
-        setProject(entry.cwd);
         prioritize(owner.id);
-        if (!tabs.has(conversation) && (folder !== entry.cwd || !session))
-          void openSession(conversation).catch(e => setOpenError(messageOf(e)));
         return;
       }
     }
@@ -272,16 +317,13 @@ export function CommandCenter() {
       return;
     }
     if (entry.brief) setDetail({ id: entry.id, intent, fromAll: detail?.id === undefined && !!detail });
-    else if (entry.live && entry.cwd) {
+    else if (entry.id === current?.id) {
       setDetail(undefined);
-      setProject(entry.cwd);
-      select(new Map(selected).set(entry.cwd, entry.id));
-      setOpenError("");
       void openSession(entry.id).catch(e => setOpenError(messageOf(e)));
-    } else openListed(entry);
+    } else setDetail({ id: entry.id, fromAll: !!detail && !detail.id });
   };
   const start = () => go({ view: "new", folder, center: true });
-  const attention = jobs.filter(j => ["waiting", "stuck", "stopped"].includes(j.state));
+  const attention = jobs.filter(j => j.state === "waiting" && j.entry.id !== first?.id);
   return <section class="cc" data-focus={focus} aria-label="Command center">
     <style>{css}</style>
     {detail && <CenterJob intent={detail.intent} position={!detail.id || detail.fromAll ? workPosition.current : undefined} remember={pos => { workPosition.current = pos; }} conversation={session?.id} top={currentRoute.view === "center" && currentRoute.job === detail.id ? currentRoute.jobTop : undefined} key={detail.id || "all"} all={entries} entry={listed.value.find(e => e.id === detail.id)}
@@ -289,10 +331,7 @@ export function CommandCenter() {
     {reportOpen && <AgentReport close={() => setReportOpen(false)} />}
     <header class="cc-top">
       <h2>Command center</h2>
-      {projects.size > 0 && <select aria-label="Conversation project" value={folder}
-        onChange={e => { setOpenError(""); setProject(e.currentTarget.value); }}>
-        {[...projects].map(([path, label]) => <option key={path} value={path}>{label}</option>)}
-      </select>}
+      {folder && current?.lead && <small class="cc-home" title={folder}>Home · {projects.get(folder) ?? folder}</small>}
       {session?.start?.lead && [...session.workers.value.values()].some(w => w.state === "running") &&
         <button onClick={() => void session.handOff(true)} title="Use fresh context and keep jobs running">Hand off now</button>}
       <button aria-pressed={voice.enabled} disabled={!voice.available && !voice.enabled}
@@ -302,7 +341,7 @@ export function CommandCenter() {
     </header>
     <div class="cc-layout">
       {!focus && <aside class="cc-agents" aria-label="Agents">
-        <h3>Agents · {jobs.length} <button class="cc-report-link" onClick={() => { workPosition.current = undefined; setDetail({}); }}>All work</button></h3>
+        <h3>Activity <button class="cc-report-link" onClick={() => { workPosition.current = undefined; setDetail({}); }}>All work</button></h3>
         <div class="cc-jobs">
           {!jobs.length && !notice && <p>No jobs today</p>}
           {jobs.map(({ entry, title, state, step, project }) =>
@@ -319,21 +358,24 @@ export function CommandCenter() {
       </aside>}
       <div class="cc-middle">
         <div class="cc-core" data-state={core}>
-          <CenterCore count={jobs.length} state={core} lit={jobs.findIndex(j => j.entry.id === highlight)} covered={reportOpen || !!detail || !!(promptOwner ?? session)?.dialogs.value.length} />
+          <CenterCore count={notice ? 0 : summary.orbit.length} sessions={summary.sessions} state={core} lit={summary.orbit.indexOf(highlight)} covered={reportOpen || !!detail || !!(promptOwner ?? session)?.dialogs.value.length} />
           <strong>Quartermaster</strong>
-          <span role="status">{notice || summary.sentence}</span>
+          <span role="status">{notice || summary.sentence}
+            {!notice && summary.sessions > 0 && <em class="cc-sessions"> · {summary.sessions} {summary.sessions === 1 ? "session" : "sessions"}</em>}
+            {!notice && summary.agents > 0 && <em class="cc-workers"> · {summary.agents} {summary.agents === 1 ? "subagent" : "subagents"}</em>}
+          </span>
           {voice.speech && <small>{voice.speech}</small>}
         </div>
         {openError && <p role="alert">{openError}</p>}
         {error && <p role="alert">{error} <button onClick={() => setRetry(n => n + 1)}>Retry</button></p>}
         {attention.length > 0 && <div class="cc-attention">{attention.map(j =>
-          <button key={j.entry.id} onClick={() => open(j.entry)}>{states[j.state][1]} · {j.title}</button>)}</div>}
+          <button key={j.entry.id} title={j.title} onClick={() => open(j.entry)}>{states[j.state][1]} · {j.title}</button>)}</div>}
         {known && session?.running ? <Conversation key={session.id} snapshot={{ jobs, data, projects, notice }} session={session} promptOwner={promptOwner} open={open} /> :
           known && <div class="cc-begin">
             {promptOwner && <WorkerDecision session={promptOwner} promptOwner={promptOwner} />}
-          {current ? <button onClick={() => { setOpenError(""); void openSession(current.id).catch(e => setOpenError(messageOf(e))); }}>Continue conversation</button>
-              : <button onClick={start}>Start conversation</button>}
-            <p>{current?.title || (folder ? projects.get(folder) : "Choose a project to get started")}</p>
+            {!current?.lead && <button onClick={start}>Start conversation</button>}
+            {current && (!tauri() || openError) && <button onClick={() => { setOpenError(""); void openSession(current.id).catch(e => setOpenError(messageOf(e))); }}>Continue conversation</button>}
+            <p>{current?.lead ? (tauri() ? "Opening Quartermaster…" : current.title || "Quartermaster") : "One conversation for all your projects. Choose a home folder for new work."}</p>
           </div>}
       </div>
       {!focus && <aside class="cc-side" aria-label="Project activity">

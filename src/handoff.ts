@@ -309,6 +309,7 @@ export type StartFromHandoff = {
   liveLead?: SessionOptions["liveLead"];
   /** Hears the new session's events, as `SessionOptions.onEvent`. */
   onEvent: RunnerEventListener;
+  coordinate?: SessionOptions["coordinate"];
   onWorker?: SessionOptions["onWorker"];
   readAnswer?: import("./session-phase.ts").ReadAnswer;
   /** Runs a turn an extension starts, as `SessionOptions.startTurn`. */
@@ -373,6 +374,7 @@ export async function startFromHandoff(
       extensions,
       permissionLevel: options.permissionLevel ?? handoff.permissionLevel,
       onEvent: options.onEvent,
+      coordinate: options.coordinate,
       ...(options.onWorker ? { onWorker: options.onWorker } : {}),
       ...(options.readAnswer ? { readAnswer: options.readAnswer } : {}),
       ...(options.startTurn ? { startTurn: options.startTurn } : {}),
