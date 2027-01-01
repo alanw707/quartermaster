@@ -34,7 +34,9 @@
 .cc-job b {margin-right:4px}
 .cc-middle {display:flex;flex-direction:column;align-items:stretch;overflow:auto;gap:14px;padding:clamp(12px,2vw,32px);background:radial-gradient(ellipse at 50% 10%,#0b2944,transparent 62%)}
 .cc-core {display:grid;justify-items:center;text-align:center;gap:6px;flex:none}
-.cc-core i {display:block;width:clamp(46px,9vh,96px);aspect-ratio:1;border-radius:50%;border:2px solid var(--tone);background:radial-gradient(circle at 50% 120%,#236492,transparent 70%)}
+.cc-core canvas {display:block;width:clamp(68px,13vh,144px);height:auto;aspect-ratio:1}
+.cc-core canvas:not([data-ready]) {border-radius:50%;border:2px solid var(--tone);background:radial-gradient(circle at 50% 120%,#236492,transparent 70%)}
+.cc .cc-top button:disabled {color:var(--quiet);cursor:default}
 .cc-core strong {font-size:clamp(1.3rem,2.4vw,2rem);letter-spacing:-.035em}
 .cc-core span {color:var(--tone);font-variant-numeric:tabular-nums}
 .cc-begin {margin:auto;text-align:center;overflow-wrap:anywhere}
@@ -68,16 +70,14 @@
   .cc-middle {flex:1 0 max(420px,68vh)}
   .cc-layout .cc-side {flex:none;border:0}
   .cc-side .cc-feed {flex:auto;max-height:240px}
-  .cc-core i {width:42px}
+  .cc-core canvas {width:56px}
 }
 @container center (max-width:580px) {
   .cc .cc-top {flex-wrap:wrap;gap:6px}
   .cc .cc-top h2 {width:100%}
   .cc .cc-top :is(button,select) {padding-inline:8px;font-size:.9rem}
-  .cc .cc-top select {flex:1;min-width:0;max-width:none}
+  .cc .cc-top select {flex:1 0 100%;min-width:0;max-width:none}
 }
 @media (prefers-reduced-motion:no-preference) {
-  .cc-core i {transition:border-color .3s ease-out}
-  .cc-core[data-state=working] i,.cc-core[data-state=thinking] i {animation:cc-breathe 2.8s ease-in-out infinite alternate}
-  @keyframes cc-breathe {to {transform:scale(.93);opacity:.76}}
+  .cc-core canvas:not([data-ready]) {transition:border-color .3s ease-out}
 }

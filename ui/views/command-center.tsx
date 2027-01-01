@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api } from "../api.ts";
 import { count, money, messageOf } from "../format.ts";
+import { CenterCore } from "../components/center-core.tsx";
+import { useCenterVoice } from "../state/center-voice.ts";
 import { Composer } from "../components/composer.tsx";
 import { Markdown } from "../components/markdown.tsx";
 import { commandCenter, states, type Overview } from "../state/command-center.ts";
@@ -130,6 +132,9 @@ export function CommandCenter() {
   const summary = useMemo(() => commandCenter(entries, day, data ?? empty, thinking, typing), [entries, day, data, thinking, typing]);
   const { jobs, models, feed } = summary;
   const notice = offline ? "Connection lost. Reconnecting…" : error ? "Could not refresh activity" : !known || !data ? "Loading activity…" : "";
+  const voice = useCenterVoice(jobs, !notice);
+  const [highlight, setHighlight] = useState("");
+  const core = notice ? "idle" : voice.speech && !thinking ? "listening" : summary.core;
   const open = (entry: ListEntry) => openListed(entry);
   const start = () => go({ view: "new", folder, center: true });
   const attention = jobs.filter(j => ["waiting", "stuck", "stopped"].includes(j.state));
@@ -142,6 +147,8 @@ export function CommandCenter() {
         onChange={e => { setOpenError(""); setProject(e.currentTarget.value); }}>
         {[...projects].map(([path, label]) => <option key={path} value={path}>{label}</option>)}
       </select>}
+      <button aria-pressed={voice.enabled} disabled={!voice.available && !voice.enabled}
+        title={voice.available ? "Speak short updates on this device" : "No local English voice available"} onClick={voice.toggle}>Voice</button>
       <button aria-pressed={focus} onClick={() => { localStorage.setItem(focusKey, focus ? "0" : "1"); setFocus(!focus); }}>Focus</button>
       <button onClick={() => go({ view: "sessions" })}>Sessions</button>
     </header>
@@ -151,7 +158,9 @@ export function CommandCenter() {
         <div class="cc-jobs">
           {!jobs.length && !notice && <p>No jobs today</p>}
           {jobs.map(({ entry, title, state, step, project }) =>
-            <button key={entry.id} class="cc-job" data-state={state} onClick={() => open(entry)}>
+            <button key={entry.id} class="cc-job" data-state={state}
+              onPointerEnter={() => setHighlight(entry.id)} onPointerLeave={() => setHighlight("")}
+              onFocus={() => setHighlight(entry.id)} onBlur={() => setHighlight("")} onClick={() => open(entry)}>
               <span><b aria-hidden="true">{states[state][0]}</b> {states[state][1]}</span>
               <strong>{title}</strong>
               <small>{state === "working" && entry.brief && (workerSteps.value.get(entry.id) ||
@@ -161,10 +170,11 @@ export function CommandCenter() {
         </div>
       </aside>}
       <div class="cc-middle">
-        <div class="cc-core" data-state={notice ? "idle" : summary.core}>
-          <i aria-hidden="true" />
+        <div class="cc-core" data-state={core}>
+          <CenterCore count={jobs.length} state={core} lit={jobs.findIndex(j => j.entry.id === highlight)} covered={reportOpen} />
           <strong>Quartermaster</strong>
           <span role="status">{notice || summary.sentence}</span>
+          {voice.speech && <small>{voice.speech}</small>}
         </div>
         {openError && <p role="alert">{openError}</p>}
         {error && <p role="alert">{error} <button onClick={() => setRetry(n => n + 1)}>Retry</button></p>}
