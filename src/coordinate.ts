@@ -3,6 +3,7 @@ import type { UndescribedTool } from "./tools/index.ts";
 
 const parameters = Type.Object({
   action: Type.Union([Type.Literal("list"), Type.Literal("send"), Type.Literal("report")]),
+  steer: Type.Optional(Type.Boolean()),
   target: Type.Optional(Type.String()),
   message: Type.Optional(Type.String({ maxLength: 4000 })),
 });

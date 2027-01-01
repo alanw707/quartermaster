@@ -265,7 +265,14 @@ function relayHooks() {
 }
 
 /** A runner session made for a live session, its settings, and its first turn when it starts with one running. */
-type Made = { session: Session; provider: ProviderName; model: string; cwd: string; permissionLevel: PermissionLevel; firstTurn?: Promise<unknown>; boundedGoal?: Progress };
+function completedReply(event?: SessionEvent): string {
+  const message = event?.message as { content?: {type:string; text?:string}[]; stopReason?:string } | undefined;
+  if (event?.type !== "assistant_message" || message?.stopReason !== "stop" || !Array.isArray(message.content)) return "";
+  const text = message.content.filter(p => p.type === "text").map(p => p.text).join("\n");
+  return text.length <= 4000 ? text : text.slice(0, 3000) + "\n[Middle omitted from report]\n" + text.slice(-1000);
+}
+
+type Made = { lastReply?: string; session: Session; provider: ProviderName; model: string; cwd: string; permissionLevel: PermissionLevel; firstTurn?: Promise<unknown>; boundedGoal?: Progress };
 
 export class LiveSession {
   /**
@@ -456,6 +463,7 @@ export class LiveSession {
       onWorker: (worker) => this.owner.workerStarted?.(this.id, worker),
     });
     this.session = made.session;
+    this.latestReport = made.lastReply ?? "";
     this.cwd = made.cwd;
     this.permissionLevel = made.permissionLevel;
     this.id = this.session.record.sessionId;
@@ -469,11 +477,7 @@ export class LiveSession {
     // A `delegate` call's result recorded supersedes its workers' progress (combined-api reads the record from then on).
     this.session.record.watch((event) => {
       if (event.type === "user_message") this.latestReport = "";
-      if (event.type === "assistant_message") {
-        const message = event.message as { content?: {type: string; text?: string}[]; stopReason?: string };
-        this.latestReport = message?.stopReason === "stop" && Array.isArray(message.content)
-          ? message.content.filter(p => p.type === "text").map(p => p.text).join("\n").slice(0, 4000) : "";
-      }
+      if (event.type === "assistant_message") this.latestReport = completedReply(event);
       if (event.type !== "tool_result" && event.type !== "desktop_workers") return;
       const message = event.message as { toolName?: string; toolCallId?: string; details?: { pending?: unknown; groupSize?: number; workers?: { job: number }[] } } | undefined;
       if (message?.toolName === "delegate" && !message.details?.pending && message.toolCallId) {
@@ -508,13 +512,18 @@ export class LiveSession {
 
   get lead() { return this.session.bot?.name === "quartermaster"; }
   private latestReport = "";
+  private static nextNumber = 1;
+  private readonly number = LiveSession.nextNumber++;
+  private get transferLabel() {
+    return this.cwd + " · Session " + this.number + " · " + this.model + " · " + this.permissionLevel;
+  }
 
   /** A transfer always needs its own decision, including in automatic mode. */
-  private coordinate: Coordinate = async ({ action, target, message }, signal) => {
-    const peers = () => (this.owner.list?.() ?? []).filter(peer => peer !== this && !peer.ended && !peer.transferred);
+  private coordinate: Coordinate = async ({ action, target, message, steer }, signal) => {
+    const peers = () => (this.owner.list?.() ?? []).filter(peer => peer !== this && !peer.lead && !peer.ended && !peer.transferred && !peer.transferring);
     if (!this.lead || this.ended || this.transferred || signal?.aborted) return "Unavailable.";
     if (action === "list") return JSON.stringify(peers().map(peer => ({
-      target: peer.id, project: basename(peer.cwd), model: peer.model, status: waitingFor(peer.phase) ? "waiting" : peer.busy ? "busy" : "idle",
+      target: peer.id, session: peer.number, project: basename(peer.cwd), model: peer.model, status: waitingFor(peer.phase) ? "waiting" : peer.busy ? "busy" : "idle",
     })));
     const peer = peers().find(other => other.id === target);
     if (!peer) return "That session is no longer available. List active sessions again.";
@@ -523,10 +532,11 @@ export class LiveSession {
     const text = sending ? message!.trim() : peer.latestReport;
     if (!text) return "No completed reply available yet.";
     const dialogs = this.extensions.dialogs;
-    const steering = peer.busy;
-    const title = sending ? (steering ? "Steer " : "Send to ") + basename(peer.cwd) + "?" : "Share this reply with Quartermaster?";
-    const name = peer.cwd + " · " + peer.model + " · " + peer.permissionLevel;
-    const decision = dialogs.ui("Quartermaster").confirm(title, name + "\n\n" + text);
+    const busy = peer.busy;
+    const steering = busy && steer === true;
+    const title = sending ? (steering ? "Steer " : busy ? "Queue for " : "Send to ") + basename(peer.cwd) + "?" : "Share this reply with Quartermaster?";
+    const name = peer.transferLabel;
+    const decision = dialogs.confirmTransfer(title, name + "\n\n" + text);
     const pending = dialogs.pending.at(-1);
     const cancel = () => {
       if (pending && dialogs.pending.some(d => d.dialogId === pending.dialogId)) dialogs.answer(pending.dialogId, undefined);
@@ -534,13 +544,13 @@ export class LiveSession {
     signal?.addEventListener("abort", cancel, { once: true });
     try {
       if (!await decision || signal?.aborted || this.ended || this.transferred) return "Transfer cancelled.";
-      if (!peers().includes(peer) || name !== peer.cwd + " · " + peer.model + " · " + peer.permissionLevel)
+      if (!peers().includes(peer) || name !== peer.transferLabel)
         return "The destination changed. Ask again.";
       if (!sending) return JSON.stringify({ report: text });
-      if (steering !== peer.busy) return "The session changed state. Ask again.";
-      if (steering) peer.enqueue(text, "steer", true);
+      if (busy !== peer.busy) return "The session changed state. Ask again.";
+      if (busy) peer.enqueue(text, steering ? "steer" : "followUp", steering);
       else peer.send(text);
-      return steering ? "Steering sent." : "Instruction sent.";
+      return steering ? "Steering sent." : busy ? "Instruction queued." : "Instruction sent.";
     } finally {
       signal?.removeEventListener("abort", cancel);
     }
@@ -1357,13 +1367,15 @@ export class LiveSessions {
   async continueSession(id: string): Promise<LiveSession> {
     // As for a start from a Handoff, the core makes the runner session, so its events reach the live session through a relay.
     const relay = relayHooks();
+    let lastReply = "";
     const session = await continueSession(id, {
+      onHistory: events => { lastReply = completedReply(events.findLast(e => e.type === "assistant_message" || e.type === "user_message")); },
       ...relay.hooks,
       isRunning: (sessionId) => this.sessions.has(sessionId),
     });
     const live = new LiveSession((hooks) => {
       relay.attach(hooks);
-      return { session, ...session.runsOn };
+      return { session, lastReply, ...session.runsOn };
     }, this);
     relay.release();
     return this.register(live);

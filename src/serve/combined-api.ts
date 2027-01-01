@@ -6,6 +6,8 @@ import { existsSync } from "node:fs";
 import { revisionOf, withWorkerClaim, WorkerBusy } from "../workers/review.ts";
 import { sessionStore } from "../checkpoints/session-store.ts";
 import type { RestoredFile } from "../checkpoints/restore.ts";
+import { verdict, outcomeWords } from "../checks/verdict.ts";
+import { workerOutcome } from "../workers/list-facts.ts";
 import { verdictView, type VerdictView } from "../checks/view.ts";
 import { appendAllToIdleRecord, RecordBusy, type NewEvent, type SessionEvent } from "../record.ts";
 import { textOf } from "../message-text.ts";
@@ -194,7 +196,8 @@ export async function combinedView(events: readonly SessionEvent[], toolCallId: 
       provider: w.provider,
       model: w.model,
       access: w.access ?? (w.worktree ? "write" : "read"),
-      state: stateOf(w),
+      state: !w.cancelled && workerOutcome(recorded, workerEvents.findLast(e => e.type === "session_end")?.reason) === "stopped"
+        ? "stopped" : stateOf(w),
       ...(brief ? { brief } : {}),
       ...(report ? { report, summary: typeof summary?.outcome === "string" &&
         (summary.unchecked === undefined || typeof summary.unchecked === "string")
@@ -271,7 +274,7 @@ export type LiveEvidence = Awaited<ReturnType<typeof liveEvidence>>;
 async function liveEvidence(worker: import("../workers/running.ts").RunningWorker) {
   const { activity, worktree } = worker;
   const { events } = await openRecord(worker.workerId, undefined, "history");
-  const checks = verdictView(events).checks.map(({ name, outcomeWords, outcome }) => ({ name, outcomeWords, outcome }));
+  const checks = verdict(events).checks.map(({ name, reused, outcome }) => ({ name, outcomeWords: reused ? "previous pass reused" : outcomeWords(outcome), outcome }));
   const changes = worktree ? await liveChanges(worktree.path, worktree.startHead) : undefined;
   return { brief: activity?.brief, steps: activity?.steps, tokens: activity?.tokens, started: activity?.started, checks, changes };
 }

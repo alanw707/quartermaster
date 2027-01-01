@@ -227,6 +227,8 @@ export class LiveSession {
     body: SessionDetail,
   ) {
     this.facts = signal(body.session);
+    // The HTTP snapshot can render before stream_opened. Route input correctly in that gap.
+    this.busy.value = !!body.session.live?.busy || body.pendingHandoff?.state === "drafting";
     this.start = body.start;
     this.refreshing.value = body.pendingHandoff?.state === "drafting" && !!body.pendingHandoff.automatic;
     const visible = visibleExchange(body.exchange, !!body.session.autoFrom, this.refreshing.peek());

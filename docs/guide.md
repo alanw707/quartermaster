@@ -4,7 +4,9 @@
 
 ## Command center
 
-Open **App menu → Command center** to see work across projects. Choose a project, then continue its conversation or start a new one. Select **Quartermaster** for a lead that answers questions and assigns work to specialists. An existing ordinary session keeps its original tools.
+The desktop opens in **Command center**. Start a conversation and choose a home folder. Quartermaster can assign work to specialists and ask permission to contact your other sessions. Use **Focus** to hide the work panel and **Sessions** to return to individual conversations.
+
+Open **Workspace** to preview files or inspect changes by job. Links in chat open beside the conversation. Standalone HTML previews are static. For interactive prototypes, enter the local server address in Preview.
 
 ![Command center showing two example projects and six workers](images/command-center.png)
 

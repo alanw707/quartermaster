@@ -248,7 +248,7 @@ test("one desktop lead directs another project with consent and keeps the same d
     await page.goto(core.open);
     await page.locator(".cc-home").waitFor();
     const field = page.locator(".cc #field-message");
-    const call = (id: string, input: Record<string,string>) => ({ chunks: [], toolUse: { id, name: "coordinate", input } });
+    const call = (id: string, input: Record<string,string | boolean>) => ({ chunks: [], toolUse: { id, name: "coordinate", input } });
     const send = { action: "send", target: other.id, message: "Check the build" };
     fake.script(call("listing", {action: "list"}), call("refusal", send), { chunks: ["Left it alone."] });
     await field.fill("Check with the second project");
@@ -274,10 +274,25 @@ test("one desktop lead directs another project with consent and keeps the same d
     await decision.getByText("Share this reply with Quartermaster?").waitFor();
     await decision.getByRole("button", { name: "Yes" }).click();
     await page.locator(".cc-thread").getByText("Report received.").waitFor();
+    const marker = "Private reply withheld from the lead";
+    fake.script({chunks:[marker]});
+    await post("/api/sessions/" + other.id + "/messages", {text:"Review privately"});
+    await eventually("peer completed", async () => {
+      const peer = await core!.json("/api/sessions/" + other.id);
+      return !peer.session.live.busy && JSON.stringify(peer.exchange).includes(marker);
+    });
+    fake.script(call("declined", {action:"report", target:other.id}), {chunks:["Not shared."]});
+    await field.fill("Ask to read the private review");
+    await field.press("Enter");
+    await decision.getByText(marker, {exact:false}).waitFor();
+    await decision.getByRole("button", {name:"No", exact:true}).click();
+    await page.locator(".cc-thread").getByText("Not shared.", {exact:true}).waitFor();
+    expect(await Bun.file((await import("node:path")).join(box.home, "sessions", lead.id + ".jsonl")).text()).not.toContain(marker);
+    expect(JSON.stringify(fake.requests.at(-1))).not.toContain(marker);
     fake.script({chunks:["Holding"], holdLast:true});
     await post("/api/sessions/" + other.id + "/messages", {text:"Holding the build"});
-    await eventually("other provider request", () => fake.requests.length === 9);
-    fake.script(call("steer", { ...send, message: "Prioritize lint" }),
+    await eventually("other provider request", () => fake.requests.length === 12);
+    fake.script(call("steer", { ...send, steer:true, message: "Prioritize lint" }),
       {match:"Holding the build", chunks:["Redirected."]}, {chunks:["Steered."]});
     await field.fill("Redirect the other project");
     await field.press("Enter");

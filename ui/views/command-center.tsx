@@ -143,7 +143,7 @@ function Conversation({ session, promptOwner = session, open, snapshot, preview,
       <button class="cc-report-link" key={worker.id} onClick={() => open(worker)}>{worker.title || worker.route?.name || "Job " + worker.brief?.job}</button>)}</p>];
     if (entry.kind !== "exchange") return [];
     const item = entry.item;
-    if (item.kind === "tool_result" && item.name === "coordinate" && !item.isError && /^(Instruction|Steering) sent\.$/.test(item.text)) {
+    if (item.kind === "tool_result" && item.name === "coordinate" && !item.isError && /^(Instruction|Steering) (sent|queued)\.$/.test(item.text)) {
       const target = owners.get(transfers.get(item.toolCallId) ?? "");
       if (target) return [<p key={i} class="cc-assigned">{item.text} <button class="cc-report-link" onClick={() => open(target)}>
         {snapshot.projects.get(target.cwd ?? "") ?? target.title ?? "Session"} · {target.live?.status === "waiting" ? "Needs you" : target.live?.busy ? "Working" : target.live ? "Idle" : "Ended"}
@@ -168,7 +168,7 @@ function Conversation({ session, promptOwner = session, open, snapshot, preview,
         {session.session.autoFrom && <EarlierMessages from={session.session.autoFrom} />}
         {messages.length ? messages : !session.session.autoFrom && <p>What would you like to work on?</p>}
         {reviews.map(row => <div class="cc-decision" key={row.id} role="group" aria-label={"Changes from " + (row.title || row.route?.name || "worker")}>
-          <strong>{row.title || row.route?.name || "Worker"} · {row.changedFiles} {row.changedFiles === 1 ? "file" : "files"} to review</strong>
+          <strong>{row.title || row.route?.name || "Worker"} · {snapshot.data?.stopped.includes(row.id) ? "Stopped · " : row.failed ? "Failed · " : ""} {row.changedFiles} {row.changedFiles === 1 ? "file" : "files"} to review</strong>
           <button onClick={() => open(row, "accept")}>Accept…</button>
           <button onClick={() => review(row.id)}>View changes</button>
           <button onClick={() => open(row)}>Job details</button>
@@ -330,7 +330,8 @@ export function CommandCenter() {
   const typing = useMemo(() => computed(() => !!session?.draft.value), [session]).value;
   const summary = useMemo(() => commandCenter(entries, day, data ?? empty, thinking, typing), [entries, day, data, thinking, typing]);
   const { jobs, models, feed } = summary;
-  const currentJobs = jobs.filter(job => ["waiting", "working", "stuck"].includes(job.state));
+  const owners = useMemo(() => new Map(records.map(row => [row.id, row])), [records]);
+  const currentJobs = jobs.filter(job => ["waiting", "working", "stuck"].includes(job.state) || needsReview(job.entry, owners));
   const earlier = currentJobs.length ? jobs.length - currentJobs.length : 0;
   const shownJobs = earlier && !showEarlier ? currentJobs : jobs;
   const sharedProject = shownJobs.length > 1 && shownJobs.every(job => job.project === shownJobs[0]?.project)
@@ -339,7 +340,7 @@ export function CommandCenter() {
   const voice = useCenterVoice(jobs, !notice);
   const [highlight, setHighlight] = useState("");
   const core = notice ? "idle" : voice.speech && !thinking ? "listening" : summary.core;
-  const owners = useMemo(() => new Map(records.map(row => [row.id, row])), [records]);
+
   const workPosition = useRef(currentRoute.view === "center" ? currentRoute.workPosition : undefined);
   const [detail, setDetail] = useState<{ id?: string; fromAll?: boolean; intent?: "accept" | "discard" } | undefined>(() =>
     currentRoute.view === "center" && currentRoute.job ? { id: currentRoute.job, fromAll: !!currentRoute.workPosition } : undefined);
