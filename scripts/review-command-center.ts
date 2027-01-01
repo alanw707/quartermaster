@@ -62,6 +62,9 @@ try {
   }
 
   await page.getByRole("region", { name: "Command center" }).waitFor();
+  const activity = page.getByRole("button", { name: "Activity", exact: true });
+  assert.equal(await activity.getAttribute("aria-expanded"), "false");
+  await activity.click();
   await page.locator(".cc-job").nth(11).waitFor();
   await page.locator(".cc-job").filter({ hasText: "Task 11 " }).first().press("Enter");
   await page.locator(".cc-thread").getByText("Fixture message 499", { exact: false }).waitFor();
@@ -71,6 +74,7 @@ try {
   assert.equal(await page.locator(".cc-top select").count(), 0);
   assert.match(await page.locator(".cc-home").innerText(), /Service 3/);
   assert.equal(await page.locator(".cc-job small").filter({hasText: /Service [012]/}).count(), 9);
+  await activity.click();
   const client = await page.context().newCDPSession(page);
   for (const [width, zoom] of [[1440, 1], [1440, 2], [320, 1]] as const) {
     await client.send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: false });
@@ -87,8 +91,7 @@ try {
     assert.deepEqual(outer, [0, 0], "Only the conversation and activity panes should scroll");
     assert.ok(dimensions[1]! <= width / zoom);
     assert.equal(dimensions[0], dimensions[1], "Command center overflows horizontally at " + width + " / " + zoom);
-    // The canvas sits above both labels. Bound contrast against both stops
-    // of the underlying gradient even if the glow moves beneath the text.
+    // Measure both themes against the actual conversation surface.
     const minimum = await page.locator(".cc-core").evaluate(el => {
       const w = globalThis as any;
       const style = (node: unknown) => w.getComputedStyle(node);
@@ -97,24 +100,33 @@ try {
         const [r,g,b] = channels.map(x => x <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4);
         return .2126 * r! + .7152 * g! + .0722 * b!;
       };
-      const glow = style(el.parentElement).backgroundImage.match(/rgb\([^)]+\)/g) as string[];
-      const brightest = Math.max(luminance(style(el.closest(".cc")).backgroundColor), ...glow.map(luminance));
+      const root = w.document.documentElement;
+      const saved = root.getAttribute("data-mode");
       const state = el.dataset.state;
       const globe = el.querySelector("canvas")!.getBoundingClientRect();
       const width = Math.round(parseFloat(style(el.querySelector("canvas")).width));
-      if (width > 80 || width < 58) throw Error("Unexpected globe width " + width);
+      if (width > 104 || width < 58) throw Error("Unexpected globe width " + width);
+      const column = el.parentElement!;
+      const bounds = column.getBoundingClientRect();
+      const center = bounds.left + (bounds.width * column.clientWidth / column.offsetWidth) / 2;
+      if (Math.abs(globe.left + globe.width/2 - center) > 2) throw Error("Globe is off center");
       let min = Infinity;
       try {
-        for (const mode of ["idle","listening","thinking","waiting","stuck","working","done"]) {
+        for (const theme of ["dark","light"]) {
+          root.setAttribute("data-mode", theme);
+          const bg = luminance(style(el.closest(".cc")).backgroundColor);
+          for (const mode of ["idle","listening","thinking","waiting","stuck","working","done"]) {
           el.dataset.state = mode;
           for (const selector of ["strong", "span"]) {
             const label = el.querySelector(selector)!;
             const rect = label.getBoundingClientRect();
-            if (rect.left < globe.right && rect.top < globe.bottom) throw Error("Core overlaps " + selector);
-            min = Math.min(min, (luminance(style(label).color) + .05) / (brightest + .05));
+            if (rect.top < globe.bottom - 0.5) throw Error("Core overlaps " + selector);
+            const fg = luminance(style(label).color);
+            min = Math.min(min, (Math.max(bg,fg) + .05) / (Math.min(bg,fg) + .05));
           }
         }
-      } finally { el.dataset.state = state; }
+        }
+      } finally { el.dataset.state = state; if (saved) root.setAttribute("data-mode", saved); else root.removeAttribute("data-mode"); }
       return min;
     });
     assert.ok(minimum >= 4.5, "Insufficient contrast for the core labels");
@@ -126,11 +138,10 @@ try {
   await page.locator(".cc").evaluate(el => { el.style.maxWidth = ""; });
   await client.send("Emulation.clearDeviceMetricsOverride");
   await client.detach();
-  const focus = page.getByRole("button", { name: "Focus", exact: true });
-  await focus.press("Space");
-  await page.locator(".cc-agents").waitFor({ state: "hidden" });
-  await focus.press("Space");
+  await activity.press("Space");
   await page.locator(".cc-agents").waitFor();
+  await activity.press("Space");
+  await page.locator(".cc-agents").waitFor({ state: "hidden" });
   assert.deepEqual(errors, []);
   assert.equal(fake.requests.length, 12);
   if (process.argv.includes("--manual")) {

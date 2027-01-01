@@ -66,7 +66,7 @@ test("Command center keeps the draft and earlier conversation during a live hand
       return { outer: outer.scrollTop, extra: outer.scrollHeight - outer.clientHeight, inner: thread.scrollHeight > thread.clientHeight };
     });
     expect(overflow).toEqual({outer: 0, extra: 0, inner: true});
-    await field.press("Enter");
+    await field.press("Control+Enter");
     await page.locator(".cc-thread").getByText("I can respond now.").waitFor();
     const thread = page.locator(".cc-thread");
     await thread.evaluate(el => { el.scrollTop = 0; });
@@ -90,7 +90,7 @@ test("Command center keeps the draft and earlier conversation during a live hand
   }
 }, 30000);
 
-test("Command center follows real sessions, preserves drafts and Focus, and watches without inference", async () => {
+test("Command center follows real sessions, preserves drafts and panel visibility, and watches without inference", async () => {
   const browser = await chromium.launch({ channel: "msedge" });
   const box = sandbox();
   const fake = startFakeProvider();
@@ -116,10 +116,18 @@ test("Command center follows real sessions, preserves drafts and Focus, and watc
     await page.getByRole("button", { name: "Continue conversation" }).click();
     const field = page.locator(".cc #field-message");
     await field.fill("Check the build");
+    const settings = page.getByRole("button", { name: /Model settings.*sonnet/i });
+    await settings.waitFor();
+    expect(await page.locator(".cc .composer-box").evaluate(el => el.clientHeight)).toBeLessThan(72);
+    await settings.click();
+    await page.locator(".cc .model-button").waitFor();
+    await settings.click();
+    expect(await page.locator(".cc .model-button").count()).toBe(0);
+    expect(await field.inputValue()).toBe("Check the build");
     expect(fake.requests.length).toBe(0);
     await field.press("Enter");
     await page.locator(".cc-thread").getByText("Build checked.").waitFor();
-    await page.locator(".cc-total", { hasText: "120" }).waitFor();
+    await page.locator('.cc-usage[title^="120 tokens"]').waitFor();
     await field.fill("How many tokens did I use today?");
     await field.press("Enter");
     const answer = page.getByRole("region", { name: "Local answer" });
@@ -132,23 +140,29 @@ test("Command center follows real sessions, preserves drafts and Focus, and watc
       await field.waitFor();
       expect(await page.locator(".cc").evaluate(e => e.scrollWidth <= e.clientWidth)).toBe(true);
     }
-    const focus = page.getByRole("button", { name: "Focus", exact: true });
-    await focus.press("Space");
+    const activity = page.getByRole("button", { name: "Activity", exact: true });
+    expect(await activity.getAttribute("aria-expanded")).toBe("false");
+    await activity.press("Space");
+    await page.locator(".cc-agents").waitFor();
+    expect(await page.locator(".cc-feed").count()).toBe(0);
+    await activity.press("Space");
     await page.locator(".cc-agents").waitFor({ state: "hidden" });
     await page.locator(".cc-top").getByText("Sessions").click();
     await center();
     await field.waitFor();
     expect(await field.inputValue()).toBe("Keep my draft");
-    expect(await focus.getAttribute("aria-pressed")).toBe("true");
+    expect(await activity.getAttribute("aria-expanded")).toBe("false");
     expect(fake.requests.length).toBe(1);
     // The desktop reopens with its launch URL. The page removes the token on first load.
     await page.goto("about:blank");
     await page.goto(core.open);
     await center();
-    expect(await focus.getAttribute("aria-pressed")).toBe("true");
-    expect(await page.locator(".cc-total").count()).toBe(0);
-    await focus.click();
-    await page.locator(".cc-total", { hasText: "120" }).waitFor();
+    expect(await activity.getAttribute("aria-expanded")).toBe("false");
+    expect(await page.locator(".cc-agents").count()).toBe(0);
+    await activity.click();
+    await page.getByRole("button", {name:"Timeline"}).click();
+    expect(await page.locator(".cc-jobs").count()).toBe(0);
+    await page.locator('.cc-usage[title^="120 tokens"]').waitFor();
     await page.locator(".cc-feed").getByText("Done", { exact: true }).waitFor();
     expect(fake.requests.length).toBe(1);
     const command = "Write-Output 'Show the actual command in full'";

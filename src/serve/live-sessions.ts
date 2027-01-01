@@ -1099,6 +1099,14 @@ export class LiveSession {
     return queued;
   }
 
+  steerQueued(id: string): boolean {
+    if (this.transferring || this.transferred || this.ended) return false;
+    if (this.carrying.open) return this.carrying.promote(id);
+    if (!this.session.queue.promote(id)) return false;
+    this.session.steerNow();
+    return true;
+  }
+
   /** Change a queued message's text; false when none waits with this id. */
   editQueued(id: string, text: string): boolean {
     return (this.carrying.open ? this.carrying : this.session.queue).edit(id, text);

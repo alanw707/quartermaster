@@ -10,7 +10,7 @@ test("core pauses offscreen, honors reduced motion and survives lost graphics; s
   let core: Served | undefined;
   try {
     await box.run(["login", "anthropic"], "sk-ant-test-0000-not-a-real-key\n");
-    fake.script({ chunks: ["PRIVATE /foo/bar.ts"], holdLast: true });
+    fake.script({ chunks: ["PRIVATE /foo/bar.ts", " done"], holdLast: true });
     core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
     const page = await browser.newPage();
     page.setDefaultTimeout(7000);
@@ -89,6 +89,7 @@ test("core pauses offscreen, honors reduced motion and survives lost graphics; s
     await field.fill("Read the file");
     await field.press("Enter");
     await page.waitForFunction(() => (globalThis as any).lights === 1);
+    await page.locator(".cc-thread").getByText("PRIVATE /foo/bar.ts").waitFor();
     fake.release();
     await page.getByText("A job finished.").waitFor();
     await page.waitForFunction(() => (globalThis as any).lights === 0);

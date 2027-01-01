@@ -99,7 +99,7 @@ for (const tabs of native ? [5, 10] : [2, 10]) test(`Send and Stop with ${tabs} 
       await page.getByText("Steering now", { exact: true }).waitFor();
       const started = performance.now();
       await field.fill("redirect precisely once");
-      await field.press("Enter");
+      await field.press("Control+Enter");
       await field.fill("separate unsent draft");
       await page.getByText("Redirection received.", { exact: true }).waitFor({ timeout: 12000 });
       console.log(JSON.stringify({ tabs, midSteerRecoveryMs: Math.round(performance.now() - started) }));

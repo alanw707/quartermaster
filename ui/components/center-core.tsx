@@ -33,12 +33,12 @@ void main(){
 }`;
 const fragment = `
 precision mediump float;
-uniform vec3 tone;
+uniform vec3 tone,sessionColor,agentColor;
 uniform bool dots;
 varying float alpha,worker;
 void main(){
   float a=dots?1.-smoothstep(.27,.5,length(gl_PointCoord-vec2(.5))):.49;
-  vec3 tint=dots?(worker>.5?vec3(.38,1.,.71):vec3(.35,.9,1.)):tone;
+  vec3 tint=dots?(worker>.5?agentColor:sessionColor):tone;
   gl_FragColor=vec4(tint,a*alpha);
 }`;
 
@@ -65,6 +65,17 @@ function drawCore(canvas: HTMLCanvasElement, read: () => Core) {
   gl.enableVertexAttribArray(pos);
   gl.vertexAttribPointer(pos, 3, gl.FLOAT, false, 0, 0);
   const [time, mode, lit, tone, dots, total, sessions] = ["t","mode","lit","tone","dots","total","sessions"].map(name => gl.getUniformLocation(program, name)) as WebGLUniformLocation[];
+  const sessionColor = gl.getUniformLocation(program, "sessionColor");
+  const agentColor = gl.getUniformLocation(program, "agentColor");
+  // Match the SVG fallback without resolving styles on each animation frame.
+  const rgb = (value: string) => value.match(/[\d.]+/g)!.slice(0,3).map(n => Number(n) / 255);
+  const colors = () => {
+    const style = getComputedStyle(canvas);
+    gl.uniform3fv(tone!, rgb(style.color));
+    gl.uniform3fv(sessionColor, rgb(style.borderTopColor));
+    gl.uniform3fv(agentColor, rgb(style.borderBottomColor));
+    schedule();
+  };
   gl.enable(gl.BLEND);
   gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
   let detail = 0, lines = 0;
@@ -100,15 +111,12 @@ function drawCore(canvas: HTMLCanvasElement, read: () => Core) {
     }
     last=now;
     const t=media.matches?0:now/1000;
-    const color=status.state==="waiting"?[1,.77,.45]:status.state==="thinking"?[.76,.69,1.]:
-      status.count?[.35,.89,.97]:status.state==="stuck"?[1,.57,.56]:status.state==="done"?[.39,.91,.75]:[.47,.68,.8];
     gl!.uniform1f(total!,Math.min(status.count,capacity));
     gl!.uniform1f(sessions!,status.sessions);
     gl!.clear(gl!.COLOR_BUFFER_BIT);
     gl!.uniform1f(time!,t);
     gl!.uniform1f(mode!,modes.indexOf(status.state));
     gl!.uniform1f(lit!,status.lit);
-    gl!.uniform3fv(tone!,color);
     gl!.uniform1i(dots!,0);
     gl!.drawArrays(gl!.LINES,0,lines);
     gl!.uniform1i(dots!,1);
@@ -120,10 +128,17 @@ function drawCore(canvas: HTMLCanvasElement, read: () => Core) {
   const lost = () => { window.clearTimeout(timer); cancelAnimationFrame(frame); delete canvas.dataset.ready; };
   const observer=new IntersectionObserver(entries => { visible=!!entries[0]?.isIntersecting; schedule(); });
   observer.observe(canvas);
+  const appearance = new MutationObserver(colors);
+  appearance.observe(document.documentElement, { attributes:true, attributeFilter:["data-mode","data-design","data-accent","style"] });
+  const scheme = matchMedia("(prefers-color-scheme: dark)");
+  scheme.addEventListener("change", colors);
+  colors();
   document.addEventListener("visibilitychange",schedule);
   media.addEventListener("change",schedule);
   canvas.addEventListener("webglcontextlost",lost);
-  return { schedule, dispose() {
+  return { schedule, colors, dispose() {
+    appearance.disconnect();
+    scheme.removeEventListener("change", colors);
     lost();
     observer.disconnect();
     document.removeEventListener("visibilitychange",schedule);
@@ -143,7 +158,8 @@ export function CenterCore(props: Core) {
     renderer.current=drawCore(canvas.current!,()=>latest.current);
     return () => renderer.current?.dispose();
   }, []);
-  useEffect(()=>renderer.current?.schedule(), [props.covered,props.lit,props.count,props.sessions,props.state]);
+  useEffect(()=>renderer.current?.colors(), [props.state]);
+  useEffect(()=>renderer.current?.schedule(), [props.covered,props.lit,props.count,props.sessions]);
   const visible = Math.min(props.count, capacity);
   return <div class="cc-globe" aria-hidden="true" data-active={visible > 0} data-covered={props.covered} data-lights={visible}>
     <canvas ref={canvas} width={192} height={192} />
@@ -159,7 +175,7 @@ export function CenterCore(props: Core) {
       <svg viewBox="0 0 100 100">
         {Array.from({length:visible}, (_, i) => <circle key={i} cx="50" cy="6.7"
           r={i === props.lit ? 5.7 : visible > 16 ? 2.7 : 4} transform={`rotate(${i * 360 / visible} 50 50)`}
-          fill={i < props.sessions ? "#59e6ff" : "#61ffb5"} />)}
+          fill={i < props.sessions ? "var(--accent)" : "var(--running)"} />)}
       </svg>
     </div>}
   </div>;

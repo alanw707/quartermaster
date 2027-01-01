@@ -55,7 +55,8 @@ try {
     await eventually("three held workers", () => fake.requests.length === (i + 1) * 4, { timeout: 18000 });
   }
   await page.getByRole("region", { name: "Command center" }).waitFor();
-  await page.locator(".cc-job").nth(7).waitFor();
+  await page.locator('.cc-globe[data-lights="8"]').waitFor();
+  if (await page.locator(".cc-agents").count()) throw Error("Unexpected activity panel");
   const field = page.locator(".cc #field-message");
   await field.waitFor();
   await page.waitForTimeout(1500);

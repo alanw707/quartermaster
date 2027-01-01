@@ -178,7 +178,7 @@ function Conversation({ session, promptOwner = session, open, snapshot }: { snap
   </>;
 }
 
-function AgentReport({ close }: { close: () => void }) {
+function AgentReport({ close, data, models, notice }: { close: () => void; data?: Overview; models: Map<string, number>; notice: string }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [report, setReport] = useState<ReturnType<typeof import("../../src/agents/metrics.ts").agentReport>>();
   const [error, setError] = useState("");
@@ -191,8 +191,15 @@ function AgentReport({ close }: { close: () => void }) {
     return () => { controller.abort(); dialog.close(); };
   }, []);
   return <dialog ref={ref} class="cc-report" aria-labelledby="cc-report-title" onClose={close}>
-    <header><h2 id="cc-report-title">Agent usage · Last 30 days</h2>
+    <header><h2 id="cc-report-title">Usage</h2>
       <button onClick={() => ref.current?.close()}>Close</button></header>
+    <section class="cc-today">
+        <h3>Today · {data ? count(data.tokens) : "—"} tokens</h3>
+        <small>All projects{notice && data ? " · Last known" : ""}{data?.partial ? " · Partial count" : ""}</small>
+        <h3>Models in use</h3>
+        {models.size ? [...models].map(([name, n]) => <div class="cc-model" key={name}>{name}<b>{n}</b></div>) : !notice && <small>None running</small>}
+    </section>
+    <h3>Agent usage · Last 30 days</h3>
     {error ? <p role="alert">{error}</p> : !report ? <p role="status">Loading agent usage…</p>
       : <>
       {!!report.lead?.sessions && <section aria-label="Lead usage">
@@ -228,7 +235,8 @@ export function CommandCenter() {
   const entries = useMemo(() => centerEntries(visible, records), [visible, records]);
   const known = listKnown.value;
   const offline = listDisconnected.value;
-  const [focus, setFocus] = useState(() => localStorage.getItem(focusKey) === "1");
+  const [focus, setFocus] = useState(() => localStorage.getItem(focusKey) !== "0");
+  const [timeline, setTimeline] = useState(false);
   const currentRoute = route.value.route;
   const started = currentRoute.view === "center" ? currentRoute.conversation : undefined;
   const [selected, select] = useState(started ?? pinned);
@@ -328,7 +336,7 @@ export function CommandCenter() {
     <style>{css}</style>
     {detail && <CenterJob intent={detail.intent} position={!detail.id || detail.fromAll ? workPosition.current : undefined} remember={pos => { workPosition.current = pos; }} conversation={session?.id} top={currentRoute.view === "center" && currentRoute.job === detail.id ? currentRoute.jobTop : undefined} key={detail.id || "all"} all={entries} entry={listed.value.find(e => e.id === detail.id)}
       close={() => setDetail(detail.fromAll ? {} : undefined)} choose={open} />}
-    {reportOpen && <AgentReport close={() => setReportOpen(false)} />}
+    {reportOpen && <AgentReport data={data} models={models} notice={notice} close={() => setReportOpen(false)} />}
     <header class="cc-top">
       <h2>Command center</h2>
       {folder && current?.lead && <small class="cc-home" title={folder}>Home · {projects.get(folder) ?? folder}</small>}
@@ -336,13 +344,29 @@ export function CommandCenter() {
         <button onClick={() => void session.handOff(true)} title="Use fresh context and keep jobs running">Hand off now</button>}
       <button aria-pressed={voice.enabled} disabled={!voice.available && !voice.enabled}
         title={voice.available ? "Speak short updates on this device" : "No local English voice available"} onClick={voice.toggle}>Voice</button>
-      <button aria-pressed={focus} onClick={() => { localStorage.setItem(focusKey, focus ? "0" : "1"); setFocus(!focus); }}>Focus</button>
+      <button aria-label="Agent usage" class="cc-usage" title={`${data ? count(data.tokens) : "—"} tokens today across all projects`} onClick={() => setReportOpen(true)}>
+        Usage
+      </button>
+      <button aria-expanded={!focus} onClick={() => {
+        localStorage.setItem(focusKey, focus ? "0" : "1");
+        setFocus(!focus);
+        setHighlight("");
+      }}>Activity</button>
       <button onClick={() => go({ view: "sessions" })}>Sessions</button>
     </header>
     <div class="cc-layout">
-      {!focus && <aside class="cc-agents" aria-label="Agents">
+      {!focus && <aside class="cc-agents" aria-label="Activity">
         <h3>Activity <button class="cc-report-link" onClick={() => { workPosition.current = undefined; setDetail({}); }}>All work</button></h3>
-        <div class="cc-jobs">
+        <div class="cc-switch" role="group" aria-label="Activity view">
+          <button aria-pressed={!timeline} onClick={() => setTimeline(false)}>Jobs</button>
+          <button aria-pressed={timeline} onClick={() => { setHighlight(""); setTimeline(true); }}>Timeline</button>
+        </div>
+        {timeline ? <div class="cc-feed">
+          {!feed.length && !notice && <p>No changes today</p>}
+          {feed.map(row => <button key={row.entry.id + row.event + row.time} onClick={() => open(row.entry)}>
+            <time>{clock.format(row.time)}</time><strong>{row.event}</strong><small>{row.title}</small>
+          </button>)}
+        </div> : <div class="cc-jobs">
           {!jobs.length && !notice && <p>No jobs today</p>}
           {jobs.map(({ entry, title, state, step, project }) =>
             <button key={entry.id} class="cc-job" data-state={state}
@@ -352,9 +376,9 @@ export function CommandCenter() {
               <strong>{title}</strong>
               <small>{state === "working" && entry.brief && (workerSteps.value.get(entry.id)?.action ||
                 tabs.get(entry.brief.chief)?.workers.value.get(entry.id)?.activity?.action) || step}</small>
-              {project && project !== folder && <small>{projects.get(project) ?? project}</small>}
+              {project && <small>{projects.get(project) ?? project}</small>}
             </button>)}
-        </div>
+        </div>}
       </aside>}
       <div class="cc-middle">
         <div class="cc-core" data-state={core}>
@@ -378,21 +402,6 @@ export function CommandCenter() {
             <p>{current?.lead ? (tauri() ? "Opening Quartermaster…" : current.title || "Quartermaster") : "One conversation for all your projects. Choose a home folder for new work."}</p>
           </div>}
       </div>
-      {!focus && <aside class="cc-side" aria-label="Project activity">
-        <h3>Live feed</h3>
-        <div class="cc-feed">
-          {!feed.length && !notice && <p>No changes today</p>}
-          {feed.map(row => <button key={row.entry.id + row.event + row.time} onClick={() => open(row.entry)}>
-            <time>{clock.format(row.time)}</time><strong>{row.event}</strong><small>{row.title}</small>
-          </button>)}
-        </div>
-        <h3>Tokens today</h3>
-        <strong class="cc-total">{data ? count(data.tokens) : "—"}</strong>
-        <small>All projects{notice && data ? " · Last known" : ""}{data?.partial ? " · Partial count" : ""}</small>
-        <button class="cc-report-link" onClick={() => setReportOpen(true)}>Agent usage ↗</button>
-        <h3>Models in use</h3>
-        {models.size ? [...models].map(([name, n]) => <div class="cc-model" key={name}>{name}<b>{n}</b></div>) : !notice && <small>None running</small>}
-      </aside>}
-    </div>
+   </div>
   </section>;
 }

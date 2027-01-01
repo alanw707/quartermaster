@@ -1220,7 +1220,7 @@ test("steering during automatic handoff reaches the resumed chief without exposi
   expect(await page.locator("#live").innerText()).not.toContain("Internal draft");
   expect(await page.locator("#live").innerText()).not.toContain("Handoff requested by Quartermaster");
   await input.fill("Use local fixtures");
-  await input.press("Enter");
+  await input.press("Control+Enter");
   await page.locator("#queue .chip").waitFor({ timeout: 10_000 });
   fake.release();
   await page.locator("#live").getByText("New direction taken.").waitFor({ timeout: 6000 });

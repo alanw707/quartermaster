@@ -707,6 +707,8 @@ button.small { font-size: var(--text-xs); padding: 0.125rem var(--s-2); }
 #queue .chip.followUp { border-style: dashed; background: none; }
 #queue .kind { font-size: var(--text-xs); color: var(--muted); }
 #queue .chip-text, #queue .chip-remove { background: none; border: 0; padding: 0.125rem var(--s-1); font: inherit; color: inherit; cursor: pointer; min-height: 1.5rem; }
+#queue .chip-steer { flex: none; padding: 0 var(--s-1); min-height: 1.5rem; font: inherit; color: var(--accent); background: transparent; border: none; }
+#queue .chip-steer:hover { text-decoration: underline; }
 #queue .chip-remove { min-width: 1.5rem; border-radius: 999px; color: var(--muted); }
 #queue .chip-remove:hover { color: inherit; background: var(--surface-hover); }
 #queue .chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
