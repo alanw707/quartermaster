@@ -114,7 +114,8 @@ try {
       await route.fulfill({ response });
     }, { times: 1 });
     try {
-      await send("Use the local notes");
+      await input.fill("Use the local notes");
+      await input.press("Control+Enter");
       await Promise.race([pending.promise, page.waitForTimeout(5000).then(() => { throw Error("No queue request"); })]);
       assert(await page.locator('#composer button[type="submit"]').isDisabled());
       await input.pressSequentially("Summarize afterwards");
@@ -125,7 +126,7 @@ try {
     await done("Steer received");
     await page.locator('#composer button[type="submit"]:enabled').waitFor();
     assert.equal(await input.inputValue(), "Summarize afterwards");
-    await input.press("Control+Enter");
+    await input.press("Enter");
     await page.locator("#queue .chip", { hasText: "Summarize afterwards" }).waitFor();
     server.release();
     await done("All done.");

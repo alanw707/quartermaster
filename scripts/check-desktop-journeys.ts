@@ -85,7 +85,8 @@ try {
     const tasks = page.locator(".activity-task");
     await eventually("two commands and a worker listed", async () => /3 active/.test(await page.locator(".activity-card").innerText()));
     const top = (await message().boundingBox())!.y;
-    await enter("Look in lib instead");
+    await message().fill("Look in lib instead");
+    await message().press("Control+Enter");
     await live("Looking in lib instead.").waitFor();
     assert.match(await page.locator(".activity-card").innerText(), /3 active/);
     assert(Math.abs((await message().boundingBox())!.y - top) < 2, "steering moved the message box");

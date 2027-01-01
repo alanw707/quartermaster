@@ -119,7 +119,13 @@ export async function desktopWindow(box: Sandbox, provider: string, system: bool
     const page = context.pages()[0] ?? await context.waitForEvent("page", { timeout: 10000 });
     // Present, not shown: a small or zoomed window opens with the list folded away.
     await page.locator("#sidebar").waitFor({ state: "attached" });
-    if (view === "sessions") await page.locator(".cc-top").getByRole("button", { name: "Sessions" }).click();
+    // The loopback client has no Tauri bridge and starts in Sessions.
+    if (!hosted && view === "sessions") await page.locator(".cc-top").getByRole("button", { name: "Sessions" }).click();
+    if (hosted && view === "center") {
+      await page.getByRole("button", { name: "App menu" }).click();
+      await page.getByRole("link", { name: "Command center" }).click();
+    }
+    if (view === "center") await page.locator(".cc-top").waitFor();
     const origin = new URL(page.url()).origin;
     assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
     const api: Served["api"] = (path, init = {}) => {
