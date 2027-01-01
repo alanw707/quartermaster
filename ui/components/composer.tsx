@@ -24,7 +24,7 @@ const option = (n: number) => `completion-${n}`;
 const onFirstLine = (text: string, caret: number) => !text.slice(0, caret).includes("\n");
 const onLastLine = (text: string, caret: number) => !text.slice(caret).includes("\n");
 
-export function Composer({ session }: { session: LiveSession }) {
+export function Composer({ session, local }: { session: LiveSession; local?: (text: string) => (() => void) | undefined }) {
   const busy = session.busy.value;
   const choice = session.modelChoice.value;
   const asking = session.asking.value;
@@ -159,7 +159,17 @@ export function Composer({ session }: { session: LiveSession }) {
     focusWaitingPrompt();
   };
 
+  const answerLocally = !images.length && !answering && !attaching && !session.pick.value && !session.run.value
+    ? local?.(draft) : undefined;
   const submitOrReview = (followUp = false) => {
+    if (answerLocally && !followUp && draft === session.draft.peek()) {
+      close();
+      session.dropSuggestion();
+      session.draft.value = "";
+      answerLocally();
+      area.current?.focus();
+      return;
+    }
     if (session.asking.peek()) reviewRequest();
     else void session.submit(followUp);
   };
@@ -393,7 +403,9 @@ export function Composer({ session }: { session: LiveSession }) {
                 Queue
               </button>
             )}
-            {asking ? (
+            {answerLocally ? (
+              <button key="local" type="submit" title="Use Command center data without sending a model request">Show here</button>
+            ) : asking ? (
               <button key="review" type="submit" aria-keyshortcuts="Enter Control+Enter Meta+Enter" title={`Go to the pending ${request} request`} onClick={event => {
                 event.preventDefault();
                 reviewRequest();

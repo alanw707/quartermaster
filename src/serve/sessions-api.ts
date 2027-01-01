@@ -1,5 +1,5 @@
 import { indexedSession, recordPaths } from "../session-history.ts";
-import type { Tokens } from "../cost.ts";
+import { groupCosts, respondedTo, type Cost, type Tokens } from "../cost.ts";
 import { selectionRevision } from "./storage-evidence.ts";
 import { qmHome } from "../paths.ts";
 import { chainReport } from "../chain.ts";
@@ -44,7 +44,8 @@ export function addSessionRoutes(router: Router, live?: LiveSessions): void {
   router.get("/api/command-center", async () => {
     await prepareLibrary();
     const since = new Date().setHours(0, 0, 0, 0);
-    let tokens = 0, partial = false;
+    let tokens = 0, partial = false, unpriced = 0;
+    const costs: Cost[] = [];
     const stopped: string[] = [];
     const transitions: Record<string, { time: number; event: string }[]> = Object.create(null);
     const actions: Record<string, string> = Object.create(null);
@@ -71,6 +72,11 @@ export function addSessionRoutes(router: Router, live?: LiveSessions): void {
           history.push({ time, event: failed ? "Stuck" : "Done" });
           previous = event.seq;
           failed = false;
+          if (respondedTo({ requests: Number(event.requests) })) {
+            const cost = event.cost as Cost | undefined;
+            if (cost && Number.isFinite(cost.amount) && typeof cost.provider === "string" && typeof cost.unit === "string") costs.push(cost);
+            else unpriced++;
+          }
           const usage = event.tokens as Tokens | undefined;
           if (!usage) { partial = true; continue; }
           for (const value of [usage.input, usage.output, usage.cacheRead, usage.cacheWrite]) {
@@ -81,7 +87,7 @@ export function addSessionRoutes(router: Router, live?: LiveSessions): void {
         if (history.length) transitions[summary.id] = history.slice(-30);
       } catch { partial = true; }
     }
-    return json({ tokens, partial, actions, stopped, transitions });
+    return json({ tokens, partial, costs: groupCosts(costs), unpriced, actions, stopped, transitions });
   });
 
   router.get("/api/sessions", async () => {

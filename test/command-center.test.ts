@@ -1,6 +1,15 @@
 import { expect, test } from "bun:test";
-import { commandCenter } from "../ui/state/command-center.ts";
+import { centerEntries, commandCenter, statusQuestion } from "../ui/state/command-center.ts";
 import type { ListEntry } from "../ui/state/list-entry.ts";
+
+test("local lookups match only complete Command center questions", () => {
+  expect(statusQuestion("What's running right now?")).toBe("working");
+  expect(statusQuestion("What’s waiting on me?")).toBe("waiting");
+  expect(statusQuestion("  How many tokens have we used today?  ")).toBe("usage");
+  expect(statusQuestion("How much did I spend today?")).toBe("usage");
+  for (const text of ["What's running on port 443?", "What is running? Stop it.", "How many tokens did I use yesterday?", "show active jobs\nand stop them", "what is waiting in src/index.ts?", "What's running in this repo?"])
+    expect(statusQuestion(text)).toBeUndefined();
+});
 
 const empty = { tokens: 0, partial: false, actions: {}, stopped: [] };
 const base: ListEntry = { id: "a", started: "2026-12-31T10:00:00Z", status: "ended", turns: 1, statusText: "", costText: "", title: "Check" };
@@ -8,6 +17,17 @@ const active: ListEntry = { ...base, status: "running", model: "fast", live: { s
 const ask: ListEntry = { ...active, id: "b", live: { status: "waiting", busy: true, waitingFor: { kind: "budget" } } };
 const failed = { ...base, id: "c", failed: true as const };
 const worker = { ...base, id: "worker", brief: { chief: "a", toolCallId: "call", job: 1 }, changedFiles: 1 };
+
+test("a transferred worker still counts its permission once and stops asking after review", () => {
+  const owner = { ...ask, cwd: "/work", reviewedWorkers: ["worker"] };
+  const next = { ...active, cwd: "/work", autoFrom: owner.id };
+  const visible = centerEntries([next, worker], [owner, next, worker]);
+  const summary = commandCenter(visible, 0, empty);
+  expect(summary.jobs.filter(j => j.state === "waiting").map(j => j.entry.id)).toEqual([next.id]);
+  expect(summary.jobs[0]?.step).toBe("Budget reached");
+  expect(next.live?.status).toBe("running");
+  expect(centerEntries([next], [{ ...owner, cwd: "/other" }, next])[0]?.live?.status).toBe("running");
+});
 
 test("activity survives a refresh without duplicating the last finished turn", () => {
   const transitions = { a: [{ time: 10, event: "Done" }, { time: 20, event: "Working" }, { time: 30, event: "Done" }] };

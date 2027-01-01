@@ -19,7 +19,7 @@ test("daily totals span projects, include cached tokens and load the agent repor
         { type: "session_start", sessionId: id, cwd: join(box.work, id), provider: "test", model: "a",
           ...(i === 2 ? { agent: { name: "developer" } } : {}) },
         ...(i === 2 ? [{ type: "started_from", kind: "brief", chief: "one", access: "write", job: 1, toolCallId: "call" }] : []),
-        { type: "turn_usage", turn: 1, provider: "test", model: "a", requests: 1, cost: null,
+        { type: "turn_usage", turn: 1, provider: "test", model: "a", requests: 1, cost: i === 2 ? null : { provider: "test", unit: i ? "credits" : "USD", amount: 2 },
           tokens: { input: 10, output: 3, cacheRead: 5, cacheWrite: 2 } },
         ...(i === 2 ? [{ type: "worker_report", changedFiles: 1, text: "private report" }] : []),
         { type: "session_end", reason: i === 2 ? "reported" : "user_exit" },
@@ -39,6 +39,9 @@ test("daily totals span projects, include cached tokens and load the agent repor
     await page.getByRole("link", { name: "Command center" }).click();
     await page.locator(".cc-total", { hasText: "60" }).waitFor();
     expect(reports).toBe(0);
+    const totals = await (await core.api("/api/command-center")).json() as { costs: { unit: string; amount: number }[]; unpriced: number };
+    expect(totals.unpriced).toBe(1);
+    expect(totals.costs.map(c => [c.unit, c.amount]).sort()).toEqual([["USD", 2], ["credits", 2]]);
     await page.getByRole("button", { name: "Agent usage" }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByText(/developer.*1 of 1 finished/).waitFor();

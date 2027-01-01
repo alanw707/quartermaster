@@ -961,9 +961,10 @@ export class LiveSession {
    * Answer a prompt. "always" also saves a rule (ticket 04): `prefix` is a shell rule's
    * prefix, the core's proposal when not given. Returns why the core refused, if it did.
    */
-  async answer(toolCallId: string, answer: "allow" | "deny" | "always", prefix?: string): Promise<string | undefined> {
+  async answer(toolCallId: string, answer: "allow" | "deny" | "always", prefix?: string, accepted?: () => void): Promise<string | undefined> {
     try {
       await post(`${this.base}/permissions/${encodeURIComponent(toolCallId)}`, { answer, ...(prefix !== undefined ? { prefix } : {}) });
+      accepted?.();
       return undefined;
     } catch (error) {
       // Decided meanwhile, from another page or by a press just before this one: there is nothing left to answer, and nothing wrong.
@@ -974,11 +975,12 @@ export class LiveSession {
   }
 
   /** Answer the budget's question: raise it by an amount, or stop. Returns why the core refused, if it did. */
-  async answerBudget(answer: { raise: number } | "stop"): Promise<string | undefined> {
+  async answerBudget(answer: { raise: number } | "stop", accepted?: () => void): Promise<string | undefined> {
     try {
       // The question answered is named (#11), so an answer meant for one never goes to another.
       const named = this.budgetQuestionId !== undefined ? { questionId: this.budgetQuestionId } : {};
       await post(`${this.base}/budget`, answer === "stop" ? { answer: "stop", ...named } : { answer: "raise", by: answer.raise, ...named });
+      accepted?.();
       return undefined;
     } catch (error) {
       // Answered meanwhile, from another page: nothing is left to answer.

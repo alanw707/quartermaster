@@ -9,6 +9,7 @@ Open **App menu → Command center** to see work across projects. Choose a proje
 ![Command center showing two example projects and six workers](images/command-center.png)
 
 - **Steer** changes direction during a turn. **Queue** waits until the current turn finishes.
+- Ask **What's running?**, **What's waiting on me?** or **How many tokens did I use today?** in Command center. **Show here** uses the dashboard records across projects and leaves running work alone. Daily usage covers recorded turns, including cache reads. Costs stay separate by provider and unit. Attachments and queued instructions go to the model.
 - **Hand off now** starts a fresh session in the same conversation while the lead is waiting for jobs. You can send another message immediately. The new lead gets a summary and the job reports as they arrive. Earlier messages stay visible. Finish any queued messages first. In the session menu, **Hand off after jobs finish** waits and includes all results in the summary.
 - Open a job to see progress, send a correction or stop just that job. **See every step** opens the detailed session. Use **All work** to find older jobs.
 - Review proposed changes before accepting. Check overlapping files and any failed checks. **Undo job changes** previews what can be restored without overwriting later edits.
