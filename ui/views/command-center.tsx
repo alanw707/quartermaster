@@ -235,7 +235,11 @@ export function CommandCenter() {
   const entries = useMemo(() => centerEntries(visible, records), [visible, records]);
   const known = listKnown.value;
   const offline = listDisconnected.value;
-  const [focus, setFocus] = useState(() => localStorage.getItem(focusKey) !== "0");
+  const [focus, setFocus] = useState(() => {
+    const saved = localStorage.getItem(focusKey);
+    return saved === null ? matchMedia("(max-width: 940px)").matches : saved === "1";
+  });
+  const [showEarlier, setShowEarlier] = useState(false);
   const [timeline, setTimeline] = useState(false);
   const currentRoute = route.value.route;
   const started = currentRoute.view === "center" ? currentRoute.conversation : undefined;
@@ -301,6 +305,11 @@ export function CommandCenter() {
   const typing = useMemo(() => computed(() => !!session?.draft.value), [session]).value;
   const summary = useMemo(() => commandCenter(entries, day, data ?? empty, thinking, typing), [entries, day, data, thinking, typing]);
   const { jobs, models, feed } = summary;
+  const currentJobs = jobs.filter(job => ["waiting", "working", "stuck"].includes(job.state));
+  const earlier = currentJobs.length ? jobs.length - currentJobs.length : 0;
+  const shownJobs = earlier && !showEarlier ? currentJobs : jobs;
+  const sharedProject = shownJobs.length > 1 && shownJobs.every(job => job.project === shownJobs[0]?.project)
+    ? shownJobs[0]?.project : undefined;
   const notice = offline ? "Connection lost. Reconnecting…" : error ? "Could not refresh activity" : !known || !data ? "Loading activity…" : "";
   const voice = useCenterVoice(jobs, !notice);
   const [highlight, setHighlight] = useState("");
@@ -347,20 +356,21 @@ export function CommandCenter() {
       <button aria-label="Agent usage" class="cc-usage" title={`${data ? count(data.tokens) : "—"} tokens today across all projects`} onClick={() => setReportOpen(true)}>
         Usage
       </button>
-      <button aria-expanded={!focus} onClick={() => {
+      <button aria-pressed={focus} title={focus ? "Show the work panel" : "Hide the work panel"} onClick={() => {
         localStorage.setItem(focusKey, focus ? "0" : "1");
         setFocus(!focus);
         setHighlight("");
-      }}>Activity</button>
+      }}>Focus</button>
       <button onClick={() => go({ view: "sessions" })}>Sessions</button>
     </header>
     <div class="cc-layout">
       {!focus && <aside class="cc-agents" aria-label="Activity">
-        <h3>Activity <button class="cc-report-link" onClick={() => { workPosition.current = undefined; setDetail({}); }}>All work</button></h3>
+        <h3>Work <button class="cc-report-link" onClick={() => { workPosition.current = undefined; setDetail({}); }}>All work</button></h3>
         <div class="cc-switch" role="group" aria-label="Activity view">
           <button aria-pressed={!timeline} onClick={() => setTimeline(false)}>Jobs</button>
           <button aria-pressed={timeline} onClick={() => { setHighlight(""); setTimeline(true); }}>Timeline</button>
         </div>
+        {!timeline && sharedProject && <small class="cc-project" title={sharedProject}>{projects.get(sharedProject) ?? sharedProject}</small>}
         {timeline ? <div class="cc-feed">
           {!feed.length && !notice && <p>No changes today</p>}
           {feed.map(row => <button key={row.entry.id + row.event + row.time} onClick={() => open(row.entry)}>
@@ -368,17 +378,21 @@ export function CommandCenter() {
           </button>)}
         </div> : <div class="cc-jobs">
           {!jobs.length && !notice && <p>No jobs today</p>}
-          {jobs.map(({ entry, title, state, step, project }) =>
-            <button key={entry.id} class="cc-job" data-state={state}
+          {shownJobs.map(({ entry, title, state, step, project }) =>
+            <button key={entry.id} class="cc-job" data-state={state} title={title}
               onPointerEnter={() => setHighlight(entry.id)} onPointerLeave={() => setHighlight("")}
               onFocus={() => setHighlight(entry.id)} onBlur={() => setHighlight("")} onClick={() => open(entry)}>
-              <span><b aria-hidden="true">{states[state][0]}</b> {states[state][1]}</span>
               <strong>{title}</strong>
-              <small>{state === "working" && entry.brief && (workerSteps.value.get(entry.id)?.action ||
-                tabs.get(entry.brief.chief)?.workers.value.get(entry.id)?.activity?.action) || step}</small>
-              {project && <small>{projects.get(project) ?? project}</small>}
+              <div class="cc-job-meta">
+                <span><b aria-hidden="true">{states[state][0]}</b><span class={state === "working" ? "cc-sr" : ""}>{states[state][1]}</span></span>
+                <small>{state === "working" && entry.brief && (workerSteps.value.get(entry.id)?.action ||
+                  tabs.get(entry.brief.chief)?.workers.value.get(entry.id)?.activity?.action) || step}</small>
+                {project && !sharedProject && <small title={project}>{projects.get(project) ?? project}</small>}
+              </div>
             </button>)}
         </div>}
+        {!timeline && earlier > 0 && <button class="cc-earlier" aria-expanded={showEarlier}
+          onClick={() => setShowEarlier(!showEarlier)}>{showEarlier ? "Hide earlier jobs" : "Show earlier jobs"} ({earlier})</button>}
       </aside>}
       <div class="cc-middle">
         <div class="cc-core" data-state={core}>

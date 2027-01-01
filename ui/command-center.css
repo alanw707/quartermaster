@@ -19,10 +19,20 @@
 .cc-layout > * {min-width:0;min-height:0}
 .cc aside {display:flex;flex-direction:column;padding:20px;overflow:auto;background:var(--bg-side)}
 .cc-agents {border-right:1px solid var(--edge)}
+.cc .cc-earlier {flex:none;background:transparent;color:var(--accent);border:0;border-top:1px solid var(--edge);border-radius:0;padding:10px 6px;text-align:left}
+.cc .cc-earlier:hover {background:var(--surface-hover)}
+.cc .cc-agents h3 {align-items:center}
+.cc .cc-project {margin:4px 6px 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:none}
+.cc .cc-sr {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.cc .cc-job .cc-job-meta > span {flex:none;white-space:nowrap}
+.cc .cc-job[data-state=working] .cc-job-meta small:first-of-type {color:var(--running)}
+.cc .cc-job .cc-job-meta {display:flex;align-items:baseline;gap:6px;max-width:100%;width:100%}
+.cc .cc-job-meta small {display:block;white-space:nowrap;text-overflow:ellipsis}
+.cc .cc-job-meta small + small {margin-left:auto;max-width:50%}
 .cc h3 {font-size:1rem;color:var(--ink);margin:0 0 12px;display:flex;justify-content:space-between}
 .cc h3 span,.cc small,.cc time,.cc aside p,.cc-begin p {color:var(--quiet);font-size:.91rem}
 .cc-jobs,.cc-feed {overflow:auto;min-height:0}
-.cc .cc-job,.cc .cc-feed button {text-align:left;display:flex;flex-direction:column;align-items:flex-start;gap:4px;border:0;border-radius:0;border-top:1px solid var(--edge);width:100%;padding:14px 6px;color:var(--ink);background:transparent;white-space:normal;line-height:1.4}
+.cc .cc-job,.cc .cc-feed button {text-align:left;display:flex;flex-direction:column;align-items:flex-start;gap:4px;border:0;border-radius:0;border-top:1px solid var(--edge);width:100%;padding:10px 6px;color:var(--ink);background:transparent;white-space:normal;line-height:1.4}
 .cc .cc-job:hover,.cc .cc-feed button:hover {background:var(--surface-hover)}
 .cc :is(.cc-job,.cc-feed button) :is(strong,small) {max-width:100%;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .cc [data-state] {--tone:var(--cyan)}
@@ -31,7 +41,7 @@
 .cc [data-state=done] {--tone:var(--running)}
 .cc :is([data-state=idle],[data-state=stopped]) {--tone:var(--quiet)}
 .cc-job span {color:var(--tone);font-size:.88rem;font-weight:600}
-.cc-job b {margin-right:4px}
+.cc-job:not([data-state=working]) b {margin-right:4px}
 .cc-middle {display:flex;flex-direction:column;align-items:stretch;overflow:auto;gap:9px;padding:10px clamp(12px,1.6vw,24px) 14px;background:var(--bg)}
 .cc-core {display:grid;justify-items:center;text-align:center;gap:2px;flex:none;padding-bottom:4px}
 .cc-core span {align-self:start;line-height:1.35;font-size:.92rem}
@@ -130,7 +140,6 @@
 .cc[data-focus=true] .cc-layout {grid-template-columns:1fr}
 @container center (max-width:940px) {
   .cc-layout {display:flex;flex-direction:column;overflow:auto}
-  .cc[data-focus=true] .cc-middle {flex:1 1 auto;min-height:0}
   .cc-feed {max-height:120px}
   .cc-switch {margin-bottom:4px}
   .cc-layout .cc-agents {flex:none;padding:10px 14px;border:0}
@@ -138,7 +147,7 @@
   .cc-jobs {display:flex;gap:8px;scroll-snap-type:x proximity}
   .cc .cc-job {flex:0 0 min(78%,260px);scroll-snap-align:start;padding-block:6px}
   .cc .cc-job :is(strong,small) {-webkit-line-clamp:1}
-  .cc-middle {flex:1 0 max(420px,68vh)}
+  .cc-middle {flex:1 1 auto;min-height:0}
   .cc-globe {width:58px}
 }
 @container center (max-width:580px) {

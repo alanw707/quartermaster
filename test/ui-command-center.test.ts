@@ -140,9 +140,8 @@ test("Command center follows real sessions, preserves drafts and panel visibilit
       await field.waitFor();
       expect(await page.locator(".cc").evaluate(e => e.scrollWidth <= e.clientWidth)).toBe(true);
     }
-    const activity = page.getByRole("button", { name: "Activity", exact: true });
-    expect(await activity.getAttribute("aria-expanded")).toBe("false");
-    await activity.press("Space");
+    const activity = page.getByRole("button", { name: "Focus", exact: true });
+    expect(await activity.getAttribute("aria-pressed")).toBe("false");
     await page.locator(".cc-agents").waitFor();
     expect(await page.locator(".cc-feed").count()).toBe(0);
     await activity.press("Space");
@@ -151,13 +150,13 @@ test("Command center follows real sessions, preserves drafts and panel visibilit
     await center();
     await field.waitFor();
     expect(await field.inputValue()).toBe("Keep my draft");
-    expect(await activity.getAttribute("aria-expanded")).toBe("false");
+    expect(await activity.getAttribute("aria-pressed")).toBe("true");
     expect(fake.requests.length).toBe(1);
     // The desktop reopens with its launch URL. The page removes the token on first load.
     await page.goto("about:blank");
     await page.goto(core.open);
     await center();
-    expect(await activity.getAttribute("aria-expanded")).toBe("false");
+    expect(await activity.getAttribute("aria-pressed")).toBe("true");
     expect(await page.locator(".cc-agents").count()).toBe(0);
     await activity.click();
     await page.getByRole("button", {name:"Timeline"}).click();

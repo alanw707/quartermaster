@@ -62,9 +62,9 @@ try {
   }
 
   await page.getByRole("region", { name: "Command center" }).waitFor();
-  const activity = page.getByRole("button", { name: "Activity", exact: true });
-  assert.equal(await activity.getAttribute("aria-expanded"), "false");
-  await activity.click();
+  const activity = page.getByRole("button", { name: "Focus", exact: true });
+  if (await activity.getAttribute("aria-pressed") === "true") await activity.click();
+  await page.getByRole("button", { name: /Show earlier jobs/ }).click();
   await page.locator(".cc-job").nth(11).waitFor();
   await page.locator(".cc-job").filter({ hasText: "Task 11 " }).first().press("Enter");
   await page.locator(".cc-thread").getByText("Fixture message 499", { exact: false }).waitFor();

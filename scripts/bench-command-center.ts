@@ -56,6 +56,8 @@ try {
   }
   await page.getByRole("region", { name: "Command center" }).waitFor();
   await page.locator('.cc-globe[data-lights="8"]').waitFor();
+  const focus = page.getByRole("button", { name: "Focus", exact: true });
+  if (await focus.getAttribute("aria-pressed") === "false") await focus.click();
   if (await page.locator(".cc-agents").count()) throw Error("Unexpected activity panel");
   const field = page.locator(".cc #field-message");
   await field.waitFor();
