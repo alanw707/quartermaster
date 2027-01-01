@@ -1,6 +1,6 @@
 # Agent team: plan
 
-2026-12-29, rewritten 2026-12-31 around the command center. The 0.6.0 work is unreleased.
+2026-12-29, rewritten 2026-12-31 around the command center. Command center shipped in [0.6.0](https://github.com/alanw707/quartermaster/releases/tag/v0.6.0). [0.6.1](https://github.com/alanw707/quartermaster/releases/tag/v0.6.1) added live handoffs and [0.6.2](https://github.com/alanw707/quartermaster/releases/tag/v0.6.2) added local status questions. It remains opt-in under **App menu → Command center**. See [the benchmark](astra-command-center.md) and [the remaining acceptance checks](issues/20-command-center-proof.md).
 
 ### Implementation checkpoint on `feat/agent-team-060`
 

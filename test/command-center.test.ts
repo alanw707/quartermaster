@@ -29,6 +29,18 @@ test("a transferred worker still counts its permission once and stops asking aft
   expect(centerEntries([next], [{ ...owner, cwd: "/other" }, next])[0]?.live?.status).toBe("running");
 });
 
+test("opening a waiting conversation targets the same decision across repeated handoffs", () => {
+  const first = { ...ask, cwd: "/work" };
+  const middle = { ...base, id: "middle", cwd: first.cwd, autoFrom: first.id };
+  const latest = { ...active, cwd: first.cwd, autoFrom: middle.id };
+  const owner = (...history: ListEntry[]) => centerEntries([latest], [latest, ...history])[0]?.decisionOwner;
+  expect(owner(middle, first)).toBe(first.id);
+  expect(owner(first, { ...middle, live: ask.live })).toBe(middle.id);
+  expect(owner({ ...middle, autoFrom: latest.id }, first)).toBeUndefined();
+  expect(owner({ ...middle, cwd: "/other" }, first)).toBeUndefined();
+  expect(owner({ ...middle, brief: worker.brief }, first)).toBeUndefined();
+});
+
 test("activity survives a refresh without duplicating the last finished turn", () => {
   const transitions = { a: [{ time: 10, event: "Done" }, { time: 20, event: "Working" }, { time: 30, event: "Done" }] };
   const result = commandCenter([{ ...base, started: new Date(1).toISOString() }], 0, { ...empty, transitions });

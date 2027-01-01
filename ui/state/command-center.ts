@@ -22,23 +22,28 @@ export type Overview = {
 
 /** A handoff collapses the old lead into the new one. The original
  * owner still records reviews and may be waiting for worker permission. */
-export function centerEntries(visible: ListEntry[], records: ListEntry[]) {
+export type CenterEntry = ListEntry & { decisionOwner?: string };
+export function centerEntries(visible: ListEntry[], records: ListEntry[]): CenterEntry[] {
   const byId = new Map(records.map(e => [e.id, e]));
   return visible.map(entry => {
     if (!entry.autoFrom || entry.brief) return entry;
     const reviewed = new Set(entry.reviewedWorkers);
     const seen = new Set([entry.id]);
     let live = entry.live;
+    let decisionOwner: string | undefined;
     let previous = entry.autoFrom;
     while (previous && !seen.has(previous)) {
       seen.add(previous);
       const earlier = byId.get(previous);
       if (!earlier || earlier.cwd !== entry.cwd || earlier.brief) break;
-      if (earlier.live?.status === "waiting" && live?.status !== "waiting") live = earlier.live;
+      if (earlier.live?.status === "waiting" && live?.status !== "waiting") {
+        live = earlier.live;
+        decisionOwner = earlier.id;
+      }
       for (const id of earlier.reviewedWorkers ?? []) reviewed.add(id);
       previous = earlier.autoFrom ?? "";
     }
-    return { ...entry, live, reviewedWorkers: [...reviewed] };
+    return { ...entry, live, decisionOwner, reviewedWorkers: [...reviewed] };
   });
 }
 

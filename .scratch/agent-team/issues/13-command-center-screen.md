@@ -10,7 +10,7 @@ GitHub: #288
 
 **Covers stories:** 1, 5, 12
 
-**Status:** in progress on `feat/agent-team-060`. The entry point is **App menu → Command center**. Active conversations use the existing session controls. New conversations use the normal project and permission setup. Lead mode and job summaries belong to tickets 15 and 18.
+**Status:** released in 0.6.0. The entry point is **App menu → Command center**. Active conversations use the existing session controls. New conversations use the normal project and permission setup. Lead mode and job summaries belong to tickets 15 and 18.
 
 **Evidence:** `test/command-center.test.ts`, `test/ui-command-center.test.ts`, `test/center-report.test.ts`. The feed reconstructs starts, turn boundaries and current outcomes. Transient prompts that were never recorded cannot be reconstructed after restart. Live worker steps were verified on the same server with the chief tab closed. Reconnect, report errors, the project picker and recovery are covered. The separate-process test verifies activity from a second server.
 

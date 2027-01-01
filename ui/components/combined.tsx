@@ -397,7 +397,7 @@ function AcceptPreview({ id, callId, plan, cancel, done, failed }: { failed: (er
     setWriting(true);
     try {
       const result = await post(path(id, `combined/${encodeURIComponent(callId)}/accept`), { planToken: plan.planToken, confirmTarget: confirmed ? plan.target?.sessionId : undefined });
-      const checks = result.checks === "started" ? " The chief's checks are running." : result.checks === "not run" ? " The chief's checks did not run. Verify the combined files before continuing." : "";
+      const checks = result.checks === "started" ? " Checks started." : result.checks === "not run" ? " The chief's checks did not run. Verify the combined files before continuing." : "";
       done(`Worker ${plan.job}: ${acceptedWords(countFiles(result.files))}.${checks}`);
     } catch (error) {
       failed(error);
