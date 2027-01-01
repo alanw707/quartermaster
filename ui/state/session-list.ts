@@ -42,7 +42,7 @@ export function gitWords(facts: FolderGit | null | undefined): { branch?: string
 /** Every session, newest first. */
 export const listed = signal<ListEntry[]>([]);
 // Keep high-frequency worker hints independent of the sidebar and indexed totals.
-export const workerSteps = signal<ReadonlyMap<string, string>>(new Map());
+export const workerSteps = signal<ReadonlyMap<string, { action: string }>>(new Map());
 const byId = computed(() => new Map(listed.value.map(e => [e.id, e])));
 
 /** Keep manual forks separate. Collapse only confirmed automatic continuations. */
@@ -115,7 +115,7 @@ export function applyListEvent(event: any): void {
   batch(() => {
     switch (event.type) {
       case "worker-step":
-        workerSteps.value = new Map(workerSteps.peek()).set(event.id, event.action);
+        workerSteps.value = new Map(workerSteps.peek()).set(event.id, { action: event.action });
         return;
       case "snapshot":
         workerSteps.value = new Map();

@@ -1,3 +1,4 @@
+import { workerOutcome } from "../workers/list-facts.ts";
 import { addCosts, costOf, loadPriceTable, priceFor, type Cost, type PriceTable } from "../cost.ts";
 import { isProvider } from "../providers.ts";
 import type { indexedSession } from "../sessions.ts";
@@ -20,7 +21,7 @@ export function comparisons(workers: RecordFacts[], chiefs: Map<string, RecordFa
     const report = index.facts.findLast(e => e.type === "worker_report");
     const start = index.facts.find(e => e.type === "session_start");
     const sizes = agentSizes(start?.agentSizes);
-    if (!report || report.failed || report.stopped || !sizes || !("tools" in sizes)) continue;
+    if (workerOutcome(report, summary.endReason) !== "finished" || !sizes || !("tools" in sizes)) continue;
     const requests = summary.turns.reduce((n, t) => n + t.requests, 0);
     if (!requests) continue;
     if (typeof start?.agentName !== "string") { ordinary++; continue; }

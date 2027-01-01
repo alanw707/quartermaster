@@ -1,4 +1,6 @@
-import { briefText } from "../workers/jobs.ts";
+import { liveChanges } from "../workers/evidence.ts";
+import { reviewDecision } from "../workers/list-facts.ts";
+import { jobSummary, briefText } from "../workers/jobs.ts";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { revisionOf, withWorkerClaim, WorkerBusy } from "../workers/review.ts";
@@ -41,6 +43,7 @@ export type CombinedWorker = {
   access: "read" | "write";
   brief?: string;
   report?: string;
+  summary?: ReturnType<typeof jobSummary>;
   state: "reported" | "stopped" | "cancelled" | "failed";
   worktree?: { path: string; branch: string; startHead: string; exists: boolean };
   files: CombinedFile[];
@@ -137,15 +140,20 @@ const text = (bytes: Uint8Array | null) => (bytes === null ? null : Buffer.from(
 export async function combinedView(events: readonly SessionEvent[], toolCallId: string): Promise<CombinedView> {
   const group = resultGroups(events).get(toolCallId);
   const listed = group?.workers;
+  const briefs = assignmentBriefs(events).get(toolCallId);
+  const expected = group?.expected ? Math.max(group.expected, briefs?.length ?? 0) : 0;
+  let interrupted = false;
+  if (!listed || listed.length < expected) {
+    const at = events.findIndex(e => (e.type === "desktop_assignment" && e.toolCallId === toolCallId) ||
+      ((e.type === "tool_result" || e.type === "desktop_workers") && (e.message as { toolCallId?: string })?.toolCallId === toolCallId));
+    interrupted = at >= 0 && events.slice(at + 1).some(e => e.type === "session_end" || e.type === "session_resumed");
+  }
   if (!listed) {
-    const at = events.findLastIndex(e => (e.type === "desktop_assignment" && e.toolCallId === toolCallId) ||
-      (e.type === "tool_result" && (e.message as { toolCallId?: string })?.toolCallId === toolCallId));
-    if (at >= 0 && events.slice(at + 1).some(e => e.type === "session_end" || e.type === "session_resumed")) {
+    if (interrupted) {
       return { toolCallId, pending: false, workers: [], conflicts: [], problem: "Assignment interrupted before reports were collected. Check worker sessions before retrying." };
     }
     return { toolCallId, pending: true, workers: [], conflicts: [] };
   }
-  const briefs = assignmentBriefs(events).get(toolCallId);
   if (!listed.length) {
     const failed = events.find(event => (event.type === "tool_result" || event.type === "desktop_workers") && (event.message as { toolCallId?: string; isError?: boolean } | undefined)?.toolCallId === toolCallId && (event.message as { isError?: boolean }).isError);
     const problem = textOf((failed?.message as { content?: unknown } | undefined)?.content).trim();
@@ -179,6 +187,7 @@ export async function combinedView(events: readonly SessionEvent[], toolCallId: 
     const exists = w.worktree && !discarded ? existsSync(w.worktree.path) : false;
     const recorded = workerEvents.find(event => event.type === "worker_report" && event.toolCallId === toolCallId && event.job === w.job);
     const report = typeof recorded?.text === "string" ? recorded.text : w.problem?.trim();
+    const summary = recorded?.summary as { outcome?: unknown; unchecked?: unknown } | undefined;
     const worker: CombinedWorker = {
       workerId: id,
       job: w.job,
@@ -187,7 +196,9 @@ export async function combinedView(events: readonly SessionEvent[], toolCallId: 
       access: w.access ?? (w.worktree ? "write" : "read"),
       state: stateOf(w),
       ...(brief ? { brief } : {}),
-      ...(report ? { report } : {}),
+      ...(report ? { report, summary: typeof summary?.outcome === "string" &&
+        (summary.unchecked === undefined || typeof summary.unchecked === "string")
+        ? { outcome: summary.outcome, unchecked: summary.unchecked } : jobSummary(report) } : {}),
       ...(w.worktree ? { worktree: { ...w.worktree, exists } } : {}),
       files: [],
       ...(workerEvents.length > 0 ? { verdict: verdictView(workerEvents) } : {}),
@@ -221,7 +232,15 @@ export async function combinedView(events: readonly SessionEvent[], toolCallId: 
       for (const file of worker.files) if (key(file.path) === key(conflict.path)) file.conflict = true;
     }
   }
-  return { toolCallId, pending: listed.length < (group?.expected ?? 0), workers, conflicts, ...(unstarted.length ? { unstarted } : {}) };
+  if (interrupted && listed.length < expected) {
+    const seen = new Set(listed.map(w => w.job));
+    // Bound iteration by the actual assignment when available. Older records
+    // may only have a count, never allocate an unbounded list from a log.
+    for (let job = 1; job <= Math.min(expected, briefs?.length || 100); job++) {
+      if (!seen.has(job)) unstarted.push({ job, problem: "Interrupted before a report was saved.", brief: briefs?.[job - 1] });
+    }
+  }
+  return { toolCallId, pending: !interrupted && listed.length < expected, workers, conflicts, ...(unstarted.length ? { unstarted } : {}) };
 }
 
 function cwdOf(events: readonly SessionEvent[]): string {
@@ -247,8 +266,23 @@ function forgetOld(plans: Map<string, HeldPlan>): void {
   while (plans.size >= MAX_PLANS) plans.delete(plans.keys().next().value!);
 }
 
+export type LiveEvidence = Awaited<ReturnType<typeof liveEvidence>>;
+
+async function liveEvidence(worker: import("../workers/running.ts").RunningWorker) {
+  const { activity, worktree } = worker;
+  const { events } = await openRecord(worker.workerId, undefined, "history");
+  const checks = verdictView(events).checks.map(({ name, outcomeWords, outcome }) => ({ name, outcomeWords, outcome }));
+  const changes = worktree ? await liveChanges(worktree.path, worktree.startHead) : undefined;
+  return { brief: activity?.brief, steps: activity?.steps, tokens: activity?.tokens, started: activity?.started, checks, changes };
+}
+
 export function addCombinedRoutes(router: Router, live: LiveSessions): void {
   const plans = new Map<string, HeldPlan>();
+  router.get("/api/sessions/:id/workers/:workerId/evidence", async ({ params }) => {
+    const worker = live.get(params.id!)?.workers.find(w => w.workerId === params.workerId);
+    if (!worker) throw new ApiError(404, "This job is no longer running here.");
+    return json(await liveEvidence(worker));
+  });
 
   // Exclude concurrent confirmations across tabs, including discard during an accept.
   const changing = new Set<string>();
@@ -359,8 +393,7 @@ export function addCombinedRoutes(router: Router, live: LiveSessions): void {
     if (!previousText) throw new ApiError(409, "This job has no saved report or interrupted assignment to continue.");
     const agent = (previous.events[0]?.agent as { name?: string } | undefined)?.name;
     const access = worker.access === "write" && source.access === "write" ? "write" : "read";
-    if (access === "write" && !record.events.some(e => e.type === "worker_accepted" && e.workerId === worker.sessionId ||
-        e.type === "worker_discarded" && e.workerId === worker.sessionId))
+    if (access === "write" && !record.events.some(e => e.workerId === worker.sessionId && reviewDecision(e)))
       throw new ApiError(409, "Review the previous changes first. The correction starts from a fresh worktree.");
     try {
       chief.correctWorker({

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { centerEntries, commandCenter, statusQuestion } from "../ui/state/command-center.ts";
+import { needsReview, workerOwner, centerEntries, commandCenter, statusQuestion } from "../ui/state/command-center.ts";
 import type { ListEntry } from "../ui/state/list-entry.ts";
 
 test("local lookups match only complete Command center questions", () => {
@@ -39,6 +39,20 @@ test("opening a waiting conversation targets the same decision across repeated h
   expect(owner({ ...middle, autoFrom: latest.id }, first)).toBeUndefined();
   expect(owner({ ...middle, cwd: "/other" }, first)).toBeUndefined();
   expect(owner({ ...middle, brief: worker.brief }, first)).toBeUndefined();
+});
+
+test("two waiting owners remain independently actionable in one conversation", () => {
+  const first = { ...ask, cwd: "/work", title: "Original", reviewedWorkers: [worker.id] };
+  const middle = { ...ask, id: "middle", cwd: first.cwd, autoFrom: first.id };
+  const latest = { ...active, cwd: first.cwd, autoFrom: middle.id };
+  const saved = { ...worker, brief: { ...worker.brief, chief: first.id } };
+  const records = [first, middle, latest, saved];
+  const owners = new Map(records.map(row => [row.id, row]));
+  const summary = commandCenter(centerEntries([latest, worker], records), 0, empty);
+  expect(summary.sentence).toContain("2 need you");
+  expect(summary.jobs.filter(j => j.state === "waiting").map(j => j.entry.decisionOwner).sort()).toEqual([first.id, middle.id]);
+  expect(workerOwner(worker, owners)).toBe(first);
+  expect(needsReview(worker, owners)).toBe(false);
 });
 
 test("activity survives a refresh without duplicating the last finished turn", () => {

@@ -153,6 +153,18 @@ function fence(text: string): string {
   return "`".repeat(Math.max(3, longest + 1));
 }
 
+/** Keep the human summary separate from the harness checks and patch.
+ * Old records only have the assembled report, so stop at its first section. */
+export function jobSummary(text: string) {
+  const body = text.split(/^### (?:Checks|Changes|Open questions)\s*$/im, 1)[0]!.trim();
+  const heading = /^[ \t]*(?:#+[ \t]*)?\**Not checked\b\**[ \t]*:?[ \t]*/im.exec(body);
+  if (!heading) return { outcome: body.slice(0, 420) };
+  return {
+    outcome: body.slice(0, heading.index).trim().slice(0, 420),
+    unchecked: body.slice(heading.index + heading[0].length).split(/^#{1,6}\s/m, 1)[0]!.trim(),
+  };
+}
+
 /**
  * One job's report, under its heading (ticket 04): the worker's reply, why it has none or was stopped, its open
  * questions; for a writing job, its checks and its changes, gathered by the harness, the diff last so a long one

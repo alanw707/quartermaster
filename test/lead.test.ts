@@ -3,9 +3,75 @@ import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { sandbox, serve, eventually } from "./harness.ts";
 import { startFakeProvider } from "./fake-provider.ts";
-import { readJobs } from "../src/workers/jobs.ts";
+import { jobSummary, reportText, readJobs } from "../src/workers/jobs.ts";
 import { pendingReports } from "../src/runner-steering.ts";
-import { delegateCalls, delegateWorkers } from "../src/serve/combined-api.ts";
+import { combinedView, delegateCalls, delegateWorkers } from "../src/serve/combined-api.ts";
+
+test("human evidence stops before passing checks, the worktree and a large patch", () => {
+  const reply = "Ready.\n## Not checked\nManual deployment";
+  const text = reportText({ job: 1, provider: "anthropic", model: "test", access: "write", reply,
+    checks: "Verified", worktree: { path: "hidden", branch: "branch", startHead: "abc" }, diff: "+patch\n".repeat(10000) });
+  expect(text).toContain("### Changes");
+  expect(jobSummary(text)).toEqual({ outcome: "Ready.", unchecked: "Manual deployment" });
+  expect(jobSummary("## Not checked\nMobile\n## More\nOther")).toEqual({ outcome: "", unchecked: "Mobile" });
+});
+
+test("partial lead batches only wait while the original turn can still deliver", async () => {
+  const events = [
+    { type: "tool_result", message: { toolName: "delegate", toolCallId: "a", details: { pending: true } } },
+    { type: "desktop_workers", message: { toolName: "delegate", toolCallId: "a",
+      details: { groupSize: 2, workers: [{ job: 1, problem: "Could not start" }] } } },
+  ].map((e, seq) => ({ ...e, seq, time: "" }));
+  expect((await combinedView(events, "a")).pending).toBe(true);
+  for (const type of ["session_resumed", "session_end"]) {
+    const view = await combinedView([...events, { type, seq: 2, time: "" }], "a");
+    expect(view.pending).toBe(false);
+    expect(view.unstarted?.map(row => row.job)).toEqual([1, 2]);
+  }
+});
+
+test("Stop during inherited checkout prevents the first request and write", async () => {
+  const box = sandbox(), fake = startFakeProvider(60);
+  const marker = join(box.work, ".git", "blocked");
+  const release = join(box.work, ".git", "resume");
+  try {
+    await box.run(["login", "anthropic"], "sk-ant-test-0000-not-a-real-key\n");
+    for (const args of [["init", "-q", "-b", "main"], ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "base"]])
+      expect(Bun.spawnSync(["git", "-C", box.work, ...args]).exitCode).toBe(0);
+    // Hold only the disposable worktree checkout, before worker registration.
+    writeFileSync(join(box.work, ".git/hooks/post-checkout"), [
+      "#!/bin/sh", 'dir=$(git rev-parse --git-common-dir)', 'touch "$dir/blocked"',
+      'for i in $(seq 1 100); do test -f "$dir/resume" && exit 0; sleep 0.1; done', "exit 1", "",
+    ].join("\n"), { mode: 0o755 });
+    fake.script(
+      { chunks: [], toolUse: { id: "pass", name: "delegate", input: { jobs: [
+        { agent: "editor", access: "write", brief: "Write a note" },
+      ] } } },
+      { chunks: [], toolUse: { id: "write", name: "write", input: { path: "probe.txt", content: "late" } } },
+      { chunks: ["Done"] },
+    );
+    const core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+    try {
+      const post = (path: string, body: unknown) => core.api("/api/sessions" + path, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+      });
+      const { id } = await (await post("", { provider: "anthropic", model: "claude-sonnet-4-5",
+        cwd: box.work, permissionLevel: "yolo", mode: "lead" })).json() as { id: string };
+      expect((await post("/" + id + "/messages", { text: "Write a note" })).ok).toBe(true);
+      await eventually("blocked checkout", () => existsSync(marker));
+      const next = await post("/" + id + "/handoff/live", {});
+      if (!next.ok) throw Error(await next.text());
+      const successor = (await next.json() as { id: string }).id;
+      expect((await post("/" + successor + "/interrupt", {})).ok).toBe(true);
+      expect(fake.requests).toHaveLength(1);
+      writeFileSync(release, "");
+      await eventually("original lead drained", () => box.records().find(r => r[0]?.sessionId === id)?.some(e => e.type === "session_end"));
+      expect(fake.requests).toHaveLength(1);
+      expect(box.records().flat().some(e => e.type === "file_changed")).toBe(false);
+      expect(box.records().flat().find(e => e.type === "worker_report")).toMatchObject({ cancelled: true });
+    } finally { writeFileSync(release, ""); await core.stop(); }
+  } finally { await fake.stop(); box.cleanup(); }
+}, 45000);
 
 test("job labels exclude code and filenames, with at most five short steps", () => {
   for (const title of ["src/a.ts", "run()", "cmd.exe", "x\nDanger", "a".repeat(65)])
@@ -110,7 +176,8 @@ test("a lead sleeps without inference, can answer a steer, and receives each ind
   } finally { await fake.stop(); box.cleanup(); }
 }, 30000);
 
-for (const transfer of [false, true]) test("after a crash before " + (transfer ? "successor" : "lead") + " delivery the saved report is delivered exactly once", async () => {
+for (const mode of ["lead", "successor", "legacy interrupt"]) test("after a crash before " + mode + " delivery the saved report is delivered exactly once", async () => {
+  const transfer = mode === "successor";
   const box = sandbox();
   const fake = startFakeProvider();
   try {
@@ -146,6 +213,12 @@ for (const transfer of [false, true]) test("after a crash before " + (transfer ?
     }
     const index = before.findIndex(e => e.type === "desktop_workers");
     expect(before.slice(0, index).some(e => e.type === "lead_dispatch")).toBe(true);
+    if (mode === "legacy interrupt") {
+      const worker = box.records().find(r => r.some(e => e.type === "worker_report"))!;
+      expect(worker.at(-1)?.type).toBe("session_end");
+      worker.at(-1)!.reason = "interrupt";
+      writeFileSync(join(box.home, "sessions", String(worker[0]!.sessionId) + ".jsonl"), worker.map(e => JSON.stringify(e)).join("\n") + "\n");
+    }
     // Keep the exact prefix that survived, with the worker's independent record intact.
     writeFileSync(join(box.home, "sessions", String(before[0]!.sessionId) + ".jsonl"), before.slice(0, index).map(e => JSON.stringify(e)).join("\n") + "\n");
     for (let n=0; n<2; n++) {
@@ -157,6 +230,8 @@ for (const transfer of [false, true]) test("after a crash before " + (transfer ?
         expect((await post(`/api/sessions/${id}/messages`, { text: "Continue please" })).ok).toBe(true);
         await eventually("continued", () => record().filter(e => e.type === "turn_usage").length > turns);
         expect(record().filter(e => e.type === "desktop_workers")).toHaveLength(transfer ? 0 : 1);
+        if (mode === "legacy interrupt")
+          expect(delegateWorkers(record(), "scan")![0]).toMatchObject({ ok: false, cancelled: true });
         expect(record().filter(e => e.type === "user_message" && e.by === "worker reports")).toHaveLength(1);
         expect(JSON.stringify(fake.requests.at(-1)).match(/Signal orange/g)).toHaveLength(1);
       } finally { await core.stop(); }

@@ -1,3 +1,4 @@
+import { reviewDecision } from "./list-facts.ts";
 import { join } from "node:path";
 import { sha256 } from "../checkpoints/store.ts";
 import { tryFileLock } from "../file-update.ts";
@@ -32,7 +33,7 @@ export function finishedWorker(chief: string, workerId: string): SessionEvent[] 
   while (!seen.has(chief)) {
     seen.add(chief);
     const events = eventsOf(chief);
-    if (events.some(e => e.workerId === workerId && (e.type === "worker_accepted" || e.type === "worker_discarded"))) throw new Error(`Worker ${workerId} was already accepted or discarded.`);
+    if (events.some(e => e.workerId === workerId && reviewDecision(e))) throw new Error(`Worker ${workerId} was already accepted or discarded.`);
     if (origin?.kind === "brief" && origin.chief === chief) {
       if (worker.at(-1)?.type !== "session_end") throw new Error(`Worker ${workerId} is still running or did not finish.`);
       if (!worker.some(e => e.type === "worker_report")) throw new Error(`Worker ${workerId} has no finished report.`);

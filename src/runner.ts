@@ -48,6 +48,7 @@ class SessionEngine extends RunnerFields implements RunnerContext {
     // successor claim. A failed start releases the original lead unchanged.
     if (this.current?.signal.aborted || !this.awaitingReports || this.queue.items.length || this.inheritedJobs ||
         this.admission.gates.size || !this.holdLeadReports()) return;
+    const owner = this.current;
     const jobs = [...this.groups];
     const lock = Promise.withResolvers<void>();
     this.groups.add(lock.promise);
@@ -55,7 +56,8 @@ class SessionEngine extends RunnerFields implements RunnerContext {
       active: () => !!this.current && !this.current.signal.aborted && this.groups.has(lock.promise),
       jobs, reserved: this.leadJobs, reservations: this.reservations, gate: this.options.promptGate ?? this.sharedGate, budget: this.admission.budget,
       take: () => this.workerNotes.splice(0),
-      stop: () => { for (const worker of this.workers.list()) this.workers.cancel(worker.workerId); },
+      // Abort the source turn even while workers are still setting up.
+      stop: () => { if (owner && this.current === owner) this.interrupt(true); },
       release: (committed: boolean) => {
         if (!committed) this.holdForHandoff = false;
         this.groups.delete(lock.promise);

@@ -303,6 +303,20 @@ Each one is useful on its own.
 | **0.9.0 It stays and remembers** | Memory, schedules, triggers, alerts and pause. Three more ready-made bots, and your own | After a week of real use nothing started that you hadn't allowed, and scheduled work stayed inside its budget. A check with no news made no model request |
 | **0.10.0 It learns** | Proposals from the results 0.6.0 starts collecting | A proposal shows its numbers and applies only after your yes |
 
+**What shipped early in 0.6.x.** Peer review, agent choices on planned jobs and additional opt-in bot profiles are already available. The 0.7.0 milestone still owns same-worker revisions, the Agents page and cleanup. Persistent schedules and bot memory remain in 0.9.0. A fresh correction today is a new assignment, not a revision of the same worker.
+
+**Delegation and cost.** Keep the existing workspace as the default. Use an ordinary session for a small direct edit. In Command center, answer questions directly, use one fast worker for a small edit and split only independent work. The lead cannot write. Compare matched multi-file tasks with the same checks, count all lead and worker requests, separate cache reads and output, and report elapsed time before changing that policy. The [earlier comparison](astra-command-center.md) found no general saving.
+
+**Local replay, 2027-01-01.** Run `bun scripts/bench-workers.ts 3 --lead` with QM_CLI pointing to the compiled candidate. This replays the same implementation and its dependent tests in fresh Git repositories with a loopback provider. All nine fixtures verified their final contents, test verdict and cleanup. Order rotated each round. Median time through verification includes acceptance and checks. Other tests ran concurrently on this Windows machine.
+
+| Execution | Requests | Request bytes | Checks run | Median verified |
+| --- | ---: | ---: | ---: | ---: |
+| Ordinary session | 3 | 34,769 | 1 | 3.281 s |
+| Lead with one job | 5 | 44,714 | 2 | 5.173 s |
+| Lead with split jobs | 6 | 49,628 | 4 | 6.691 s |
+
+Keeping these dependent edits together avoided one request and about 10% of the split request bytes. These are scripted choices and serialized payload sizes. They cannot predict real inference latency, provider tokens, cache reuse, routing accuracy or subscription costs.
+
 **Two points where we stop and look.** After tickets 02, 03 and 15, a small paid test asks whether agents save anything. Before release, your score asks whether the command center is good enough to start with.
 
 **Before the command center becomes the start screen**, compare it with an ordinary session on the same tasks: success, cost and time, several runs each. This uses paid model quota, so ask first. If it costs much more on small work, it stays something you choose.

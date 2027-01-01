@@ -41,7 +41,7 @@ test("300 workers: follow-ups, missing chiefs, later decisions, mixed prices and
   } finally { box.cleanup(); }
 });
 
-test("estimates require ten on each side, charge the chief once, and price cached input separately", () => {
+test("estimates require ten on each side, charge the chief once, and price cached input separately", async () => {
   const box = sandbox();
   const files: string[] = [];
   const save = (id: string, events: object[]) => {
@@ -71,6 +71,13 @@ test("estimates require ten on each side, charge the chief once, and price cache
     expect(JSON.stringify(indexedSession(files[1]!).index.facts)).not.toContain("private-marker");
     chief("missing-price");
     expect(estimate()).toMatchObject({ tokensNotSent: 120, chiefModelSavings: null });
+    // Legacy parent interrupts saved only the final session reason.
+    const path = files.find(file => file.endsWith("w0.jsonl"))!;
+    const lines = await Bun.file(path).text();
+    writeFileSync(path, lines + JSON.stringify({ type: "session_end", reason: "interrupt", seq: 4, time: "2026-12-15T00:00:01Z" }) + "\n");
+    const interrupted = agentReport(null, Date.now(), files).rows.find(r => r.agent === "explorer")!;
+    expect(interrupted).toMatchObject({ finished: 9, stopped: 1, tokens: 10000, estimates: null });
+    writeFileSync(path, lines);
     files.shift();
     expect(estimate()).toBeNull();
   } finally { box.cleanup(); }

@@ -11,6 +11,8 @@ export type WorkerActivity = {
   started: number;
   action: string;
   steps: number;
+  tokens?: number;
+  completedSteps?: number;
   reply: string;
   output: string;
 };

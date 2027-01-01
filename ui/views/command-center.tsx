@@ -11,7 +11,7 @@ import { useCenterVoice } from "../state/center-voice.ts";
 import { Composer } from "../components/composer.tsx";
 import { EarlierMessages } from "../components/history.tsx";
 import { Markdown } from "../components/markdown.tsx";
-import { centerEntries, commandCenter, statusQuestion, states, type CenterEntry, type Overview } from "../state/command-center.ts";
+import { centerEntries, needsReview, workerOwner, commandCenter, statusQuestion, states, type CenterEntry, type Overview } from "../state/command-center.ts";
 import { listed, workerSteps, conversationList, listKnown, listDisconnected, openListed, type ListEntry } from "../state/session-list.ts";
 import { folderLabels } from "../state/session-words.ts";
 import { openSession, openSessions, type LiveSession } from "../state/sessions.ts";
@@ -75,7 +75,7 @@ function Conversation({ session, promptOwner = session, open, snapshot }: { snap
     return groups;
   }, [session.id, conversationList.value]);
   const owners = useMemo(() => new Map(listed.value.map(row => [row.id, row])), [listed.value]);
-  const reviews = [...assigned.values()].flat().filter(row => row.changedFiles && row.status !== "running" && !owners.get(owners.get(row.id)?.brief?.chief ?? session.id)?.reviewedWorkers?.includes(row.id));
+  const reviews = [...assigned.values()].flat().filter(row => needsReview(row, owners));
   const lastReview = [...combinedTold.value].filter(([key]) => key.startsWith(session.id + " ")).at(-1)?.[1];
   const verdict = session.verdict.value;
   const hasDraft = useMemo(() => computed(() => !!session.draft.value || !!session.draftImages.value.length), [session]).value;
@@ -248,23 +248,27 @@ export function CommandCenter() {
   const voice = useCenterVoice(jobs, !notice);
   const [highlight, setHighlight] = useState("");
   const core = notice ? "idle" : voice.speech && !thinking ? "listening" : summary.core;
+  const owners = useMemo(() => new Map(records.map(row => [row.id, row])), [records]);
+  const workPosition = useRef(currentRoute.view === "center" ? currentRoute.workPosition : undefined);
   const [detail, setDetail] = useState<{ id?: string; fromAll?: boolean; intent?: "accept" | "discard" } | undefined>(() =>
-    currentRoute.view === "center" && currentRoute.job ? { id: currentRoute.job } : undefined);
+    currentRoute.view === "center" && currentRoute.job ? { id: currentRoute.job, fromAll: !!currentRoute.workPosition } : undefined);
   const open = (entry: CenterEntry, intent?: "accept" | "discard") => {
     if (!entry.brief && entry.live?.status === "waiting" && entry.cwd) {
-      const owner = records.find(e => e.id === (entry.decisionOwner ?? entry.id) && e.live?.status === "waiting");
-      if (owner) {
+      const owner = owners.get(entry.decisionOwner ?? entry.id);
+      if (owner?.live?.status === "waiting" && owner.cwd === entry.cwd) {
+        const conversation = entry.conversationId ?? entry.id;
         setDetail(undefined);
         setProject(entry.cwd);
         prioritize(owner.id);
-        if (!tabs.has(entry.id) && (folder !== entry.cwd || !session))
-          void openSession(entry.id).catch(e => setOpenError(messageOf(e)));
+        if (!tabs.has(conversation) && (folder !== entry.cwd || !session))
+          void openSession(conversation).catch(e => setOpenError(messageOf(e)));
         return;
       }
     }
     const chief = entry.brief && entries.find(row => row.id === entry.brief?.chief);
-    if (chief?.live?.status === "waiting" && workerSteps.value.get(entry.id)?.includes("Waiting for approval")) {
-      open(chief);
+    const owner = workerOwner(entry, owners);
+    if (chief && owner?.live?.status === "waiting" && owner.cwd === chief.cwd && (workerSteps.value.get(entry.id)?.action ?? data?.actions[entry.id]) === "Waiting for approval") {
+      open({ ...chief, live: owner.live, decisionOwner: owner.id });
       return;
     }
     if (entry.brief) setDetail({ id: entry.id, intent, fromAll: detail?.id === undefined && !!detail });
@@ -280,7 +284,7 @@ export function CommandCenter() {
   const attention = jobs.filter(j => ["waiting", "stuck", "stopped"].includes(j.state));
   return <section class="cc" data-focus={focus} aria-label="Command center">
     <style>{css}</style>
-    {detail && <CenterJob intent={detail.intent} conversation={session?.id} top={currentRoute.view === "center" && currentRoute.job === detail.id ? currentRoute.jobTop : undefined} key={detail.id || "all"} all={entries} entry={listed.value.find(e => e.id === detail.id)}
+    {detail && <CenterJob intent={detail.intent} position={!detail.id || detail.fromAll ? workPosition.current : undefined} remember={pos => { workPosition.current = pos; }} conversation={session?.id} top={currentRoute.view === "center" && currentRoute.job === detail.id ? currentRoute.jobTop : undefined} key={detail.id || "all"} all={entries} entry={listed.value.find(e => e.id === detail.id)}
       close={() => setDetail(detail.fromAll ? {} : undefined)} choose={open} />}
     {reportOpen && <AgentReport close={() => setReportOpen(false)} />}
     <header class="cc-top">
@@ -298,7 +302,7 @@ export function CommandCenter() {
     </header>
     <div class="cc-layout">
       {!focus && <aside class="cc-agents" aria-label="Agents">
-        <h3>Agents · {jobs.length} <button class="cc-report-link" onClick={() => setDetail({})}>All work</button></h3>
+        <h3>Agents · {jobs.length} <button class="cc-report-link" onClick={() => { workPosition.current = undefined; setDetail({}); }}>All work</button></h3>
         <div class="cc-jobs">
           {!jobs.length && !notice && <p>No jobs today</p>}
           {jobs.map(({ entry, title, state, step, project }) =>
@@ -307,7 +311,7 @@ export function CommandCenter() {
               onFocus={() => setHighlight(entry.id)} onBlur={() => setHighlight("")} onClick={() => open(entry)}>
               <span><b aria-hidden="true">{states[state][0]}</b> {states[state][1]}</span>
               <strong>{title}</strong>
-              <small>{state === "working" && entry.brief && (workerSteps.value.get(entry.id) ||
+              <small>{state === "working" && entry.brief && (workerSteps.value.get(entry.id)?.action ||
                 tabs.get(entry.brief.chief)?.workers.value.get(entry.id)?.activity?.action) || step}</small>
               {project && project !== folder && <small>{projects.get(project) ?? project}</small>}
             </button>)}

@@ -1,3 +1,4 @@
+import { reviewDecision, workerOutcome } from "../workers/list-facts.ts";
 import { comparisons } from "./estimates.ts";
 import { parseArgs } from "node:util";
 import { fail } from "../cli-fail.ts";
@@ -60,7 +61,7 @@ export function agentReport(days: number | null = 30, now = Date.now(), paths = 
     }
     for (const event of index.facts) {
       if (typeof event.workerId !== "string") continue;
-      const kind = event.type === "worker_discarded" ? "discarded" : event.type === "worker_accepted" && event.applied ? "accepted" : null;
+      const kind = reviewDecision(event);
       if (kind && event.time >= (decisions.get(event.workerId)?.seqTime ?? "")) decisions.set(event.workerId, { seqTime: event.time, kind });
     }
   }
@@ -73,10 +74,7 @@ export function agentReport(days: number | null = 30, now = Date.now(), paths = 
     row.jobs++;
     const reports = index.facts.filter(e => e.type === "worker_report");
     const last = reports.at(-1);
-    if (!last) row.incomplete++;
-    else if (last.failed) row.failed++;
-    else if (last.stopped) row.stopped++;
-    else row.finished++;
+    row[workerOutcome(last, summary.endReason)]++;
     row.refused += index.facts.filter(e => e.type === "permission").length;
     if (index.facts.find(e => e.type === "started_from")?.access === "write") {
       if (reports.length > 1) row.sentBack++;

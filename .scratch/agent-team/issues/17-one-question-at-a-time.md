@@ -15,7 +15,7 @@ GitHub: #292
 - [ ] One queue for the lead's questions, a job's questions, permission prompts and budget prompts, from every job of this project.
 - [x] One is open at a time, last in the conversation. New messages go above it. It leaves when it is answered or its job ends.
 - [ ] Each says which job it is about, offers clear choices with what follows from each, and takes a written answer as well.
-- [ ] The sentence counts all that wait, including in other projects, and leads to them. Opening a waiting job brings its question forward.
+- [x] The sentence counts all that wait, including in other projects, and leads to them. Opening a waiting job brings its question forward.
 - [ ] Your answer shows which job it was about.
 - [ ] An answer given elsewhere, in the session or on another screen, closes it here too. Two answers can't both count.
 - [x] A permission prompt shows the real command in full. It is never shortened or reworded.
