@@ -164,3 +164,26 @@
   .cc-globe[data-active=true][data-covered=false]::before {animation:cc-light 2.4s ease-in-out infinite}
   .cc-globe[data-covered=false] .cc-orbit {will-change:transform;animation:cc-spin 7.6s linear infinite}
 }
+
+/* One secondary surface at a time. Retain the conversation and its draft while inspecting work. */
+.cc .cc-layout[data-workspace] {display:flex;flex-direction:row;overflow:hidden}
+.cc .cc-layout[data-workspace] .cc-middle {flex:1;min-width:0}
+.cc #workspace {display:flex;flex-direction:column;min-height:0;min-width:0;flex:0 0 clamp(320px,40%,680px);border-left:1px solid var(--edge);background:var(--bg-side)}
+.cc .pane-grip + #workspace {flex-basis:min(var(--cc-panel-width,40%), 60%)}
+.cc .cc-layout[data-workspace=full] .cc-middle {display:none}
+.cc .cc-layout[data-workspace=full] #workspace {flex:1;border:0}
+.cc-work-tools,.cc-change-heading {display:flex;align-items:center;gap:4px;flex-wrap:wrap;padding:10px;border-bottom:1px solid var(--edge)}
+.cc-source {margin:8px 12px;min-width:0;max-width:calc(100% - 24px);text-overflow:ellipsis}
+.cc-work-tools .cc-switch {margin:0 auto 0 0;flex:1;max-width:21rem;min-width:0;flex-wrap:wrap}
+.cc-work-tools .cc-switch button {padding-inline:8px}
+.cc-work-tools > button {display:grid;place-items:center;font-size:1.3rem;width:36px;height:36px;padding:0;border:0;background:transparent}
+.cc-work-tools > button:hover {background:var(--surface-hover)}
+.cc-change-heading {padding:0 0 10px;justify-content:space-between}
+.cc-changes summary {padding:12px 0;cursor:pointer}
+.cc-changes .changes-file-head {flex-wrap:wrap}
+.cc #workspace .tools .location {flex-wrap:wrap}
+.cc #workspace .tools .location input {min-width:90px}
+@container center (max-width:800px) {
+  .cc .cc-layout[data-workspace] > :is(.cc-middle,.pane-grip),.cc-work-tools > .cc-expand {display:none}
+  .cc .cc-layout[data-workspace] #workspace {flex:1;border:0}
+}

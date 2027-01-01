@@ -1950,6 +1950,9 @@ body.sizing iframe {pointer-events:none}
 .tools .image-zoom img {max-width:100%; display:block}
 .tools .image-zoom.actual,.tools .image-zoom.actual img {max-width:none;cursor:zoom-out;}
 .tools :is(audio,video) {display:block; width:100%;max-height:100%;margin:auto}
+.qm-prototype { display:flex; flex-direction:column; min-height:0; height:100%; gap:8px; }
+.qm-prototype small { padding:6px 10px; color:var(--muted); }
+.qm-prototype iframe {flex:1;min-height:0;border:0;width:100%;background:white}
 .tools .web-surface,.tools iframe {border:0; flex:1; min-height:0; width:100%; background:var(--bg);}
 .tools .tool-empty {padding:clamp(1rem,8cqw,3rem);color:var(--muted);}
 .tools .tool-empty svg {color:var(--accent)}

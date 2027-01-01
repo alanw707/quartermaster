@@ -4,6 +4,7 @@ import { ApiError, json, type Router } from "./router.ts";
 import { openRecord } from "./sessions-api.ts";
 
 const formats = new Map(Object.entries({
+  ".html": "text/plain", ".htm": "text/plain",
   ".md": "text/markdown", ".markdown": "text/markdown", ".mdx": "text/markdown", ".txt": "text/plain",
   ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
   ".webp": "image/webp", ".avif": "image/avif", ".bmp": "image/bmp", ".svg": "image/svg+xml",
@@ -36,7 +37,7 @@ export function addPreviewRoutes(router: Router) {
         return json({ entries });
       }
       const type = format(target);
-      if (!info.isFile() || !type || type !== format(path)) throw new ApiError(415, "Choose Markdown, text, an image, audio or video.");
+      if (!info.isFile() || !type || type !== format(path)) throw new ApiError(415, "Choose HTML, Markdown, text, an image, audio or video.");
       if (info.size > (type.startsWith("text/") ? 4 : 512) * 1024 ** 2) throw new ApiError(413, "This file exceeds the preview limit (4 MB text, 512 MB media).");
       return new Response(Bun.file(target), { headers: { "content-type": type, "cache-control":"no-store", "x-content-type-options":"nosniff", "content-security-policy":"default-src 'none'; sandbox" } });
     } catch (error) {

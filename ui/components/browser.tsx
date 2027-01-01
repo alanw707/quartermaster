@@ -1,9 +1,28 @@
-import {useLayoutEffect, useRef, useState} from "preact/hooks";
+import {useLayoutEffect, useMemo, useRef, useState} from "preact/hooks";
 import {desktopTool, request} from "../api.ts";
 import {canPickFolder} from "../state/folder-picker.ts";
 import {messageOf} from "../format.ts";
 import {Markdown} from "./markdown.tsx";
 import {Beacon} from "./team.tsx";
+
+/** Render static mockups without giving project markup access to the app, network or navigation. */
+export function Prototype({ html }: { html: string }) {
+  const source = useMemo(() => {
+    const template = document.createElement("template");
+    template.innerHTML = html;
+    for (const node of template.content.querySelectorAll("script,iframe,frame,base,link,meta,object,embed,svg,math,template")) node.remove();
+    for (const node of template.content.querySelectorAll("*")) {
+      for (const attr of [...node.attributes]) {
+        if (/^(on|href$|action$|formaction$|target$|ping$|autofocus$)/i.test(attr.name)) node.removeAttribute(attr.name);
+      }
+    }
+    return `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'"><style>body{background:white;color:black}</style>` + template.innerHTML;
+  }, [html]);
+  return <div class="qm-prototype">
+    <small>Static preview · For interactive apps, open the local server URL in Preview.</small>
+    <iframe title="Prototype preview" sandbox="" referrerPolicy="no-referrer" srcDoc={source} />
+  </div>;
+}
 
 type Entry = {name:string; kind:string};
 type Preview = {entries:Entry[]} | {type:string; text?:string; media?:string};
@@ -187,6 +206,7 @@ export function BrowserPanel({id}: {id?:string}) {
           }
         }}>
         {preview.type==="text/markdown" ? <Markdown text={preview.text ?? ""}/> :
+          preview.type==="text/plain" && /\.html?$/i.test(path) ? <Prototype html={preview.text ?? ""}/> :
           preview.type==="text/plain" ? <pre>{preview.text}</pre> :
           preview.type.startsWith("image/") ? <button class={"image-zoom"+(zoom?" actual":"")} onClick={()=>setZoom(!zoom)} title={zoom?"Fit image":"Actual size"}><img onError={badMedia} src={preview.media} alt={path}/></button> :
           preview.type.startsWith("audio/") ? <audio controls src={preview.media} onError={badMedia}/> :

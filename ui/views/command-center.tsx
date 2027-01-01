@@ -10,6 +10,9 @@ import { elapsed } from "../components/turns.tsx";
 import { CenterJob } from "../components/center-job.tsx";
 import { CenterCore } from "../components/center-core.tsx";
 import { useCenterVoice } from "../state/center-voice.ts";
+import { CenterWorkspace, type Workspace } from "../components/center-workspace.tsx";
+import { Splitter } from "../components/panes.tsx";
+import { chatLink } from "../state/preview.ts";
 import { Composer } from "../components/composer.tsx";
 import { EarlierMessages } from "../components/history.tsx";
 import { Markdown } from "../components/markdown.tsx";
@@ -66,7 +69,15 @@ function Activity({ since, action }: { since?: number; action: string }) {
   </div>;
 }
 
-function Conversation({ session, promptOwner = session, open, snapshot }: { snapshot: Snapshot; session: LiveSession; promptOwner?: LiveSession; open: (entry: ListEntry, intent?: "accept" | "discard") => void }) {
+function Reply({text, preview}: {text:string; preview:(html:string)=>void}) {
+  const html = useMemo(() => /^\x60{3}html[ \t]*\r?\n([\s\S]*?)^\x60{3}[ \t]*\r?$/im.exec(text)?.[1], [text]);
+  return <>
+    {html && <button class="cc-report-link" onClick={() => preview(html)}>Preview prototype</button>}
+    <Markdown text={text}/>
+  </>;
+}
+
+function Conversation({ session, promptOwner = session, open, snapshot, preview, review }: { review:(id:string)=>void; preview: (html?:string)=>void; snapshot: Snapshot; session: LiveSession; promptOwner?: LiveSession; open: (entry: ListEntry, intent?: "accept" | "discard") => void }) {
   const [lookup, show] = useState<Lookup>();
   const [answered, setAnswered] = useState("");
   const log = useRef<HTMLDivElement>(null);
@@ -123,7 +134,7 @@ function Conversation({ session, promptOwner = session, open, snapshot }: { snap
   const transfers = new Map<string, string>();
   const messages = session.entries.value.flatMap((entry, i) => {
     if (entry.kind === "line" && entry.cls === "failure") return [failure(entry.text, lastRequest, i)];
-    if (entry.kind === "reply") return [<Markdown key={i} text={entry.text.value} streaming={entry.streaming.value} />];
+    if (entry.kind === "reply") return [entry.streaming.value ? <Markdown key={i} text={entry.text.value} streaming /> : <Reply key={i} text={entry.text.value} preview={preview} />];
     const call = entry.kind === "tool" ? entry : entry.kind === "exchange" && entry.item.kind === "tool_call" ? entry.item : undefined;
     if (call?.name === "coordinate" && call.arguments?.action === "send")
       transfers.set(call.toolCallId, call.arguments.target);
@@ -144,14 +155,14 @@ function Conversation({ session, promptOwner = session, open, snapshot }: { snap
     }
     if (item.kind === "reply" && item.stopReason === "error")
       return [<div key={i}>{item.text && <Markdown text={item.text} />}{failure(item.errorMessage || "The provider did not complete the reply.", lastRequest, i)}</div>];
-    return item.kind === "reply" ? [<Markdown key={i} text={item.text} />] : [];
+    return item.kind === "reply" ? [<Reply key={i} text={item.text} preview={preview} />] : [];
   });
   useLayoutEffect(() => {
     const el = log.current;
     if (el && follow.current) el.scrollTop = el.scrollHeight;
   });
   return <>
-    <div class="cc-thread" ref={log} role="region" aria-label="Conversation" tabIndex={0}
+    <div class="cc-thread" onClickCapture={e => chatLink(e, { id:session.id, open: () => preview() })} ref={log} role="region" aria-label="Conversation" tabIndex={0}
       onScroll={e => { const el = e.currentTarget; follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40; }}>
       <div class="cc-messages">
         {session.session.autoFrom && <EarlierMessages from={session.session.autoFrom} />}
@@ -159,7 +170,8 @@ function Conversation({ session, promptOwner = session, open, snapshot }: { snap
         {reviews.map(row => <div class="cc-decision" key={row.id} role="group" aria-label={"Changes from " + (row.title || row.route?.name || "worker")}>
           <strong>{row.title || row.route?.name || "Worker"} · {row.changedFiles} {row.changedFiles === 1 ? "file" : "files"} to review</strong>
           <button onClick={() => open(row, "accept")}>Accept…</button>
-          <button onClick={() => open(row)}>Look first</button>
+          <button onClick={() => review(row.id)}>View changes</button>
+          <button onClick={() => open(row)}>Job details</button>
           <button onClick={() => open(row, "discard")}>Discard…</button>
         </div>)}
         {answered && <p class="cc-assigned" role="status">{answered}</p>}
@@ -283,6 +295,19 @@ export function CommandCenter() {
     }
   }, [current?.id, current?.lead]);
   const session = current && tabs.get(current.id);
+  const [workspace, change] = useState<Workspace>();
+  const [expanded, expand] = useState(false);
+  const workspaceButton = useRef<HTMLButtonElement>(null);
+  const panel = current && workspace?.owner === current.id ? workspace : undefined;
+  useEffect(() => { change(undefined); expand(false); }, [current?.id]);
+  const closeWorkspace = () => {
+    change(undefined);
+    expand(false);
+    workspaceButton.current?.focus({preventScroll:true});
+  };
+  const preview = (html?:string) => {
+    if (current) change({owner:current.id, tab:html ? "prototype" : "preview", html, revision:(panel?.revision ?? 0) + 1});
+  };
   useEffect(() => {
     if (!tauri() || !current?.lead || session || !known) return;
     let stale = false;
@@ -356,15 +381,19 @@ export function CommandCenter() {
       <button aria-label="Agent usage" class="cc-usage" title={`${data ? count(data.tokens) : "—"} tokens today across all projects`} onClick={() => setReportOpen(true)}>
         Usage
       </button>
-      <button aria-pressed={focus} title={focus ? "Show the work panel" : "Hide the work panel"} onClick={() => {
-        localStorage.setItem(focusKey, focus ? "0" : "1");
-        setFocus(!focus);
+      {current && <button ref={workspaceButton} aria-expanded={!!panel} aria-controls="workspace"
+        title="Preview project files, prototypes and code changes" onClick={() => panel ? closeWorkspace() : preview()}>Workspace</button>}
+      <button aria-pressed={focus && !panel} title={panel ? "Close workspace and focus on chat" : focus ? "Show the work panel" : "Hide the work panel"} onClick={() => {
+        if (panel) closeWorkspace();
+        const next = !!panel || !focus;
+        localStorage.setItem(focusKey, next ? "1" : "0");
+        setFocus(next);
         setHighlight("");
       }}>Focus</button>
       <button onClick={() => go({ view: "sessions" })}>Sessions</button>
     </header>
-    <div class="cc-layout">
-      {!focus && <aside class="cc-agents" aria-label="Activity">
+    <div class="cc-layout" data-workspace={panel ? expanded ? "full" : "split" : undefined}>
+      {!focus && !panel && <aside class="cc-agents" aria-label="Activity">
         <h3>Work <button class="cc-report-link" onClick={() => { workPosition.current = undefined; setDetail({}); }}>All work</button></h3>
         <div class="cc-switch" role="group" aria-label="Activity view">
           <button aria-pressed={!timeline} onClick={() => setTimeline(false)}>Jobs</button>
@@ -408,7 +437,7 @@ export function CommandCenter() {
         {error && <p role="alert">{error} <button onClick={() => setRetry(n => n + 1)}>Retry</button></p>}
         {attention.length > 0 && <div class="cc-attention">{attention.map(j =>
           <button key={j.entry.id} title={j.title} onClick={() => open(j.entry)}>{states[j.state][1]} · {j.title}</button>)}</div>}
-        {known && session?.running ? <Conversation key={session.id} snapshot={{ jobs, data, projects, notice }} session={session} promptOwner={promptOwner} open={open} /> :
+        {known && session?.running ? <Conversation preview={preview} review={source => change({owner:session.id,source,tab:"changes"})} key={session.id} snapshot={{ jobs, data, projects, notice }} session={session} promptOwner={promptOwner} open={open} /> :
           known && <div class="cc-begin">
             {promptOwner && <WorkerDecision session={promptOwner} promptOwner={promptOwner} />}
             {!current?.lead && <button onClick={start}>Start conversation</button>}
@@ -416,6 +445,10 @@ export function CommandCenter() {
             <p>{current?.lead ? (tauri() ? "Opening Quartermaster…" : current.title || "Quartermaster") : "One conversation for all your projects. Choose a home folder for new work."}</p>
           </div>}
       </div>
-   </div>
+      {panel && <>
+        {!expanded && <Splitter side="right" center/>}
+        <CenterWorkspace jobs={jobs} key={panel.owner} panel={panel} change={change} close={closeWorkspace} expanded={expanded} toggle={() => expand(!expanded)}/>
+      </>}
+    </div>
   </section>;
 }

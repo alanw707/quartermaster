@@ -151,7 +151,7 @@ export function ChangesPanel({ id }: { id: string }) {
   );
 }
 
-function ChangedFileView({ file, restore }: { file: ChangedFile; restore?: () => void }) {
+export function ChangedFileView({ file, restore }: { file: ChangedFile; restore?: () => void }) {
   const shown = file.beforeText !== undefined && file.afterText !== undefined;
   return (
     <div class="changes-file" data-path={file.path}>

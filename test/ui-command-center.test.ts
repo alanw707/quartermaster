@@ -303,3 +303,67 @@ test("one desktop lead directs another project with consent and keeps the same d
     box.cleanup();
   }
 }, 30000);
+
+test("Workspace opens conversation links, isolated prototypes and recorded diffs without losing the draft", async () => {
+  const browser = await chromium.launch({channel:"msedge"});
+  const box = sandbox(), fake = startFakeProvider();
+  let core: Served | undefined;
+  let hits = 0;
+  const server = Bun.serve({hostname:"127.0.0.1",port:0,fetch:() => {
+    hits++;
+    return new Response("Interactive preview",{headers:{"content-type":"text/html"}});
+  }});
+  try {
+    await box.run(["login", "anthropic"], "sk-ant-test-0000-not-a-real-key\n");
+    const mockup = "<h1>Order preview</h1><script>document.body.innerHTML='Ran script'</script><img src='" + server.url + "'>";
+    fake.script({chunks:[],toolUse:{id:"write",name:"write",input:{path:"sample.html",content:mockup}}},
+      {chunks:["[Open sample](sample.html) or [Local app](" + server.url + ")\n\n```html\n<h1>Inline sample</h1>\n```"]});
+    core = await serve(box,{QM_ANTHROPIC_BASE_URL:fake.url});
+    const page = await browser.newPage({viewport:{width:1440,height:850}});
+    page.setDefaultTimeout(7000);
+    await page.goto(core.open);
+    await page.getByRole("button",{name:"App menu"}).click();
+    await page.getByRole("link",{name:"Command center"}).click();
+    const response = await core.api("/api/sessions",{method:"POST",headers:{"content-type":"application/json"},
+      body:JSON.stringify({provider:"anthropic",model:"claude-sonnet-4-5",permissionLevel:"yolo",cwd:box.work})});
+    expect(response.status).toBe(201);
+    await page.getByRole("button",{name:"Continue conversation"}).click();
+    const field = page.locator(".cc #field-message"), panel = page.locator("#workspace");
+    await field.fill("Build a prototype");
+    await field.press("Enter");
+    const link = page.getByRole("link",{name:"Open sample"});
+    await link.waitFor();
+    expect(await panel.count()).toBe(0);
+    await field.fill("Keep this draft");
+    await link.click();
+    const frame = page.frameLocator("#workspace iframe");
+    await frame.getByText("Order preview").waitFor();
+    expect(hits).toBe(0);
+    expect(await page.locator(".cc-agents").count()).toBe(0);
+    const width = await panel.evaluate(el => el.clientWidth);
+    await page.getByRole("separator",{name:"Resize tools"}).press("ArrowLeft");
+    expect(await panel.evaluate(el => el.clientWidth)).toBeGreaterThan(width);
+    await page.getByText("Preview prototype",{exact:true}).click();
+    await frame.getByText("Inline sample").waitFor();
+    await panel.getByRole("button",{name:"Changes",exact:true}).click();
+    await panel.locator(".changes-file[data-path='sample.html']").waitFor();
+    expect(await panel.innerText()).toContain("Order preview");
+    await panel.getByRole("button",{name:"Expand workspace"}).click();
+    expect(await field.isVisible()).toBe(false);
+    await panel.getByRole("button",{name:"Restore split view"}).click();
+    await page.getByRole("link",{name:"Local app"}).click();
+    await frame.getByText("Interactive preview").waitFor();
+    await page.setViewportSize({width:360,height:780});
+    expect(await panel.evaluate(el=>el.scrollWidth <= el.clientWidth)).toBe(true);
+    await panel.getByRole("button",{name:"Close workspace"}).click();
+    expect(await field.inputValue()).toBe("Keep this draft");
+    expect(await panel.count()).toBe(0);
+    expect(fake.requests.length).toBe(2);
+  } finally {
+    server.stop(true);
+    await browser.close();
+    await core?.stop();
+    await fake.stop();
+    box.cleanup();
+  }
+}, 45000);

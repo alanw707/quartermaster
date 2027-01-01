@@ -242,7 +242,7 @@ export function App() {
             : <View key={seq} route={current} />}
         </div>
       </main>
-      {drawerOpen.value && <><Splitter side="right" /><Drawer /></>}
+      {current.view !== "center" && drawerOpen.value && <><Splitter side="right" /><Drawer /></>}
       <Studio />
       <Announcer />
     </>
