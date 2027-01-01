@@ -299,7 +299,14 @@ test("Command center shortcuts preserve the review gates and return from every s
   fake.release();
   await page.locator(".cc-thread").getByText("Check the note.").waitFor();
   const review = page.locator(".cc-decision");
-  await review.getByText("Look first").click();
+  await review.getByText("View changes").click();
+  const workspace = page.locator("#workspace");
+  const diff = workspace.locator(".combined-file[data-path='note.txt']");
+  await diff.locator("summary").click();
+  await diff.locator(".diff").waitFor();
+  expect(existsSync(join(box.work, "note.txt"))).toBe(false);
+  await workspace.getByRole("button", { name:"Close workspace" }).click();
+  await review.getByText("Job details").click();
   const job = page.locator(".cc-work");
   await job.getByText("See every step", { exact: false }).click();
   await page.getByRole("button", { name: "Back to job", exact: false }).click();
