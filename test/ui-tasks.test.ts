@@ -170,7 +170,17 @@ test("the plan and command share a compact surface, with recent output one click
   for (const width of [320, 1280]) {
     await page.setViewportSize({ width, height: 800 });
     await page.emulateMedia({ colorScheme: width === 320 ? "dark" : "light" });
-    await plan.locator("summary").click();
+    const summary = plan.locator("summary");
+    const arrow = () => summary.evaluate(el => {
+      const view = el.ownerDocument.defaultView!;
+      const style = view.getComputedStyle(el, "::before");
+      return [style.content, style.borderRightStyle, view.getComputedStyle(el).listStyleType];
+    });
+    expect(await arrow()).toEqual(['""', "solid", "none"]);
+    await summary.press("Enter");
+    expect(await arrow()).toEqual(['""', "solid", "none"]);
+    expect(await plan.locator("progress").count()).toBe(0);
+    expect(await plan.locator(".in_progress").evaluate(el => Math.abs(el.getBoundingClientRect().top - el.parentElement!.parentElement!.getBoundingClientRect().top))).toBeLessThan(2);
     const bounds = await plan.evaluate(el => {
       const doc = el.ownerDocument;
       const box = el.getBoundingClientRect();
