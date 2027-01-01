@@ -65,6 +65,7 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
   const handoffRules = resolvePrompt("HANDOFF-RULES.md", cwd);
   const appends = appendSystemFiles(cwd);
   const builtin = system.layer === "builtin";
+  const routing = options.agent?.name === "bots/quartermaster.md" ? resolvePrompt("LEAD.md", cwd) : undefined;
   const persona = options.agent ?? (builtin ? resolvePrompt("PERSONA.md", cwd) : undefined);
   const instructionFiles = findInstructionFiles(cwd);
   const environment = environmentOf(cwd, options.shell, options.now);
@@ -109,6 +110,7 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
       const template = environment.gitBranch ? system.text : system.text.replace(" (branch: {{gitBranch}})", "");
       addLine(fillPlaceholders(template, environment), "base_instructions", spanSource(system));
       if (persona) addLine(persona.text.trimEnd(), "persona", spanSource(persona), "\n\n");
+      if (routing) addLine(routing.text.trimEnd(), "persona", spanSource(routing), "\n\n");
       addAlwaysOn(add, builder.systemPrompt ? "\n\n" : "", "\n");
       if (skillsHeading) {
         const heading = skillsHeading.text;
@@ -162,6 +164,7 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
     if (!builtin) {
       render(system);
       if (persona) add((builder.systemPrompt ? "\n\n" : "") + persona.text.trimEnd(), "persona", spanSource(persona));
+      if (routing) add("\n\n" + routing.text.trimEnd(), "persona", spanSource(routing));
     }
     const appendSystem = appends.filter(render);
     // A custom SYSTEM.md has no place for them, so they follow everything else.
@@ -203,7 +206,7 @@ export function sessionPrompts(options: SessionPromptOptions): SessionPrompts {
     Object.entries(tools).map(([tool, prompt]) => [tool, fillPlaceholders(prompt.text, { ...environment, catalogue: options.catalogue ?? "" }).trimEnd()]),
   );
 
-  const used = [system, ...(appliedPersona ? [appliedPersona] : []), ...(appliedSkillsHeading ? [appliedSkillsHeading] : []), ...(alwaysOnHeading ? [alwaysOnHeading] : []), handoff, handoffRules, ...Object.values(tools)];
+  const used = [system, ...(routing ? [routing] : []), ...(appliedPersona ? [appliedPersona] : []), ...(appliedSkillsHeading ? [appliedSkillsHeading] : []), ...(alwaysOnHeading ? [alwaysOnHeading] : []), handoff, handoffRules, ...Object.values(tools)];
   const sources = Object.fromEntries(used.map((prompt) => [prompt.name, prompt.source]));
   const projectFiles = [
     ...used.filter((prompt) => prompt.layer === "project").map((prompt) => projectFileName("prompts", ...prompt.name.split("/"))),

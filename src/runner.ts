@@ -41,6 +41,16 @@ export type Session = PublicSession;
 
 /** Keep the concrete fields private to the runner modules. */
 class SessionEngine extends RunnerFields implements RunnerContext {
+  // Keep the existing permission gate and cancellation owner until writes
+  // settle. Only the successor should spend tokens interpreting the results.
+  holdLeadReports() {
+    if (this.bot?.name !== "quartermaster" || !this.current || !this.groups.size || this.holdForHandoff) return false;
+    this.holdForHandoff = true;
+    return true;
+  }
+  heldLeadReports() {
+    return this.holdForHandoff && !this.groups.size && !this.userStopped ? this.workerNotes : undefined;
+  }
   readonly trackGroup = steering.trackGroup;
   readonly waitOrSteer = steering.waitOrSteer;
   readonly takeSteering = steering.takeSteering;

@@ -10,10 +10,10 @@ GitHub: #291
 
 **Covers stories:** 1, 2, 11
 
-**Status:** in progress. [Routing evidence](../astra-routing.md). The trusted lead persona is fixed. User-overridable routing guidance remains open.
+**Status:** in progress. [Routing evidence](../astra-routing.md). The trusted lead persona is fixed. LEAD.md replaces routing guidance without changing the allowed agents or tools.
 
-- [ ] Instructions for the lead, written like the other prompts and replaceable in the same way: when to answer, when to start one job, when to split, and when to ask first.
-- [ ] A question is answered directly. A small change is one job for a fast agent. Separate requests are separate jobs. Steps that depend on each other are one job.
+- [x] Instructions for the lead, written like the other prompts and replaceable in the same way: when to answer, when to start one job, when to split, and when to ask first.
+- [x] A question is answered directly. A small change is one job for a fast agent. Separate requests are separate jobs. Steps that depend on each other are one job.
 - [x] `delegate` takes `title` and `steps`, both optional, within the spec's definition budgets. Titles are plain words with no file names or code.
 - [x] Agents mark a step as they begin it. Two ways are compared by tokens per job, and the cheaper one is used.
 - [x] The lead says in one line what it started. Each job in that line opens it.

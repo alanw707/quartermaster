@@ -58,13 +58,13 @@ export async function waitOrSteer<T>(this: RunnerContext, work: Promise<T>) {
 // Don't wait for outstanding workers until the loop would otherwise finish.
 export function takeSteering(this: RunnerContext) {
   const user = this.queue.take(["steer"]);
-  if (this.bot?.name === "quartermaster" && user.length) return this.recorder.deliver(user);
+  if (this.bot?.name === "quartermaster" && (user.length || this.holdForHandoff)) return this.recorder.deliver(user);
   const notes = this.workerNotes.splice(0).map(text => ({ text, kind: "steer" as const, by: "worker reports", id: "" }));
   return this.recorder.deliver([...notes, ...user]);
 }
 
 export async function nextMessages(this: RunnerContext, signal: AbortSignal) {
-  while (!signal.aborted && this.groups.size && !this.workerNotes.length && !this.queue.items.some(m => m.kind === "steer")) {
+  while (!signal.aborted && this.groups.size && (this.holdForHandoff || !this.workerNotes.length) && !this.queue.items.some(m => m.kind === "steer")) {
     await this.waitOrSteer(Promise.race(this.groups));
   }
   if (signal.aborted) return [];
@@ -74,6 +74,9 @@ export async function nextMessages(this: RunnerContext, signal: AbortSignal) {
     await this.waitOrSteer(Promise.race([Promise.all(this.groups), Bun.sleep(1500)]));
     if (signal.aborted) return [];
   }
+  // The handoff may have been requested during the coalescing window.
+  if (this.holdForHandoff && this.groups.size && !this.queue.items.some(m => m.kind === "steer"))
+    return this.nextMessages(signal);
   const ready = this.takeSteering();
   if (ready.length) return ready;
   const follow = this.recorder.deliver(this.queue.take(["followUp"]));
@@ -163,6 +166,7 @@ export async function turn(this: RunnerContext, text: string, marker?: WrittenBy
 export function openTurn(this: RunnerContext): AbortController {
   const controller = new AbortController();
   this.userStopped = false;
+  this.holdForHandoff = false;
   this.leadJobs = 0;
   this.current = controller;
   this.stopAsked = undefined;

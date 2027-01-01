@@ -72,6 +72,19 @@ test("Command center follows real sessions, preserves drafts and Focus, and watc
     await page.locator(".cc-thread").getByText("Permission declined.").waitFor();
     expect(await field.inputValue()).toBe("Keep this while I decide");
     expect(await prompt.count()).toBe(0);
+    // A second conversation in this project can ask without stealing the draft.
+    const other = await core.api("/api/sessions", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ provider: "anthropic", model: "claude-sonnet-4-5", permissionLevel: "ask", cwd: box.work }) });
+    const { id } = await other.json() as { id: string };
+    fake.script({ chunks: [], toolUse: { id: "another", name: "shell", input: { command: "echo another", summary: "Another check" } } },
+      { chunks: ["Skipped."] });
+    await core.api("/api/sessions/" + id + "/messages", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text: "Check another task" }) });
+    await prompt.getByText("echo another", { exact: false }).first().waitFor();
+    expect(await field.inputValue()).toBe("Keep this while I decide");
+    await prompt.getByRole("button", { name: "Deny" }).click();
+    await prompt.waitFor({ state: "detached" });
+    expect(await field.inputValue()).toBe("Keep this while I decide");
     expect(errors).toEqual([]);
   } finally {
     await browser.close();

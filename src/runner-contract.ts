@@ -89,6 +89,8 @@ export interface Session {
   };
   readonly permissionLevel: PermissionLevel;
   readonly access: Access | undefined;
+  holdLeadReports(): boolean;
+  heldLeadReports(): readonly string[] | undefined;
   steerNow(): void;
   beginGoalTurn(id: string): () => void;
   stopGoalJobs(id: string): Promise<boolean>;

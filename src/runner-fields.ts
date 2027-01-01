@@ -122,6 +122,7 @@ export abstract class RunnerFields {
   readonly groups = new Set<Promise<void>>();
   readonly workerNotes: string[] = [];
   leadJobs = 0;
+  holdForHandoff = false;
 
   replyController?: AbortController | undefined;
   userStopped = false;

@@ -1088,12 +1088,13 @@ export class LiveSession {
   }
 
   async handOff(): Promise<void> {
+    const busy = this.busy.value;
     this.problem.value = undefined;
     this.busy.value = true;
     try {
       await post(`${this.base}/handoff`, {});
     } catch (error) {
-      this.busy.value = false;
+      this.busy.value = busy;
       this.say(error);
     }
   }

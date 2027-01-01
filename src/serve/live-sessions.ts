@@ -873,6 +873,12 @@ export class LiveSession {
    * before the next message is taken. A drafting turn clears it.
    */
   private async afterTurn(): Promise<void> {
+    if (!this.ended && !this.unsafeToResume && this.session.heldLeadReports()) {
+      const handoff = buildHandoffByRules(this.session);
+      this.handedOff(handoff);
+      this.close("handoff");
+      return;
+    }
     for (;;) {
       const due = this.session.handoffDue;
       if (due) await this.draft(due);
@@ -895,9 +901,11 @@ export class LiveSession {
     return this.suggested.text;
   }
 
-  /** Ask for a Handoff, as `/handoff` does; refused while a turn runs. Also the retry after a drafting failure. */
+  /** A lead may reserve its pending worker reports for the successor. */
   requestHandoff(): void {
     if (this.chatOnly) throw new SwitchRefused("Start a project session to use Handoffs.");
+    if (!this.ended && this.running && !this.handoff && !this.studio.stageWaiting &&
+        !this.session.workflowNow && !this.correction && this.session.holdLeadReports()) return;
     this.refuseUnlessIdle();
     this.track(this.draft());
   }

@@ -12,11 +12,11 @@ import { computed, signal } from "@preact/signals";
 import { messageOf } from "../format.ts";
 
 export type Route =
-  | { view: "center"; conversation?: string }
+  | { view: "center"; conversation?: string; job?: string; threadTop?: number; jobTop?: number }
   | { view: "projects" }
   | { view: "maintenance" }
   | { view: "sessions" }
-  | { view: "session"; id: string }
+  | { view: "session"; id: string; backToJob?: { conversation?: string; job: string; threadTop?: number; jobTop: number } }
   | { view: "live"; id: string }
   /** A new session in the default project folder, or in `folder`; `choose` leaves the folder to be picked. */
   | { view: "new"; center?: boolean; choose?: boolean; fromChat?: string; folder?: string; story?: { id: string; projectId: string; revision: number; text: string } }

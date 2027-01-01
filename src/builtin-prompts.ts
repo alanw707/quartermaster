@@ -1,6 +1,7 @@
 
 // The built-in texts, embedded in the executable as text (as prices/ is), so `qm.exe` needs no file beside it.
 import builtinSystem from "../prompts/SYSTEM.md" with { type: "text" };
+import builtinLead from "../prompts/LEAD.md" with { type: "text" };
 import builtinPersona from "../prompts/PERSONA.md" with { type: "text" };
 import builtinSkillsHeading from "../prompts/SKILLS-HEADING.md" with { type: "text" };
 // Issue #101: the heading for `skills.catalogue: "names"`, and the one over always-on skills' bodies.
@@ -83,6 +84,7 @@ import builtinBrowser from "../prompts/tools/browser.md" with { type: "text" };
 /** Every built-in prompt file, by name. A tool's description is `tools/<tool name>.md`. */
 export const BUILTIN_PROMPTS: Readonly<Record<string, string>> = {
   "SYSTEM.md": builtinSystem,
+  "LEAD.md": builtinLead,
   "PERSONA.md": builtinPersona,
   "SKILLS-HEADING.md": builtinSkillsHeading,
   "SKILLS-HEADING-NAMES.md": builtinSkillsHeadingNames,

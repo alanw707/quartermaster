@@ -155,6 +155,18 @@ export function App() {
     root.classList.toggle("nav-hidden", collapsed.value);
   }, [sizes["--sidebar-size"], sizes["--drawer-size"], collapsed.value]);
   const { seq, route: current } = route.value;
+  const back = current.view === "session" && current.backToJob;
+  useLayoutEffect(() => {
+    if (!back) return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing || event.defaultPrevented || drawerOpen.peek() ||
+          document.querySelector("dialog[open], :popover-open, input:focus, textarea:focus")) return;
+      event.preventDefault();
+      go({ view: "center", ...back });
+    };
+    window.addEventListener("keydown", escape);
+    return () => window.removeEventListener("keydown", escape);
+  }, [back]);
   const [nav, setNav] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => { setNav(false); }, [seq]);
@@ -219,6 +231,7 @@ export function App() {
             <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M2 4h16M2 10h16M2 16h16" stroke="currentColor" stroke-width="1.6" /></svg>
           </button>
           {collapsed.value && <SidebarToggle />}
+          {back && <button type="button" onClick={() => go({ view: "center", ...back })}>← Back to job</button>}
           <TabBar />
           <AppMenu />
         </div>

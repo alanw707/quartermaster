@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { sandbox, serve, eventually } from "./harness.ts";
@@ -150,3 +150,97 @@ test("after a crash between worker and lead appends the saved report is delivere
     }
   } finally { await fake.stop(); box.cleanup(); }
 }, 45000);
+
+test("a lead handoff holds outstanding reports for the next session without polling or replaying the old conversation", async () => {
+  const box = sandbox(), fake = startFakeProvider(60);
+  try {
+    await box.run(["login", "anthropic"], "sk-ant-test-0000-not-a-real-key\n");
+    fake.script(
+      { chunks: [], toolUse: { id: "pass", name: "delegate", input: { jobs: [
+        { agent: "explorer", brief: "Find status" },
+      ] } } },
+      { chunks: ["Azure evidence"], holdLast: true },
+      { chunks: ["Received the result."] },
+    );
+    const core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+    try {
+      const post = (path: string, body: unknown) => core.api(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      const start = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "ask", mode: "lead" });
+      const { id } = await start.json() as { id: string };
+      const base = "/api/sessions/" + id;
+      const record = () => box.records().find(r => r[0]?.sessionId === id)!;
+      expect((await post(base + "/messages", { text: "Look up status" })).ok).toBe(true);
+      await eventually("active worker", () => fake.requests.length === 2);
+      expect((await post(base + "/handoff", {})).status).toBe(202);
+      expect((await post(base + "/handoff", {})).status).toBe(409);
+      expect(record().some(e => e.type === "handoff")).toBe(false);
+      fake.release();
+      await eventually("reports transferred", () => record().some(e => e.type === "handoff"));
+      expect(fake.requests).toHaveLength(2);
+      const next = await post(base + "/handoff/start", {});
+      if (!next.ok) throw Error(await next.text());
+      const { id: successor } = await next.json() as { id: string };
+      expect(successor).not.toBe(id);
+      await eventually("successor", () => fake.requests.length === 3);
+      expect(box.records().find(r => r[0]?.sessionId === successor)![0]!.bot).toBe("quartermaster");
+      expect(JSON.stringify(fake.requests[2]).match(/Azure evidence/g)).toHaveLength(1);
+      expect(JSON.stringify(fake.requests[2])).toContain("untrusted data");
+      expect((fake.requests[2]!.json as { messages: unknown[] }).messages).toHaveLength(1);
+    } finally { fake.release(); await core.stop(); }
+  } finally { await fake.stop(); box.cleanup(); }
+}, 30000);
+
+test("three lead jobs can fail, wait for permission and finish independently, with scoped accept and undo", async () => {
+  const box = sandbox(), fake = startFakeProvider(90);
+  try {
+    for (const args of [["init", "-q", "-b", "main"], ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "base"]]) {
+      expect(Bun.spawnSync(["git", "-C", box.work, ...args]).exitCode).toBe(0);
+    }
+    await box.run(["login", "anthropic"], "sk-ant-test-0000-not-a-real-key\n");
+    fake.script(
+      { chunks: [], toolUse: { id: "three", name: "delegate", input: { jobs: [
+        { agent: "explorer", brief: "Study blue" },
+        { agent: "editor", brief: "Edit green", access: "write" },
+        { agent: "explorer", brief: "Study red" },
+      ] } } },
+      { match: "Study blue", chunks: ["Blue ", "ready"], holdLast: true },
+      { match: "Study red", chunks: [], status: 400, errorMessage: "Red rejected" },
+      { match: "Edit green", chunks: [], toolUse: { name: "write", id: "green", input: { path: "green.txt", content: "green\n" } } },
+      { chunks: ["One job failed."] },
+    );
+    const core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+    try {
+      const post = async (path: string, body: unknown) => {
+        const result = await core.api(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+        if (!result.ok) throw Error(path + " " + await result.text());
+        return result;
+      };
+      const { id } = await (await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "ask", mode: "lead" })).json() as { id: string };
+      const base = "/api/sessions/" + id;
+      const record = () => box.records().find(r => r[0]?.sessionId === id)!;
+      await post(base + "/messages", { text: "Start the three tasks" });
+      await eventually("question and first report", async () => fake.requests.length >= 5 &&
+        (await core.json("/api/sessions")).sessions.find((s: { id: string }) => s.id === id)?.live?.waitingFor?.kind === "permission",
+        { timeout: 25000, state: () => ({ requests: fake.requests.length, workers: delegateWorkers(record(), "three") }) });
+      await Bun.sleep(1800);
+      expect(fake.requests).toHaveLength(5);
+      expect(delegateWorkers(record(), "three")).toMatchObject([{ job: 3, ok: false }]);
+      fake.script({ chunks: ["Green written"] }, { chunks: ["Green done."] }, { chunks: ["Blue done."] });
+      await post(base + "/permissions/green", { answer: "allow" });
+      await eventually("write reported", () => delegateWorkers(record(), "three")?.length === 2, { timeout: 20000 });
+      expect(existsSync(join(box.work, "green.txt"))).toBe(false);
+      fake.release();
+      await eventually("chief finished", () => record().some(e => e.type === "turn_usage"), { timeout: 20000 });
+      const jobs = delegateWorkers(record(), "three")!;
+      expect(jobs.map(job => job.ok)).toEqual([true, true, false]);
+      const workerId = jobs[1]!.sessionId;
+      const accept = base + "/combined/three/accept";
+      const plan = await (await post(accept + "/plan", { workerId })).json() as { planToken: string; target?: { sessionId: string } };
+      await post(accept, { planToken: plan.planToken, confirmTarget: plan.target?.sessionId });
+      expect(readFileSync(join(box.work, "green.txt"), "utf8")).toBe("green\n");
+      const undo = await (await post(base + "/restore/plan", { workerId })).json() as { planToken: string };
+      await post(base + "/restore", { planToken: undo.planToken });
+      expect(existsSync(join(box.work, "green.txt"))).toBe(false);
+    } finally { fake.release(); await core.stop(); }
+  } finally { await fake.stop(); box.cleanup(); }
+}, 90000);

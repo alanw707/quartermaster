@@ -12,14 +12,14 @@ GitHub: #288
 
 **Status:** in progress on `feat/agent-team-060`. The entry point is **App menu → Command center**. Active conversations use the existing session controls. New conversations use the normal project and permission setup. Lead mode and job summaries belong to tickets 15 and 18.
 
-**Evidence:** `test/command-center.test.ts`, `test/ui-command-center.test.ts`, `test/center-report.test.ts`. The feed reconstructs starts, turn boundaries and current outcomes. Transient prompts that were never recorded cannot be reconstructed after restart. Live worker steps were verified on the same server with the chief tab closed. Reconnect, report errors, the project picker and recovery are covered. Verify updates from a separate server process before closing.
+**Evidence:** `test/command-center.test.ts`, `test/ui-command-center.test.ts`, `test/center-report.test.ts`. The feed reconstructs starts, turn boundaries and current outcomes. Transient prompts that were never recorded cannot be reconstructed after restart. Live worker steps were verified on the same server with the chief tab closed. Reconnect, report errors, the project picker and recovery are covered. The separate-process test verifies activity from a second server.
 
 - [x] A view beside the existing ones (`ui/state/route.ts`), with the parts in the spec's table: conversation, Agents, Live feed, Tokens today, Models, Focus. The core is a plain circle with the sentence until ticket 14.
 - [x] One module works out each job's state and the sentence. Everything on the screen reads it. It is a pure function with a test for each state and for mixes of them.
 - [x] It shows today's workers and sessions, before any of the lead tickets: work started elsewhere appears too.
 - [x] No polling, no Git call per row, no model request. Tested by counting requests while it is open.
 - [x] Each job has a title, its latest step or activity, and its state in words and an icon as well as a colour.
-- [ ] The feed lists changes of state only, newest first, and survives a reload because it is read from the records.
+- [x] The feed lists changes of state only, newest first, and survives a reload because it is read from the records.
 - [x] Tokens today counts every project, and says so. With no daily budget it shows the number alone, without a ring.
 - [x] A project picker chooses the conversation. A job from another project says which.
 - [x] Focus hides the panels and is remembered. What needs you is still in the sentence.

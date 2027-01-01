@@ -10,7 +10,7 @@ GitHub: #292
 
 **Covers stories:** 4
 
-**Status:** in progress. Permission and budget prompts, workflow gates and dialogs reuse the active session controls. Project-wide question routing is pending.
+**Status:** in progress. Permission and budget prompts, workflow gates and dialogs reuse the active session controls. The center can answer a waiting permission from another conversation in the project without switching the draft. See test/ui-command-center.test.ts.
 
 - [ ] One queue for the lead's questions, a job's questions, permission prompts and budget prompts, from every job of this project.
 - [ ] One is open at a time, last in the conversation. New messages go above it. It leaves when it is answered or its job ends.

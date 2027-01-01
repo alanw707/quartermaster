@@ -73,9 +73,11 @@ function drawCore(canvas: HTMLCanvasElement, read: () => Core) {
     gl!.bufferData(gl!.ARRAY_BUFFER, new Float32Array(data), gl!.STATIC_DRAW);
   }
   grid();
+  let timer: number | undefined;
   let frame=0, last=0, misses=0, visible=false, still=false;
   const media = matchMedia("(prefers-reduced-motion: reduce)");
   function schedule() {
+    window.clearTimeout(timer);
     cancelAnimationFrame(frame);
     misses=0;
     if (visible && !document.hidden && !read().covered && !gl!.isContextLost()) frame=requestAnimationFrame(draw);
@@ -83,8 +85,8 @@ function drawCore(canvas: HTMLCanvasElement, read: () => Core) {
   function draw(now: number) {
     const status = read();
     if (!visible || document.hidden || status.covered || gl!.isContextLost()) return;
-    if (last && now-last < 1000/30) { frame=requestAnimationFrame(draw); return; }
-    if (last && now-last>80) misses++; else misses=0;
+    if (last && now-last < 1000/15 - 0.5) { frame=requestAnimationFrame(draw); return; }
+    if (last && now-last>110) misses++; else misses=0;
     if (misses>=6) {
       misses=0;
       if (detail<2) { detail++; grid(); } else still=true;
@@ -101,10 +103,11 @@ function drawCore(canvas: HTMLCanvasElement, read: () => Core) {
     gl!.drawArrays(gl!.LINES,0,lines);
     gl!.uniform1i(dots!,1);
     gl!.drawArrays(gl!.POINTS,lines,Math.min(status.count,6));
-    canvas.dataset.ready="true";
-    if (!still && !media.matches) frame=requestAnimationFrame(draw);
+    if (!canvas.dataset.ready) canvas.dataset.ready="true";
+    // Sleep between frames instead of waking on every display refresh.
+    if (!still && !media.matches) timer=window.setTimeout(() => { frame=requestAnimationFrame(draw); }, 60);
   }
-  const lost = () => { cancelAnimationFrame(frame); delete canvas.dataset.ready; };
+  const lost = () => { window.clearTimeout(timer); cancelAnimationFrame(frame); delete canvas.dataset.ready; };
   const observer=new IntersectionObserver(entries => { visible=!!entries[0]?.isIntersecting; schedule(); });
   observer.observe(canvas);
   document.addEventListener("visibilitychange",schedule);

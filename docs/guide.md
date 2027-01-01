@@ -2,6 +2,22 @@
 
 [Project overview](../README.md) · [Install and update](install.md) · [Build from source](#build-from-source) · [Tests](#tests)
 
+## Command center
+
+Open **App menu → Command center** to see work across projects. Choose a project, then continue its conversation or start a new one. Select **Quartermaster** for a lead that answers questions and assigns work to specialists. An existing ordinary session keeps its original tools.
+
+![Command center showing two example projects and six workers](images/command-center.png)
+
+- **Steer** changes direction during a turn. **Queue** waits until the current turn finishes.
+- Open a job to see progress, send a correction or stop just that job. **See every step** opens the detailed session. Use **All work** to find older jobs.
+- Review proposed changes before accepting. Check overlapping files and any failed checks. **Undo job changes** previews what can be restored without overwriting later edits.
+- **Focus** hides the side panels. **Voice** uses a local English voice when available and starts off. **Sessions** returns to your usual workspace.
+- **Tokens today** covers every project. **Agent usage** shows the last 30 days. Run `qm agents` for a local report.
+
+For small changes an ordinary session can be faster and cheaper. In [24 matched runs](../.scratch/agent-team/astra-command-center.md), both modes passed every file check. The team used 79% more tokens overall. Choose a team when separate work or a second opinion is worth that cost.
+
+Customize routing guidance with `.quartermaster/prompts/LEAD.md` in a project or your home folder. This changes instructions only. It cannot grant the lead editing tools or change its allowed specialists.
+
 | Task | Guide |
 | --- | --- |
 | Get started | [Install](#install) · [Providers and login](#providers-and-login) · [Settings](#settings) |

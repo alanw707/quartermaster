@@ -148,7 +148,9 @@ export async function requestHandoff(session: Session): Promise<HandoffRequest> 
  */
 export function buildHandoffByRules(session: Session): Handoff {
   if (session.ended) throw new Error(`session ${session.record.sessionId} has ended; a Handoff cannot be built`);
-  return endWithHandoff(session, ruleBuiltHandoff(readEvents(session.record.path), session.handoffPrompts.handoffRules.text), "rules");
+  const summary = ruleBuiltHandoff(readEvents(session.record.path), session.handoffPrompts.handoffRules.text);
+  const reports = session.heldLeadReports();
+  return endWithHandoff(session, reports?.length ? [summary, ...reports].join("\n\n") : summary, "rules");
 }
 
 /**

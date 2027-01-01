@@ -29,6 +29,7 @@ const CONNECT_MS = 5000;
  * at once, where no command would see it.
  */
 let offered = process.env.QM_SHELL_PIPE;
+const desktopSupportsHelper = !!offered;
 delete process.env.QM_SHELL_PIPE;
 
 /** A helper went away unasked or never answered, as when security software stops it: none is tried again in this run. */
@@ -38,6 +39,9 @@ let refused = false;
 function helperProgram(): string | undefined {
   if (process.platform !== "win32" || refused) return undefined;
   const named = process.env.QM_SHELL_HELPER;
+  // An older desktop host won't offer a pipe or understand --shell-helper.
+  // Launching it as a helper would start another desktop and another core.
+  if (named === undefined && process.env.QM_APP_PID && !desktopSupportsHelper) return undefined;
   const program = named ?? (COMPILED ? join(dirname(process.execPath), "quartermaster.exe") : "");
   return program && existsSync(program) ? program : undefined;
 }
@@ -50,7 +54,7 @@ export function shellLink(sandbox: boolean, hear: Hear): ShellLink {
   const pipe = waiting ?? `\\\\.\\pipe\\quartermaster-shell-${crypto.randomUUID()}`;
   if (program) {
     try {
-      const child = Bun.spawn([program, HELPER, pipe, ...(sandbox ? [SANDBOXED] : [])], { env: { ...process.env }, stdin: "ignore", stdout: "ignore", stderr: "ignore", windowsHide: true });
+      const child = Bun.spawn([program, HELPER, pipe, ...(sandbox ? [SANDBOXED] : [])], { env: { ...process.env, QM_SHELL_HELPER: "" }, stdin: "ignore", stdout: "ignore", stderr: "ignore", windowsHide: true });
       child.unref();
     } catch {
       refused = true;

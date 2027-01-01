@@ -22,12 +22,21 @@ const empty: Overview = { tokens: 0, partial: false, actions: {}, stopped: [] };
 const focusKey = "qm.center.focus";
 let picked = "";
 
-function Conversation({ session, open }: { session: LiveSession; open: (entry: ListEntry) => void }) {
+function Conversation({ session, promptOwner = session, open }: { session: LiveSession; promptOwner?: LiveSession; open: (entry: ListEntry) => void }) {
   const log = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
-  const question = session.entries.value.find(entry => (entry.kind === "prompt" || entry.kind === "budget") && entry.waiting.value);
-  const gate = session.gate.value;
-  const dialog = session.dialogs.value[0];
+  useLayoutEffect(() => {
+    const from = route.peek().route;
+    if (log.current && from.view === "center" && from.conversation === session.id && from.threadTop !== undefined) {
+      log.current.scrollTop = from.threadTop;
+      follow.current = log.current.scrollHeight - from.threadTop - log.current.clientHeight < 40;
+    }
+  }, [session.id]);
+  const question = promptOwner.entries.value.find(entry => (entry.kind === "prompt" || entry.kind === "budget") && entry.waiting.value);
+  const gate = promptOwner.gate.value;
+  const dialog = promptOwner.dialogs.value[0];
+  const asker = question?.kind === "prompt" && question.prompt.worker?.id || promptOwner.id;
+  const asking = conversationList.value.find(row => row.id === asker);
   const assigned = useMemo(() => {
     const groups = new Map<string, ListEntry[]>();
     for (const row of conversationList.value) {
@@ -63,12 +72,14 @@ function Conversation({ session, open }: { session: LiveSession; open: (entry: L
     </div>
     {session.connectionNotice.value && <p role="alert">{session.connectionNotice.value}</p>}
     {session.problem.value && <p role="alert">{session.problem.value}</p>}
-    {question?.kind === "prompt" ? <PermissionPrompt prompt={question.prompt} waiting={question.waiting.value}
-      answer={(answer, prefix) => session.answer(question.prompt.toolCallId, answer, prefix)} /> :
+    {promptOwner !== session && promptOwner.problem.value && <p role="alert">{promptOwner.problem.value}</p>}
+    {(question || gate || dialog) && asking?.title && <strong class="cc-question">Decision for {asking.title}</strong>}
+    {question?.kind === "prompt" ? <PermissionPrompt key={promptOwner.id + question.prompt.toolCallId} prompt={question.prompt} waiting={question.waiting.value}
+      answer={(answer, prefix) => promptOwner.answer(question.prompt.toolCallId, answer, prefix)} /> :
       question?.kind === "budget" ? <BudgetPrompt question={question.question} waiting={question.waiting.value}
-        answer={answer => session.answerBudget(answer)} /> :
-      gate ? <WorkflowGate gate={gate} busy={session.busy.value} answer={decision => session.answerGate(gate.stage, decision)} /> :
-      dialog && <DialogModal key={dialog.dialogId} dialog={dialog} answer={answer => session.answerDialog(dialog.dialogId, answer)} />}
+        answer={answer => promptOwner.answerBudget(answer)} /> :
+      gate ? <WorkflowGate gate={gate} busy={promptOwner.busy.value} answer={decision => promptOwner.answerGate(gate.stage, decision)} /> :
+      dialog && <DialogModal key={dialog.dialogId} dialog={dialog} answer={answer => promptOwner.answerDialog(dialog.dialogId, answer)} />}
     <Composer session={session} />
   </>;
 }
@@ -154,6 +165,16 @@ export function CommandCenter() {
     if (folder && current && selected.get(folder) !== current.id) select(new Map(selected).set(folder, current.id));
   }, [folder, current?.id]);
   const session = current && tabs.get(current.id);
+  // Keep the draft and conversation anchored while other sessions in this
+  // project ask for approval. Subscribe only to the next waiting owner.
+  const queue = entries.filter(e => e.cwd === folder && !e.brief && e.live?.status === "waiting")
+    .sort((a,b) => (a.askedAt ?? "").localeCompare(b.askedAt ?? "") || a.id.localeCompare(b.id));
+  const first = queue.find(e => e.id === current?.id) ?? queue[0];
+  useEffect(() => {
+    if (first && !openSessions.peek().has(first.id))
+      void openSession(first.id).catch(e => setOpenError(messageOf(e)));
+  }, [first?.id]);
+  const promptOwner = first && tabs.get(first.id);
   const thinking = !!session?.busy.value && current?.live?.status !== "waiting" &&
     ![...session.workers.value.values()].some(worker => worker.state === "running");
   const typing = !!session?.draft.value;
@@ -163,8 +184,14 @@ export function CommandCenter() {
   const voice = useCenterVoice(jobs, !notice);
   const [highlight, setHighlight] = useState("");
   const core = notice ? "idle" : voice.speech && !thinking ? "listening" : summary.core;
-  const [detail, setDetail] = useState<{ id?: string; fromAll?: boolean }>();
+  const [detail, setDetail] = useState<{ id?: string; fromAll?: boolean } | undefined>(() =>
+    currentRoute.view === "center" && currentRoute.job ? { id: currentRoute.job } : undefined);
   const open = (entry: ListEntry) => {
+    const chief = entry.brief && entries.find(row => row.id === entry.brief?.chief);
+    if (chief?.live?.status === "waiting" && workerSteps.value.get(entry.id)?.includes("Waiting for approval")) {
+      open(chief);
+      return;
+    }
     if (entry.brief) setDetail({ id: entry.id, fromAll: detail?.id === undefined && !!detail });
     else if (entry.live && entry.cwd) {
       setDetail(undefined);
@@ -178,7 +205,7 @@ export function CommandCenter() {
   const attention = jobs.filter(j => ["waiting", "stuck", "stopped"].includes(j.state));
   return <section class="cc" data-focus={focus} aria-label="Command center">
     <style>{css}</style>
-    {detail && <CenterJob key={detail.id || "all"} all={entries} entry={entries.find(e => e.id === detail.id)}
+    {detail && <CenterJob conversation={session?.id} top={currentRoute.view === "center" && currentRoute.job === detail.id ? currentRoute.jobTop : undefined} key={detail.id || "all"} all={entries} entry={entries.find(e => e.id === detail.id)}
       close={() => setDetail(detail.fromAll ? {} : undefined)} choose={open} />}
     {reportOpen && <AgentReport close={() => setReportOpen(false)} />}
     <header class="cc-top">
@@ -211,7 +238,7 @@ export function CommandCenter() {
       </aside>}
       <div class="cc-middle">
         <div class="cc-core" data-state={core}>
-          <CenterCore count={jobs.length} state={core} lit={jobs.findIndex(j => j.entry.id === highlight)} covered={reportOpen || !!detail || !!session?.dialogs.value.length} />
+          <CenterCore count={jobs.length} state={core} lit={jobs.findIndex(j => j.entry.id === highlight)} covered={reportOpen || !!detail || !!(promptOwner ?? session)?.dialogs.value.length} />
           <strong>Quartermaster</strong>
           <span role="status">{notice || summary.sentence}</span>
           {voice.speech && <small>{voice.speech}</small>}
@@ -220,7 +247,7 @@ export function CommandCenter() {
         {error && <p role="alert">{error} <button onClick={() => setRetry(n => n + 1)}>Retry</button></p>}
         {attention.length > 0 && <div class="cc-attention">{attention.map(j =>
           <button key={j.entry.id} onClick={() => open(j.entry)}>{states[j.state][1]} · {j.title}</button>)}</div>}
-        {known && session?.running ? <Conversation key={session.id} session={session} open={open} /> :
+        {known && session?.running ? <Conversation key={session.id} session={session} promptOwner={promptOwner} open={open} /> :
           known && <div class="cc-begin">
             {current ? <button onClick={() => { setOpenError(""); void openSession(current.id).catch(e => setOpenError(messageOf(e))); }}>Continue conversation</button>
               : <button onClick={start}>Start conversation</button>}

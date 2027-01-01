@@ -334,9 +334,10 @@ export function scriptedProvider(): ScriptedProvider {
 }
 
 /** A server that answers both wire formats from one script queue. */
-export function startFakeProvider(): FakeProvider {
+export function startFakeProvider(idleTimeout = 10): FakeProvider {
   const provider = scriptedProvider();
   const server = Bun.serve({
+    idleTimeout,
     port: 0,
     async fetch(request) {
       return (await provider.handle(request)) ?? new Response("not found", { status: 404 });

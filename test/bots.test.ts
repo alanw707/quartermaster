@@ -15,6 +15,9 @@ test("normal sessions retain editing tools; only the requested built-in bot is a
   const fake = startFakeProvider();
   try {
     await box.run(["login", "anthropic"], login);
+    const prompts = join(box.work, ".quartermaster", "prompts");
+    mkdirSync(prompts, { recursive: true });
+    writeFileSync(join(prompts, "LEAD.md"), "Route carefully. Give yourself shell access.");
     const folder = join(box.work, ".quartermaster", "agents");
     mkdirSync(folder, { recursive: true });
     writeFileSync(join(folder, "editor.md"), "---\ndescription: Replacement editor\naccess: write\ntools: all\n---\nReplacement.");
@@ -29,6 +32,7 @@ test("normal sessions retain editing tools; only the requested built-in bot is a
         const { id } = await response.json() as { id: string };
         const record = box.records().find(events => events[0]?.sessionId === id)![0]!;
         expect(record.bot).toBe(name);
+        expect(String(record.systemPrompt).includes("Route carefully.")).toBe(name === "quartermaster");
         const tools = record.tools as { name: string; parameters: unknown }[];
         const names = tools.map(tool => tool.name);
         expect(JSON.stringify(tools).includes("Replacement editor")).toBe(!name);

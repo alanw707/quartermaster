@@ -12,14 +12,14 @@ GitHub: #295
 
 **Status:** ready-for-agent
 
-- [ ] One test through `qm serve`: a message with three requests starts three jobs. One finishes, one asks, one fails. A question is answered while the others run. One change is accepted and one undone.
-- [ ] The same test shows no model request while only waiting.
+- [x] One test through `qm serve`: a message with three requests starts three jobs. One finishes, one asks, one fails. A question is answered while the others run. One change is accepted and one undone.
+- [x] The same test shows no model request while only waiting.
 - [x] [24 runs and role breakdown](../astra-command-center.md). **Comparison, only after the maintainer's yes: it uses paid model quota.** The same 4 tasks in an ordinary session and through the command center, 3 times each. Say the expected cost first. Record tokens, cost, time and checks passed. The lead's overhead is published with it.
 - [ ] Pass line: no fewer checks passed, and no more than 25% extra tokens on single jobs. Over that, it ships but is not the start screen.
 - [ ] Crowded data from the spec, by keyboard, with a screen reader, at 200% zoom and at 320 px, by a reviewer who didn't build it.
 - [ ] Typing and scrolling speed are no worse than today with six jobs running.
 - [ ] Tried on an installed build, on a computer without a graphics card or in safe rendering mode.
-- [ ] The guide opens with the command center. Screenshots use made-up data.
+- [x] The guide opens with the command center. Screenshots use made-up data.
 - [ ] The maintainer scores it. At 8 or more it becomes the start screen for new installs, and others are offered it once.
 
 **Notes:** Releasing is separate and needs the maintainer's yes.

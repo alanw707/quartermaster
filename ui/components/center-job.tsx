@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { count, messageOf } from "../format.ts";
-import { openListed, workerSteps, type ListEntry } from "../state/session-list.ts";
+import { go } from "../state/route.ts";
+import { workerSteps, type ListEntry } from "../state/session-list.ts";
 import { openSession } from "../state/sessions.ts";
 import { type CombinedWorker } from "../state/combined.ts";
 import { CombinedCall } from "./combined.tsx";
@@ -49,7 +50,8 @@ function Evidence({ worker, entry }: { worker: CombinedWorker; entry: ListEntry 
   </div>;
 }
 
-export function CenterJob({ entry, all, close, choose }: {
+export function CenterJob({ entry, all, close, choose, conversation, top }: {
+  conversation?: string; top?: number;
   entry?: ListEntry; all: ListEntry[]; close: () => void; choose: (entry: ListEntry) => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -65,6 +67,7 @@ export function CenterJob({ entry, all, close, choose }: {
   useLayoutEffect(() => {
     const dialog = ref.current!;
     dialog.showModal();
+    if (top) dialog.scrollTop = top;
     return () => dialog.close();
   }, []);
   const stop = async () => {
@@ -109,7 +112,9 @@ export function CenterJob({ entry, all, close, choose }: {
       </form>}
       {sent && <p role="status">Message submitted.</p>}
       {problem && <p role="alert">{problem}</p>}
-      <button class="cc-report-link" onClick={() => openListed(entry)}>See every step ↗</button>
+      <button class="cc-report-link" onClick={() => go({ view: "session", id: entry.id, backToJob: {
+        job: entry.id, conversation, threadTop: document.querySelector(".cc-thread")?.scrollTop, jobTop: ref.current?.scrollTop ?? 0,
+      } })}>See every step ↗</button>
     </> : <>
       <input type="search" autoFocus placeholder="Search jobs and conversations" aria-label="Search all work"
         value={query} onInput={e => search(e.currentTarget.value)} />
