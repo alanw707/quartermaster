@@ -1,0 +1,38 @@
+import { expect, test } from "bun:test";
+import { commandCenter } from "../ui/state/command-center.ts";
+import type { ListEntry } from "../ui/state/list-entry.ts";
+
+const empty = { tokens: 0, partial: false, actions: {}, stopped: [] };
+const base: ListEntry = { id: "a", started: "2026-12-31T10:00:00Z", status: "ended", turns: 1, statusText: "", costText: "", title: "Check" };
+const active: ListEntry = { ...base, status: "running", model: "fast", live: { status: "running", busy: true } };
+const ask: ListEntry = { ...active, id: "b", live: { status: "waiting", busy: true, waitingFor: { kind: "budget" } } };
+const failed = { ...base, id: "c", failed: true as const };
+const worker = { ...base, id: "worker", brief: { chief: "a", toolCallId: "call", job: 1 }, changedFiles: 1 };
+
+test("activity survives a refresh without duplicating the last finished turn", () => {
+  const transitions = { a: [{ time: 10, event: "Done" }, { time: 20, event: "Working" }, { time: 30, event: "Done" }] };
+  const result = commandCenter([{ ...base, started: new Date(1).toISOString() }], 0, { ...empty, transitions });
+  expect(result.feed.map(f => f.event)).toEqual(["Done", "Working", "Done", "Started"]);
+});
+
+test("core order always counts decisions", () => {
+  const mix = [active, ask, failed];
+  expect(commandCenter([], 0, empty).core).toBe("idle");
+  expect(commandCenter([base], 0, empty).core).toBe("done");
+  expect(commandCenter([active], 0, empty).core).toBe("working");
+  expect(commandCenter([active, failed], 0, empty).core).toBe("stuck");
+  expect(commandCenter(mix, 0, empty).core).toBe("waiting");
+  expect(commandCenter(mix, 0, empty, false, true).core).toBe("listening");
+  const state = commandCenter(mix, 0, empty, true, true);
+  expect(state.core).toBe("thinking");
+  expect(state.sentence).toContain("1 needs you");
+  expect(state.models.get("fast")).toBe(1);
+});
+test("unaccepted changes stay visible across days and stopped workers never appear running", () => {
+  expect(commandCenter([base, worker], Infinity, empty).jobs[0]?.state).toBe("waiting");
+  expect(commandCenter([{ ...base, reviewedWorkers: ["worker"] }, worker], Infinity, empty).jobs).toEqual([]);
+  expect(commandCenter([worker], 0, { ...empty, stopped: ["worker"] }).jobs[0]?.state).toBe("stopped");
+  expect(commandCenter([{ ...base, status: "interrupted" }], 0, empty).jobs[0]?.state).toBe("stopped");
+  const result = commandCenter([{ ...base, endedAt: "2026-12-31T11:00:00Z" }], 0, empty);
+  expect(result.feed.map(f => f.event)).toEqual(["Done", "Started"]);
+});

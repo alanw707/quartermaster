@@ -333,8 +333,6 @@ pre { white-space: pre-wrap; word-break: break-word; margin: var(--s-1) 0; font-
 .live-foot > .pinned-plan { flex: 0 1 auto; min-height: 2rem; font-size: var(--text-sm); }
 .pinned-plan summary { display: flex; align-items: center; gap: var(--s-2); min-height: 2rem; padding-inline: var(--s-2); cursor: pointer; color: var(--muted); white-space: nowrap; }
 .pinned-plan summary:hover { color: var(--text); }
-.pinned-plan summary::before { content: "›" / ""; }
-.pinned-plan[open] summary::before { transform: rotate(90deg); }
 .pinned-plan .plan-current { overflow: hidden; text-overflow: ellipsis; color: var(--text); }
 .pinned-plan[open] .plan-current { display: none; }
 .pinned-plan > div { position: relative; max-height: 20vh; overflow-y: auto; overflow-wrap: anywhere; }

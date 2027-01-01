@@ -1,3 +1,4 @@
+import { acceptCallId } from "../workers/combined.ts";
 import { unavailableReason, type FileChange } from "../checkpoints/change.ts";
 import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
@@ -93,9 +94,16 @@ export function addChangesRoutes(router: Router, live: LiveSessions): void {
 
   router.post("/api/sessions/:id/restore/plan", async ({ params, request }) => {
     const record = await openRecord(params.id!, live, "history");
-    const body = (await request.json().catch(() => ({}))) as { turn?: unknown; file?: unknown };
-    const filter = filterOf(body);
-    const changes = changesOf(record.events, filter);
+    const body = (await request.json().catch(() => ({}))) as { turn?: unknown; file?: unknown; workerId?: unknown };
+    const worker = body?.workerId;
+    if (worker !== undefined && (typeof worker !== "string" || !worker || body.turn !== undefined || body.file !== undefined))
+      throw new ApiError(400, "Choose one accepted job to undo.");
+    const filter = worker === undefined ? filterOf(body) : { toolCallIds: [acceptCallId(worker)] };
+    // The provider chooses tool call IDs. An ID match alone cannot identify
+    // accepted files. Require a locally recorded worker change as well.
+    const accepted = worker === undefined ? undefined : new Set(record.events.filter(event =>
+      event.type === "file_changed" && event.by === "worker" && event.worker === worker).map(e => e.seq));
+    const changes = changesOf(record.events, filter).filter(change => !accepted || accepted.has(change.seq));
     if (changes.length === 0) throw new ApiError(404, `No file changes in ${scopeOf(filter)}, so nothing to restore.`);
     const cwd = cwdOf(record.events);
     const store = sessionStore(record.events, cwd);
@@ -215,6 +223,7 @@ function filterOf(body: { turn?: unknown; file?: unknown }): ChangeFilter {
 }
 
 function scopeOf(filter: ChangeFilter): string {
+  if (filter.toolCallIds) return "this job";
   return [filter.turn !== undefined ? `turn ${filter.turn}` : "", filter.file ?? ""].filter(Boolean).join(", ");
 }
 

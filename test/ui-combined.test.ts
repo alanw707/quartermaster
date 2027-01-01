@@ -210,6 +210,18 @@ test("the Combined view shows both workers' diffs, verdicts and costs with their
   ]);
   expect(chief.filter((e) => e.type === "file_changed" && e.by === "worker").map((e) => e.path)).toEqual(["a.txt", "app.txt", "b.txt"]);
   expect(chief.findIndex((e) => e.type === "check_run" && !e.baseline)).toBeGreaterThan(chief.findIndex((e) => e.type === "worker_accepted"));
+  // Only the first accepted worker is in this plan. A later user edit survives confirmation.
+  const workerId = chief.find(e => e.type === "worker_accepted" && e.job === 1)!.workerId;
+  const undo = await post(`/api/sessions/${id}/restore/plan`, { workerId });
+  expect(undo.status).toBe(200);
+  const undoPlan = await undo.json() as { planToken: string; files: { path: string }[] };
+  expect(undoPlan.files.map(f => f.path).sort()).toEqual(["a.txt", "app.txt"]);
+  writeFileSync(join(box.work, "a.txt"), "new user edit\n");
+  const restored = await post(`/api/sessions/${id}/restore`, { planToken: undoPlan.planToken });
+  expect(restored.status).toBe(200);
+  expect(readFileSync(join(box.work, "a.txt"), "utf8")).toBe("new user edit\n");
+  expect(readFileSync(join(box.work, "app.txt"), "utf8")).toBe(BASE);
+  expect(existsSync(join(box.work, "b.txt"))).toBe(true);
 }, 90_000);
 
 test("reload while a worker runs retains its sibling report and the selected group through completion", async () => {
@@ -239,3 +251,43 @@ test("reload while a worker runs retains its sibling report and the selected gro
   await page.locator(".combined-summary", { hasText: "2 of 2 workers reported" }).waitFor({ timeout: 6000 });
   expect(await picker.inputValue()).toBe("progress");
 }, 30000);
+
+test("Command center shortcuts preserve the review gates and return from every step to the job", async () => {
+  git("init", "-q", "-b", "main");
+  git("config", "user.email", "test@example.com");
+  git("config", "user.name", "Test");
+  git("commit", "--allow-empty", "-qm", "base");
+  fake.script(
+    { chunks: [], toolUse: { id: "one", name: "delegate", input: { jobs: [
+      { agent: "editor", title: "Write a note", brief: "Write the note", access: "write" },
+    ] } } },
+    { chunks: [], toolUse: { id: "write", name: "write", input: { path: "note.txt", content: "note\n" } } },
+    { chunks: ["Draft ready."] }, { chunks: ["Check the note."] },
+  );
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+  await page.goto(core.open);
+  const started = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "yolo", mode: "lead" });
+  const { id } = await started.json() as { id: string };
+  await post("/api/sessions/" + id + "/messages", { text: "Prepare a change" });
+  await page.getByRole("button", { name: "App menu" }).click();
+  await page.getByRole("link", { name: "Command center" }).click();
+  await page.getByRole("button", { name: "Continue conversation" }).click();
+  await page.locator(".cc-thread").getByText("Check the note.").waitFor();
+  const review = page.locator(".cc-decision");
+  await review.getByText("Look first").click();
+  const job = page.locator(".cc-work");
+  await job.getByText("See every step", { exact: false }).click();
+  await page.getByRole("button", { name: "Back to job", exact: false }).click();
+  await job.getByText("What changed").waitFor();
+  await page.keyboard.press("Escape");
+  await review.getByText("Discard…").click();
+  await job.locator(".discard-confirm").waitFor();
+  await job.getByRole("button", { name: "No", exact: true }).click();
+  await job.getByText("← Back").click();
+  await review.getByText("Accept…").click();
+  await job.locator(".accept-preview").waitFor();
+  expect(existsSync(join(box.work, "note.txt"))).toBe(false);
+  await job.locator(".accept-preview").getByText("Cancel", { exact: true }).click();
+  expect(existsSync(join(box.work, "note.txt"))).toBe(false);
+  expect(fake.requests).toHaveLength(4);
+}, 60000);

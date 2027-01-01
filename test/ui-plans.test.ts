@@ -34,6 +34,22 @@ async function openLive(): Promise<string> {
   return id;
 }
 
+test("worker cards show the actual model and refuse access beyond the specialist", async () => {
+  await openLive();
+  const plan = (access?: string) => ({ kind: "workers", goal: "Inspect", workers: [{ agent: "explorer", brief: "Trace", access }] });
+  fake.script(reply(plan("write")), reply(plan()));
+  await composer().fill("Plan it");
+  await composer().press("Enter");
+  const start = page.getByRole("button", { name: "Start workers" });
+  await page.getByRole("alert").filter({ hasText: "explorer only reads" }).waitFor();
+  expect(await start.isDisabled()).toBe(true);
+  await composer().fill("Use its default access");
+  await composer().press("Enter");
+  await page.getByText(/explorer · Reads only · anthropic\//).waitFor();
+  expect(await start.isEnabled()).toBe(true);
+  expect(fake.requests.length).toBe(2);
+}, 30000);
+
 test("a workflow is set up by talking: the model asks, shows the plan, changes it when told, and only Start runs it", async () => {
   const id = await openLive();
   const workflow = (name: string) => ({ kind: "workflow", name: "CSV export", goal: "Add CSV export to reports", steps: [

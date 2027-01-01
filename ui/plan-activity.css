@@ -1,0 +1,87 @@
+/* Both footer slots share one edge, even as jobs start or finish during a turn. */
+.live-foot > .pinned-plan, .activity-lane > .activity-card {
+  box-sizing: border-box;
+  width: calc(min(var(--column), 100%) - 1.5rem);
+  margin-inline: auto;
+  background: var(--surface);
+  border: 1px solid var(--raised-line);
+  border-radius: 12px 12px 0 0;
+  font-size: var(--text-sm);
+}
+.live-foot > .pinned-plan {
+  flex: 0 1 auto;
+  min-height: 2.25rem;
+  border-radius: 12px;
+}
+.pinned-plan:has(+ .activity-lane:not(:empty)) {
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+  border-block-end: 0;
+}
+.pinned-plan + .activity-lane:not(:empty) {
+  width: calc(min(var(--column), 100%) - 1.5rem);
+  margin-inline: auto;
+  background: var(--surface);
+  border: 1px solid var(--raised-line);
+  border-block-end: 0;
+  border-block-start-color: var(--line);
+}
+.pinned-plan + .activity-lane > .activity-card { width: 100%; border: none; border-radius: 0; }
+.live-foot .activity-lane:has(> .team-status:not(.notice)) {
+  block-size: auto;
+  min-block-size: 2rem;
+  margin-block-end: 0;
+}
+.activity-lane > .team-status:not(.notice) {
+  place-self: center start;
+  padding-inline: var(--s-3);
+  color: var(--muted);
+}
+.team-strip, .activity-actions button {
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  min-width: 0;
+  padding: .25rem var(--s-3);
+}
+.team-strip:hover, .activity-actions button:hover { background: var(--surface-hover); }
+.pinned-plan summary { font-variant-numeric: tabular-nums; }
+.pinned-plan summary::before { margin-inline-end: 0; }
+.pinned-plan > div { max-height: min(20vh, 5.5lh); scrollbar-width: thin; }
+.pinned-plan .tasks { padding-inline: var(--s-3); margin: 0 0 var(--s-2); gap: var(--s-2); }
+.pinned-plan .pending .task-status::before { content: none; }
+.pinned-plan .done .task-status { color: var(--muted); }
+.pinned-plan .task-status { flex-basis: .5rem; text-align: center; }
+@media (prefers-reduced-motion: no-preference) {
+  .pinned-plan[open] .in_progress .task-status { animation: qm-pulse 1.6s ease-in-out infinite; }
+}
+.activity-lane > .activity-card {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto;
+  height: 100%;
+  min-height: 0;
+  border-block-end: 0;
+}
+.team-strip {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto;
+  align-items: center;
+  gap: var(--s-2);
+  text-align: start;
+  font-weight: 400;
+  padding-inline-end: var(--s-1);
+}
+.activity-count { font-size: var(--text-xs); color: var(--muted); }
+.team-strip:has(.activity-count) { grid-template-columns: auto minmax(0,1fr) auto; }
+.team-strip .activity-link { max-width: min(12rem, 28cqi); }
+.activity-actions { display: grid; grid-auto-rows: 1fr; }
+.activity-actions button { color: var(--accent); font-size: var(--text-xs); padding-block: 0; }
+@container live-chat (max-width: 36rem) {
+  .activity-count { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .team-strip:has(.activity-count) { grid-template-columns: minmax(0,1fr) auto; }
+  .team-strip .activity-task small { max-width: 52%; }
+  .activity-actions button { padding-inline: var(--s-1); }
+}
+@media (max-width: 60rem) {
+  .live-layout[data-tools-open] .activity-lane > .activity-card { display: none; }
+}

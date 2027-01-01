@@ -31,6 +31,14 @@ export type WorkerRow = {
   entry: Pick<ListEntry, "id" | "status" | "brief" | "live" | "changedFiles" | "failed">;
 };
 
+function workerModel({ model, route }: Pick<ListEntry, "model" | "route">): string {
+  if (!route) return model ?? "?";
+  const { name, strength, reason } = route;
+  const why = reason === strength ? "" : ` · ${reason === "job" ? "job choice" : reason}`;
+  const changed = model && model !== route.model ? ` · now ${model}` : "";
+  return `${name} · ${route.model}, ${strength}${why}${changed}`;
+}
+
 const LIVE_WORDS: Record<WorkerView["state"], string> = {
   running: "running",
   cancelling: "cancelling…",
@@ -50,7 +58,7 @@ export function workerRows(chief: string, toolCallId: string, live: readonly Wor
     if (entry.brief?.chief !== chief || entry.brief.toolCallId !== toolCallId) continue;
     const running = entry.live !== undefined && (entry.live.busy || entry.live.status === "waiting");
     const state = running ? "running" : entry.endReason === "reported" ? "reported" : (entry.endReason ?? entry.status);
-    rows.set(entry.id, { id: entry.id, job: entry.brief.job, model: entry.model ?? "?", state, words: statusWords(entry), running: false, entry });
+    rows.set(entry.id, { id: entry.id, job: entry.brief.job, model: workerModel(entry), state, words: statusWords(entry), running: false, entry });
   }
   for (const worker of live) {
     if (worker.toolCallId !== toolCallId) continue;
@@ -58,7 +66,7 @@ export function workerRows(chief: string, toolCallId: string, live: readonly Wor
     rows.set(worker.workerId, {
       id: worker.workerId,
       job: worker.job,
-      model: known?.model ?? worker.model,
+      model: known?.model ?? workerModel(worker),
       state: worker.state,
       words: LIVE_WORDS[worker.state],
       running: worker.state === "running",

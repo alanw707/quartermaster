@@ -45,10 +45,16 @@ function Progress({ data, check }: { data: Observation; check?: boolean }) {
 export function ActivityCard({ session }: { session: LiveSession }) {
   const showInDrawer = drawerOpen.value && drawerTab.value === "workers";
   const moveFocus = useRef(false);
+  const output = useRef<number | undefined>(undefined);
   useLayoutEffect(() => {
     if (showInDrawer && moveFocus.current) {
       moveFocus.current = false;
-      document.getElementById("analysis-view")?.focus();
+      const command = output.current === undefined ? null : document.getElementById(`activity-output-${output.current}`);
+      output.current = undefined;
+      if (command instanceof HTMLDetailsElement) {
+        command.open = true;
+        command.querySelector("summary")?.focus();
+      } else document.getElementById("analysis-view")?.focus();
     }
   }, [showInDrawer]);
   const openDetails = () => {
@@ -90,6 +96,11 @@ export function ActivityCard({ session }: { session: LiveSession }) {
   };
   const workers = agents.map(a => ({
     key: a.workerId,
+    action: "Open",
+    open: () => {
+      const row = workerRows(session.id, a.toolCallId, [a], listed.value).find(row => row.id === a.workerId);
+      if (row) openListed(row.entry);
+    },
     label: briefLine(a.activity?.brief) || `Worker ${a.job}`,
     detail: a.activity?.action || a.model,
     start: a.activity?.started,
@@ -99,6 +110,8 @@ export function ActivityCard({ session }: { session: LiveSession }) {
   }));
   const commands = jobs.map(j => ({
     key: `job-${j.id}`,
+    action: "Output",
+    open: () => { output.current = j.id; openDetails(); },
     label: j.purpose && j.purpose !== "Shell task" ? j.purpose : j.command.trim() || purpose(j),
     detail: wait?.wait && wait.id === j.id ? "Waiting for command" : "Command",
     start: j.startedAt,
@@ -108,6 +121,8 @@ export function ActivityCard({ session }: { session: LiveSession }) {
   }));
   const project = checks ? [{
     key: "checks-" + checks.started,
+    action: "Checks",
+    open: () => { drawerTab.value = "checks"; drawerOpen.value = true; },
     label: checks.names[checks.index] ?? "Finishing checks",
     detail: "Check " + Math.min(checks.index + 1, checks.names.length) + "/" + checks.names.length,
     start: checks.started,
@@ -127,17 +142,21 @@ export function ActivityCard({ session }: { session: LiveSession }) {
   const more = total - tasks.length;
   // What must be seen without opening anything; the rest of the summary is for a screen reader.
   const alert = warning || (needsInput ? "Needs input" : alertText);
-  return <button type="button" class="activity-card team-strip" onClick={openDetails}>
-    <span class="spoken">Activity · {total} active </span>
-    <span class="spoken">{[agents.length && `${agents.length} ${agents.length === 1 ? "worker" : "workers"}`, jobs.length && `${jobs.length} ${jobs.length === 1 ? "command" : "commands"}`, checks && "checks"].filter(Boolean).join(" · ")}</span>
-    <span class="activity-tasks">{tasks.map(task => <span class="activity-task" key={task.key} data-task={task.key} data-executing={active && !task.waiting ? "" : undefined}>
-      <span class="activity-label" title={task.jobId === undefined ? task.label : `#${task.jobId} · ${task.label}`}><i class="activity-dot" aria-hidden="true" />{task.label}</span>
-      <small title={task.detail}>{task.start !== undefined && <><Elapsed start={task.start}/> · </>}{task.detail}{task.jobId !== undefined && <span class="spoken">{` #${task.jobId}`}</span>}</small>
-      {/* Alone it has the second line; beside another, only results are worth the room. */}
-      {task.progress && (tasks.length === 1 || (task.progress as Observation).passed !== undefined || (task.progress as Observation).failed !== undefined) && <Progress data={task.progress} check={task.progress === checks}/>}
-    </span>)}</span>
-    <span class="activity-link" data-alert={alert ? "" : undefined}>{alert}{alert && more > 0 && " · "}{more > 0 && `+${more} more`}<span class="spoken"> View details</span><span aria-hidden="true"> ›</span></span>
-  </button>;
+  return <div class="activity-card">
+    <button type="button" class="team-strip" onClick={openDetails}>
+      <span class={total > 1 ? "activity-count" : "spoken"}>Activity · {total} active </span>
+      <span class="spoken">{[agents.length && `${agents.length} ${agents.length === 1 ? "worker" : "workers"}`, jobs.length && `${jobs.length} ${jobs.length === 1 ? "command" : "commands"}`, checks && "checks"].filter(Boolean).join(" · ")}</span>
+      <span class="activity-tasks">{tasks.map(task => <span class="activity-task" key={task.key} data-task={task.key} data-executing={active && !task.waiting ? "" : undefined}>
+        <span class="activity-label" title={task.jobId === undefined ? task.label : `#${task.jobId} · ${task.label}`}><i class="activity-dot" aria-hidden="true" />{task.label}</span>
+        <small title={task.detail}>{task.start !== undefined && <><Elapsed start={task.start}/> · </>}{task.detail}{task.jobId !== undefined && <span class="spoken">{` #${task.jobId}`}</span>}</small>
+        {/* Alone it has the second line; beside another, only results are worth the room. */}
+        {task.progress && (tasks.length === 1 || (task.progress as Observation).passed !== undefined || (task.progress as Observation).failed !== undefined) && <Progress data={task.progress} check={task.progress === checks}/>}
+      </span>)}</span>
+      <span class="activity-link" data-alert={alert ? "" : undefined}>{alert}{alert && more > 0 && " · "}{more > 0 && `+${more} more`}<span class="spoken"> View details</span><span aria-hidden="true"> ›</span></span>
+    </button>
+    <div class="activity-actions">{tasks.map(task => <button key={task.key} type="button" onClick={task.open}
+      aria-label={task.action + ": " + task.label}>{task.action} ›</button>)}</div>
+  </div>;
 }
 
 export function TeamMap({ id }: { id: string }) {
@@ -189,7 +208,7 @@ export function TeamMap({ id }: { id: string }) {
           <small>Background command #{job.id}{testResult(job) && <> · {testResult(job)}</>}</small>
           {job.endedAt === undefined && <Progress data={job}/>}
           {job.lastOutputAt !== undefined && <small>Output at <time dateTime={new Date(job.lastOutputAt).toISOString()}>{new Date(job.lastOutputAt).toLocaleTimeString()}</time></small>}
-          <details class="job-command"><summary>Command and recent output</summary>
+          <details class="job-command" id={`activity-output-${job.id}`}><summary>Command and recent output</summary>
             <code>{job.command}</code>
             {job.output && <pre class="job-preview">{job.output.trim().split("\n").slice(-3).join("\n")}</pre>}
           </details>

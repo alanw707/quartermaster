@@ -98,7 +98,7 @@ export function historyRead(work: Exclude<HistoryWork, {mode: "warm" | "index" |
   if (pending) return pending;
   const read = (async () => {
     try {
-      if (work.mode === "worktree-usage" || work.mode === "trash-preview") return await reports(work);
+      if (work.mode === "agent-report" || work.mode === "worktree-usage" || work.mode === "trash-preview") return await reports(work);
       // Initialize only the vocabulary during a large archive open. No request
       // bodies or output files are inspected until the user asks for a report.
       if (work.mode === "history" && statSync(work.path).size > LARGE_RECORD_BYTES)

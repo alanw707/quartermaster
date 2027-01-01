@@ -16,6 +16,7 @@ import { chooseShell, DEFAULT_TOOL_OUTPUT_CAP, Jobs, describeTools, GIT_BASH_NOT
 import { discoverWorkflows } from "./workflows/file.ts";
 import { STAGE_DONE, STAGE_DONE_PARAMETERS } from "./workflows/tool.ts";
 import { DELEGATE, delegateParameters } from "./workers/delegate.ts";
+import { agentChoices, leftOutNotice, loadAgents } from "./agents/profiles.ts";
 import type { ProviderName } from "./providers.ts";
 import { canSearch, WEB_SEARCH, WEB_SEARCH_PARAMETERS } from "./web/search.ts";
 import { CODE_TOOL_NAMES, CODE_TOOL_PARAMETERS } from "./code/tools.ts";
@@ -132,6 +133,10 @@ export async function previewPrompts(cwd: string, now?: Date, desktop = false): 
     const memoryStart = memory.selectStartup(now, pinsOnly(cwd, settings.memory));
     const found = discoverSkills(cwd, settings.skills.off);
     const loading = alwaysOnSkills(found.skills, settings.skills.alwaysOn, settings.skills.off);
+    // The agents a chief would be offered, with what it would say about them.
+    const agents = settings.workers.enabled && settings.agents.enabled ? loadAgents(cwd, extensions.agents, settings.skills.alwaysOn, settings.agents.off) : { agents: [], notices: [], projectFiles: [] };
+    const leftOut = agentChoices(agents.agents).leftOut;
+    const agentNotices = [...agents.notices, ...(leftOut.length ? [leftOutNotice(leftOut)] : [])];
     // The tool set as the Session constructor makes it: extension tools after the built-ins, behind the
     // lookup unless `tools.core` names them, and `tool_search` and `use_tool` when anything is behind it.
     const extensionTools = extensions.tools.map(({ readOnly: _r, by: _b, core: _c, ...tool }) => tool);
@@ -157,7 +162,7 @@ export async function previewPrompts(cwd: string, now?: Date, desktop = false): 
       ...codeNames.map(name => ({ name, parameters: CODE_TOOL_PARAMETERS[name] })),
       ...browserNames.map(name => ({ name, parameters: BROWSER_PARAMETERS })),
       ...webNames.map(name => ({ name, parameters: WEB_SEARCH_PARAMETERS })),
-      ...delegateNames.map(name => ({ name, parameters: delegateParameters(settings.models.roles) })),
+      ...delegateNames.map(name => ({ name, parameters: delegateParameters(settings.models.roles, agents.agents) })),
       ...stageNames.map(name => ({ name, parameters: STAGE_DONE_PARAMETERS })),
     ];
     const prompts = sessionPrompts({
@@ -171,6 +176,7 @@ export async function previewPrompts(cwd: string, now?: Date, desktop = false): 
       memory: memoryStart.text,
       evidence,
       codexPrefixTools: evidence && (selected?.provider ?? settings.provider) === "codex" ? [...split.sent, ...extra] : undefined,
+      offerAgents: !!agents.agents.length,
       shortDescriptions: settings.tools.interface === "short",
       ...(now ? { now } : {}),
     });
@@ -221,8 +227,8 @@ export async function previewPrompts(cwd: string, now?: Date, desktop = false): 
       environment: { ...prompts.environment },
       toolSources: { ...Object.fromEntries(Object.entries(prompts.tools).map(([tool, prompt]) => [tool, sourceOf(prompt)])), ...extensionToolSources },
       files: promptFiles(cwd),
-      projectFiles: [...loaded.projectFiles, ...prompts.projectFiles, ...extensions.projectFiles],
-      notices: [...loaded.notices, ...prompts.notices, ...loading.notices, ...memory.notices, ...(hasMemory ? [] : [NO_MEMORY_NOTICE])],
+      projectFiles: [...loaded.projectFiles, ...agents.projectFiles, ...prompts.projectFiles, ...extensions.projectFiles],
+      notices: [...loaded.notices, ...prompts.notices, ...loading.notices, ...agentNotices, ...memory.notices, ...(hasMemory ? [] : [NO_MEMORY_NOTICE])],
     };
   } finally {
     extensions.close();

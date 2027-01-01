@@ -1,5 +1,7 @@
 # Web search is the provider's, in a request of its own
 
+See [ADR-0039](0039-specialist-agents.md) for specialist tool restrictions, including web search.
+
 A session could not look anything up on the web, short of a shell command against a guessed address. `web_search` lets the model ask one question and get an answer with the pages it came from.
 
 ## Decisions

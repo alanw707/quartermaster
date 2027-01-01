@@ -51,14 +51,14 @@ afterEach(async () => {
 });
 
 /** The core, the page on it, and a live session started through the API, open in its tab. */
-async function openLive(): Promise<string> {
+async function openLive(permissionLevel = "ask"): Promise<string> {
   core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
   await page.goto(core.open);
   const response = await core.api("/api/sessions", {
     method: "POST",
     headers: { "content-type": "application/json" },
     // "ask": the task list never needs an answer.
-    body: JSON.stringify({ provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "ask" }),
+    body: JSON.stringify({ provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel }),
   });
   expect(response.status).toBe(201);
   const id = ((await response.json()) as any).id;
@@ -91,6 +91,11 @@ test("the current plan expands above the composer and each completed snapshot re
   expect(await plan.locator(".task:visible").count()).toBe(0);
   await plan.locator("summary").press("Enter");
   expect(await plan.locator(".task:visible").allTextContents()).toEqual(["done Find the widget", "in progress Rename it", "pending Run the tests"]);
+  const motion = () => plan.locator(".task-status").evaluateAll(dots => dots.map(dot => dot.ownerDocument.defaultView!.getComputedStyle(dot).animationName));
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  expect(await motion()).toEqual(["none", "qm-pulse", "none"]);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  expect(await motion()).toEqual(["none", "none", "none"]);
   expect(await page.locator(".prompt").count()).toBe(0);
   expect(await plan.evaluate(el => el.getBoundingClientRect().bottom <= el.ownerDocument.querySelector("#composer")!.getBoundingClientRect().top)).toBe(true);
 
@@ -149,3 +154,68 @@ test("a running turn shows only the current plan after a progress update", async
   fake.release();
   await page.locator("#live").getByText("Testing now. Done.").waitFor();
 });
+
+test("the plan and command share a compact surface, with recent output one click away", async () => {
+  const items = [...PLAN, ...Array.from({ length: 9 }, () => ({ content: "LongStep".repeat(24), status: "pending" }))];
+  fake.script(
+    { chunks: [], toolUse: { id: "plan", name: "tasks", input: { items } } },
+    { chunks: [], toolUse: { id: "start", name: "shell", input: {
+      command: "while (-not (Test-Path 'finish.txt')) { 'progress'; Start-Sleep -Milliseconds 500 }", timeout: 1,
+    } } },
+    { chunks: [], toolUse: { id: "poll", name: "job", input: { id: 1, wait: 120 } } },
+    { chunks: ["Finished."], holdLast: true },
+  );
+  await openLive("yolo");
+  await composer().fill("run checks");
+  await composer().press("Enter");
+  const plan = page.locator(".pinned-plan");
+  const activity = page.locator(".activity-card");
+  await activity.filter({ hasText: "Waiting for command" }).waitFor();
+  await composer().fill("keep my draft");
+  for (const width of [320, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.emulateMedia({ colorScheme: width === 320 ? "dark" : "light" });
+    const summary = plan.locator("summary");
+    const arrow = () => summary.evaluate(el => {
+      const view = el.ownerDocument.defaultView!;
+      const style = view.getComputedStyle(el, "::before");
+      return [style.content, style.borderRightStyle, view.getComputedStyle(el).listStyleType];
+    });
+    expect(await arrow()).toEqual(['""', "solid", "none"]);
+    await summary.press("Enter");
+    expect(await arrow()).toEqual(['""', "solid", "none"]);
+    expect(await plan.locator("progress").count()).toBe(0);
+    expect(await plan.locator(".in_progress").evaluate(el => Math.abs(el.getBoundingClientRect().top - el.parentElement!.parentElement!.getBoundingClientRect().top))).toBeLessThan(2);
+    const bounds = await plan.evaluate(el => {
+      const doc = el.ownerDocument;
+      const box = el.getBoundingClientRect();
+      const lane = doc.querySelector(".activity-lane")!.getBoundingClientRect();
+      return [Math.abs(box.bottom - lane.top), Math.abs(box.width - lane.width), doc.documentElement.scrollWidth - doc.documentElement.clientWidth];
+    });
+    expect(bounds).toEqual([0, 0, 0]);
+    expect(await plan.locator(".task").count()).toBe(items.length);
+    await plan.locator("summary").click();
+    expect(await plan.locator(".task:visible").count()).toBe(0);
+    expect(await plan.locator(".plan-current").innerText()).toBe("Rename it");
+  }
+  await activity.getByRole("button", { name: /^Output:/ }).click();
+  await page.locator(".job-command[open] .job-preview").filter({ hasText: "progress" }).waitFor({ timeout: 5000 });
+  await page.keyboard.press("Escape");
+  await Bun.write(`${box.work}/finish.txt`, "done");
+  await activity.waitFor({ state: "detached" });
+  const processing = page.getByText("Processing results…", { exact: true });
+  await processing.waitFor();
+  for (const width of [320, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const colorScheme of ["dark", "light"] as const) {
+      await page.emulateMedia({ colorScheme });
+      expect(await processing.evaluate(el => {
+        const view = el.ownerDocument.defaultView!;
+        return el.parentElement!.offsetHeight / parseFloat(view.getComputedStyle(el.ownerDocument.documentElement).fontSize);
+      })).toBeLessThanOrEqual(2.1);
+      if (process.env.QM_REVIEW_SHOT) await page.locator(".live-foot").screenshot({ path: `${process.env.QM_REVIEW_SHOT}/footer-${width}-${colorScheme}.png` });
+    }
+  }
+  expect(await composer().inputValue()).toBe("keep my draft");
+  fake.release();
+}, 45_000);

@@ -460,8 +460,15 @@ export class LiveSession {
     // A `delegate` call's result recorded supersedes its workers' progress (combined-api reads the record from then on).
     this.session.record.watch((event) => {
       if (event.type !== "tool_result" && event.type !== "desktop_workers") return;
-      const message = event.message as { toolName?: string; toolCallId?: string; details?: { pending?: unknown } } | undefined;
-      if (message?.toolName === "delegate" && !message.details?.pending && message.toolCallId) this.workerProgress.delete(message.toolCallId);
+      const message = event.message as { toolName?: string; toolCallId?: string; details?: { pending?: unknown; groupSize?: number; workers?: { job: number }[] } } | undefined;
+      if (message?.toolName === "delegate" && !message.details?.pending && message.toolCallId) {
+        const group = this.workerProgress.get(message.toolCallId);
+        if (message.details?.groupSize && group) {
+          for (const worker of message.details.workers ?? []) group.delete(worker.job);
+          if (group.size) return;
+        }
+        this.workerProgress.delete(message.toolCallId);
+      }
     });
     // A recorded change or check result changes the verdict: the app is told rather than asking after every result.
     this.session.record.watch((event) => {
@@ -866,6 +873,12 @@ export class LiveSession {
    * before the next message is taken. A drafting turn clears it.
    */
   private async afterTurn(): Promise<void> {
+    if (!this.ended && !this.unsafeToResume && this.session.heldLeadReports()) {
+      const handoff = buildHandoffByRules(this.session);
+      this.handedOff(handoff);
+      this.close("handoff");
+      return;
+    }
     for (;;) {
       const due = this.session.handoffDue;
       if (due) await this.draft(due);
@@ -888,9 +901,11 @@ export class LiveSession {
     return this.suggested.text;
   }
 
-  /** Ask for a Handoff, as `/handoff` does; refused while a turn runs. Also the retry after a drafting failure. */
+  /** A lead may reserve its pending worker reports for the successor. */
   requestHandoff(): void {
     if (this.chatOnly) throw new SwitchRefused("Start a project session to use Handoffs.");
+    if (!this.ended && this.running && !this.handoff && !this.studio.stageWaiting &&
+        !this.session.workflowNow && !this.correction && this.session.holdLeadReports()) return;
     this.refuseUnlessIdle();
     this.track(this.draft());
   }
@@ -1010,6 +1025,11 @@ export class LiveSession {
   /** Stop the running turn, as Ctrl+C does; see `Session.interrupt`. */
   interrupt(byUser = false) {
     if (this.running) this.unsafeToResume = true;
+    if (this.correction) {
+      this.correction.abort();
+      this.session.interrupt(byUser);
+      return "interrupted" as const;
+    }
     if (this.studio.pauseIfRunning()) return "interrupted" as const;
     return this.session.interrupt(byUser);
   }
@@ -1020,6 +1040,20 @@ export class LiveSession {
 
   get workers(): RunningWorker[] {
     return this.session.workers.list();
+  }
+
+  private correction?: AbortController;
+  correctWorker(job: import("../studio.ts").Assignment) {
+    this.refuseUnlessIdle();
+    if (this.chatOnly || this.session.pendingGate || this.session.handoffDue || this.studio.state)
+      throw new Error("Finish the current workflow or Handoff before starting a correction.");
+    const controller = this.correction = new AbortController();
+    this.track(this.session.assignWorkers([job], controller.signal, true)
+      .finally(() => { this.correction = undefined; }));
+  }
+
+  steerWorker(workerId: string, text: string): boolean {
+    return this.session.workers.steer(workerId, text);
   }
 
   /** Cancel one of its running workers: it stops, keeps its worktree and record, and reports what it had (ticket 05). */

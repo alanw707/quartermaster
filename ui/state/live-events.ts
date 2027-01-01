@@ -1,13 +1,4 @@
-/**
- * What a live session's event does to its state, apart from the page: a pure
- * `reduceLiveEvent(state, event)` that returns the session's next state and the
- * effects the event asks for (entries to add, messages to hand back, a toast),
- * so the event-to-state rules can be read and tested without a browser.
- * `LiveSession` (sessions.ts) holds the state in signals, writes back what
- * changed, and runs the effects; what needs the page or the network itself (the
- * streamed text, permission prompts, the verdict's loads, the opening snapshot's
- * exchange) stays there.
- */
+/** Pure state and effects. LiveSession handles network and page updates. */
 import { teamUpdate } from "../../src/studio.ts";
 import type { LiveWireEvent } from "../../src/serve/live-api.ts";
 import type { CheckActivity } from "../../src/checks/activity.ts";
@@ -18,41 +9,8 @@ import type { TurnProgress, TurnTokens } from "./working-line.ts";
 import type { QueuedMessage } from "../../src/queue.ts";
 import type { Money } from "../format.ts";
 
-/**
- * A worker a `delegate` call started (milestone ten, tickets 03 and 05), as its card lists it: running, cancelling,
- * or how it ended. Cancel is offered while it runs.
- */
-export type WorkerView = {
-  activity?: import("../../src/workers/running.ts").WorkerActivity;
-  workerId: string;
-  toolCallId: string;
-  job: number;
-  provider: string;
-  model: string;
-  access: "read" | "write";
-  worktree?: { path: string; branch: string; startHead: string };
-  state: "running" | "cancelling" | "reported" | "stopped" | "cancelled" | "failed";
-};
-
-/** A context window a model offers (ADR-0018). */
-export type ContextWindow = { tokens: number; source: string };
-
-/** What a session's next request is sent with, and what its model offers (`modelChoice` in src/runner.ts; ADR-0018). */
-export type ModelChoice = {
-  provider: string;
-  model: string;
-  wire: string;
-  thinking: string;
-  contextLimit: ContextWindow | null;
-  thinkingLevels: string[];
-  contextWindows: ContextWindow[];
-  /** The role the model is in effect for (milestone twelve); absent after the developer's own pick. */
-  role?: string;
-  /** Every role the session's settings map, through the pin when there is one (absent from an older core). */
-  roles?: { role: string; provider: string; model: string }[];
-  pin?: string | null;
-  auto?: "economy" | "balanced" | "quality" | null;
-};
+import type { WorkerView, ModelChoice } from "./live-choices.ts";
+export type { WorkerView, ModelChoice, ContextWindow } from "./live-choices.ts";
 
 /** An extension's dialog waiting for its answer (components/dialog.tsx `AskedDialog`). */
 type AskedDialog = { dialogId: string; by: string; kind: "confirm" | "select" | "input"; title: string; message?: string; options?: string[]; placeholder?: string };
@@ -213,7 +171,7 @@ export function reduceLiveEvent(state: LiveState, event: LiveWireEvent, now: num
     }
     case "worker_started": {
       const { toolCallId, job, workerId, provider, model, access, worktree } = event;
-      setWorker({ toolCallId, job, workerId, provider, model, access, ...(worktree ? { worktree } : {}), state: "running" });
+      setWorker({ toolCallId, job, workerId, provider, model, access, ...(event.route && { route: event.route }), ...(worktree ? { worktree } : {}), state: "running" });
       break;
     }
     case "worker_ended": {

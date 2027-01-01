@@ -11,7 +11,7 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 /** What a restore undid: "turn 2", "a.txt in turn 2", or "a.txt". */
 export function restoreScope({ turn, file }: { turn?: number; file?: string }): string {
   if (file !== undefined) return turn !== undefined ? `${file} in turn ${turn}` : file;
-  return `turn ${turn}`;
+  return turn === undefined ? "accepted job changes" : `turn ${turn}`;
 }
 
 /** The quiet line a restore leaves: "Restored turn 2: 3 files, 1 left in conflict". */

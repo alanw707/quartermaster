@@ -3,7 +3,8 @@ import type { Session } from "./runner.ts";
 import { delegationCheckout } from "./workspace.ts";
 import { connect } from "./gateway.ts";
 import { resolveModel } from "./model-roles.ts";
-import { readJobs } from "./workers/jobs.ts";
+import { count, validate, previewAssignments } from "./plan-assignments.ts";
+export { validate } from "./plan-assignments.ts";
 import { sha256 } from "./requests.ts";
 import { recordRun } from "./run-record.ts";
 import { stageMessage } from "./workflows/state.ts";
@@ -20,55 +21,6 @@ import { canQueueResume, templates, sameFailure, GOAL_REPEAT_LIMIT, type RoundFa
 function requireValue(ok: unknown, message: string): asserts ok {
   if (!ok) throw new Error(message);
 }
-const count = (n: number, min: number, max: number) => Number.isInteger(n) && n >= min && n <= max;
-const text = (s: unknown, max: number) => typeof s === "string" && s.length <= max;
-export function validate(plan: Plan, saving = false) {
-  requireValue(plan && ["goal", "workflow", "workers"].includes(plan.kind), "Choose a run type.");
-  requireValue(
-    text(plan.name, 80) && plan.name.trim() && text(plan.description, 500),
-    "Give the template a short name and description.",
-  );
-  requireValue(text(plan.request, 12000) && text(plan.criteria, 4000), "Shorten the request or acceptance criteria.");
-  requireValue(
-    saving || plan.kind !== "goal" || (plan.request.trim() && plan.criteria.trim()),
-    "Enter the goal and at least one success criterion.",
-  );
-  requireValue(
-    plan.kind === "goal" ? count(plan.tokenLimit === undefined ? goalBudget(plan) : plan.tokenLimit, 1, Number.MAX_SAFE_INTEGER) : count(plan.requests!, 1, 1000) && count(plan.minutes!, 1, 1440),
-    plan.kind === "goal" ? "Set a positive integer token budget." : "Set valid request and time limits.",
-  );
-  requireValue(
-    Array.isArray(plan.steps) && count(plan.steps.length, 1, plan.kind === "workflow" ? 20 : 1),
-    "Use 1–20 stages in a workflow.",
-  );
-  const names = new Set<string>();
-  for (const s of plan.steps) {
-    requireValue(text(s.name, 100) && s.name.trim() && !names.has(s.name.trim()), "Give each stage a distinct name.");
-    names.add(s.name.trim());
-    requireValue(
-      text(s.instructions, 12000) && (plan.kind !== "workflow" || s.instructions.trim() || s.skill?.trim()),
-      "Add instructions to " + s.name + ".",
-    );
-    requireValue(typeof s.gate === "boolean" && count(s.retries, 0, 5), "Choose 0–5 retries per stage.");
-    requireValue(s.checks === "all" || (Array.isArray(s.checks) && s.checks.every((c) => text(c, 120))), "Choose valid checks.");
-    requireValue((!s.skill || text(s.skill, 100)) && (!s.model || text(s.model, 180)), "Invalid skill or model.");
-    requireValue(
-      Array.isArray(s.jobs) && s.jobs.length <= 4 && (plan.kind !== "workers" || s.jobs.length),
-      "Assign one to four workers.",
-    );
-    if (s.jobs.length) {
-      for (const job of s.jobs)
-        requireValue(
-          job && (!job.model || text(job.model, 180)) && ["read", "write"].includes(job.access),
-          "Choose valid worker access and model.",
-        );
-      readJobs({ jobs: s.jobs });
-    }
-  }
-  requireValue(JSON.stringify(plan).length <= 120000, "This plan is too large.");
-  return plan;
-}
-
 /** What a Plan Run tells its client: its progress (the callback), workers ended, and a model switched by a stage. */
 export type PlanRunHooks = { update: (progress: Progress) => void; workersEnded?: () => void; switched?: () => void };
 const active = (s: Progress) => !["stopped", "complete"].includes(s.status);
@@ -118,6 +70,7 @@ export const hasGoalBudget = (run: Progress) => !limitReached(run);
 
 /** Recovered runs require explicit Resume. */
 export class PlanRun {
+  preview(plan: Plan) { return previewAssignments(this.session, plan); }
   state?: Progress;
   /** An explicit Resume asked for while a side turn runs: taken once that turn is over (`takeQueuedResume`). */
   private queuedResume?: { id: string; limits?: unknown };

@@ -1,3 +1,4 @@
+import { agentReport } from "../agents/metrics.ts";
 import { emptyTrash } from "./empty-trash.ts";
 import { recoverRestore, trashRecovery } from "./restore-trash.ts";
 import { worktreeUsage } from "./worktree-usage.ts";
@@ -25,7 +26,7 @@ export function requestList(events: import("../record.ts").SessionEvent[]) {
 export const reportModes = ["savings", "tool-costs", "output-profile"] as const;
 export type ReportMode = typeof reportModes[number];
 
-export type HistoryWork = { mode: "warm" } | { mode: "index"; paths: string[] } |
+export type HistoryWork = { mode: "agent-report" } | { mode: "warm" } | { mode: "index"; paths: string[] } |
   { mode: "empty-trash"; home: string; revision?: string } |
   { mode: "trash-recovery"; home: string; id: string; revision?: string } |
   { mode: "restore-recovery"; home: string } |
@@ -34,6 +35,7 @@ export type HistoryWork = { mode: "warm" } | { mode: "index"; paths: string[] } 
   { mode: "history" | "summary" | "request-list" | DetailMode | ReportMode | "context"; path: string; revision: string; number?: number; position?: number; contextMode?: ContextMode };
 
 export function executeHistory(work: HistoryWork) {
+  if (work.mode === "agent-report") return agentReport();
   if (work.mode === "warm") {
     require("gpt-tokenizer/encoding/o200k_base").countTokens("Count tokens.");
     return true;

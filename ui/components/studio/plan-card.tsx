@@ -55,8 +55,13 @@ function PlanProblem({ problem, text }: { problem: string; text: string }) {
 /** Commands and names between backticks, as code; the rest as written. */
 const Words = ({ text }: { text: string }) => <>{text.split(/`([^`\n]+)`/).map((part, n) => n % 2 ? <code>{part}</code> : part)}</>;
 
-const Workers = ({ jobs }: { jobs: Assignment[] }) => <ul class="plan-workers">
-  {jobs.map(job => <li><Icon name="workers" /><span><Words text={job.brief} /><small>{job.access === "read" ? "Reads only" : job.files?.length ? `May change ${job.files.join(", ")}` : "May change files, in a copy you review"}{job.model && ` · ${job.model}`}</small></span></li>)}
+type Preview = import("../../../src/studio.ts").AssignmentPreview;
+const Workers = ({ jobs, routes }: { jobs: Assignment[]; routes?: Preview[] }) => <ul class="plan-workers">
+  {jobs.map((job, i) => {
+    const access = routes?.[i]?.access ?? job.access;
+    const scope = !access ? "Agent default" : access === "read" ? "Reads only" : job.files?.length ? `May change ${job.files.join(", ")}` : "May change files, in a copy you review";
+    return <li><Icon name="workers" /><span><Words text={job.brief} /><small>{[job.agent ?? "Worker", scope, routes?.[i]?.model ?? job.model].filter(Boolean).join(" · ")}</small></span></li>;
+  })}
 </ul>;
 
 function PlanCard({ plan, text }: { plan: Plan; text: string }) {
@@ -93,6 +98,19 @@ function PlanCard({ plan, text }: { plan: Plan; text: string }) {
     other.running && other.id !== session!.id && !other.start?.chatOnly && other.session.cwd !== session!.session.cwd) : [];
   const selected = targets.find(other => other.id === destination);
   const blocked = sent ? `Sent to ${sent}` : started ? (active(run) ? "Started" : "Finished") : !current ? "Replaced by a later plan" : active(run) ? "Another run is active. Finish or stop it first." : "";
+  const target = destination || session?.id;
+  const key = !blocked && target && plan.steps.some(step => step.jobs.length) ? JSON.stringify([target, text, (selected ?? session)?.modelChoice.value?.model]) : "";
+  const [checked, setChecked] = useState<{ key: string; routes?: Preview[][]; error?: string }>();
+  useEffect(() => {
+    if (!key || !target) return;
+    let current = true;
+    post(endpoint(target) + "/preview-plan", { plan }).then(
+      routes => { if (current) setChecked({ key, routes }); },
+      error => { if (current) setChecked({ key, error: messageOf(error) }); },
+    );
+    return () => { current = false; };
+  }, [key]);
+  const result = checked?.key === key ? checked : undefined;
   const start = async () => {
     setWorking(true);
     setProblem("");
@@ -132,15 +150,15 @@ function PlanCard({ plan, text }: { plan: Plan; text: string }) {
     <header><Icon name={plan.kind} /><strong>{plan.name}</strong></header>
     <p><Words text={plan.request} /></p>
     {plan.criteria && <><strong>Done when</strong><ul>{plan.criteria.split("\n").map(line => <li><Words text={line} /></li>)}</ul></>}
-    {plan.kind === "workflow" ? <ol class="plan-steps">{plan.steps.map(step => <li>
+    {plan.kind === "workflow" ? <ol class="plan-steps">{plan.steps.map((step, i) => <li>
       <details>
         <summary><strong>{step.name}</strong>{" "}
           <small>{[step.jobs.length && `${step.jobs.length} worker${step.jobs.length === 1 ? "" : "s"}`, step.checks === "all" ? hasChecks && "runs all checks" : step.checks.length && `runs ${step.checks.join(", ")}`, step.skill && `skill ${step.skill}`, step.model, step.gate && "stops for your approval"].filter(Boolean).join(" · ")}</small>
         </summary>
         <p><Words text={step.instructions} /></p>
-        {step.jobs.length > 0 && <Workers jobs={step.jobs} />}
+        {step.jobs.length > 0 && <Workers jobs={step.jobs} routes={result?.routes?.[i]} />}
       </details>
-    </li>)}</ol> : plan.steps[0]!.jobs.length > 0 && <Workers jobs={plan.steps[0]!.jobs} />}
+    </li>)}</ol> : plan.steps[0]!.jobs.length > 0 && <Workers jobs={plan.steps[0]!.jobs} routes={result?.routes?.[0]} />}
     {!blocked && plan.kind === "workers" && <>
       <label>Target repository
         <select style={{ display: "block", width: "100%", minWidth: 0 }} disabled={working} value={destination}
@@ -158,9 +176,11 @@ function PlanCard({ plan, text }: { plan: Plan; text: string }) {
         </> : !problem && <small role="status">Checking repository…</small>}
     </>}
     <small class="muted">{plan.kind === "goal" ? `Stops at ${goalBudget(plan).toLocaleString("en-US")} tokens.` : `Stops after ${plan.requests} requests or ${plan.minutes} minutes.`} Your spending limits also apply.</small>
+    {key && !result && <small role="status">Checking worker assignments…</small>}
+    {result?.error && <p class="error" role="alert">{result.error}</p>}
     <div class="answer">
       {blocked ? <span class="muted" role="status">{blocked}</span> : <>
-        <button type="button" class="primary" disabled={working || session!.busy.value || (!!destination && (!selected || !confirmed || selected.busy.value || active(selected.run.value)))} onClick={start}>{working ? "Starting…" : START[plan.kind]}</button>
+        <button type="button" class="primary" disabled={working || (!!key && !result?.routes) || session!.busy.value || (!!destination && (!selected || !confirmed || selected.busy.value || active(selected.run.value)))} onClick={start}>{working ? "Starting…" : START[plan.kind]}</button>
         <span class="muted">To change it, just say what.</span>
       </>}
       {plan.kind === "workflow" && (saved === "saved" ? <span class="muted" role="status">Saved to your workflows</span>

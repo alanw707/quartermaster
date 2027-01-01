@@ -2,11 +2,14 @@
 export type Assignment = {
   brief: string;
   model?: string;
-  access: "read" | "write";
+  agent?: string;
+  access?: "read" | "write";
   files?: string[];
   timeLimitMinutes?: number;
   tokenLimit?: number;
 };
+export type AssignmentPreview = { access: "read" | "write"; model: string };
+
 export type Step = {
   name: string;
   instructions: string;

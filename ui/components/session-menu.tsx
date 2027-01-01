@@ -14,6 +14,7 @@ export function SessionMenu({ session }: { session: LiveSession }) {
   const menu = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const s = session.session;
+  const transfer = session.start?.lead && [...session.workers.value.values()].some(w => w.state === "running");
   const ended = session.ended.value;
   const folder = session.start?.chatOnly ? "Chat only · No project access" : s.cwd ?? "?";
   const worktree = session.start?.worktree;
@@ -36,11 +37,11 @@ export function SessionMenu({ session }: { session: LiveSession }) {
           <div class="session-actions">
             {session.start?.chatOnly ? <button type="button" onClick={() => go({ view: "new", fromChat: s.id })}>Start project work</button> : <button
               type="button"
-              disabled={session.busy.value}
-              title={session.busy.value ? "Available when the turn ends" : "Draft a Handoff and start the next session from it"}
+              disabled={session.busy.value && !transfer}
+              title={transfer ? "Keep jobs running and send their results to the next session" : session.busy.value ? "Available when the turn ends" : "Draft a Handoff and start the next session from it"}
               onClick={() => { close(); void session.handOff(); }}
             >
-              Hand off
+              {transfer ? "Hand off after jobs finish" : "Hand off"}
             </button>}
             <EndSession end={() => { close(); void session.end(); }} />
           </div>

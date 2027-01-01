@@ -1,5 +1,7 @@
 # Roles, opt-in fallbacks recorded with their reason, and budgets per tree
 
+See [ADR-0039](0039-specialist-agents.md) for specialist model routing and provider permissions.
+
 Every session used one model chosen by hand, a rate limit stopped work, and nothing stopped a session or a tree of workers from spending without limit. Milestone twelve makes routing a setting: a **Role** maps a kind of work to a model, a **Fallback** the developer listed carries a turn past a rate limit or an overload, and every model change says why in the record.
 
 ## Decisions

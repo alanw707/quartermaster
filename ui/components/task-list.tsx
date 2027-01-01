@@ -15,15 +15,15 @@ function latestPlan(entries: readonly LiveEntry[]): Task[] | undefined {
 export function PinnedPlan({ session }: { session: LiveSession }) {
   const tasks = latestPlan(session.entries.value);
   const list = useRef<HTMLDivElement>(null);
-  const centerCurrent = () => {
+  const showCurrent = () => {
     const box = list.current;
     const current = box?.querySelector<HTMLElement>(".in_progress");
-    if (box && current) box.scrollTop = current.offsetTop - (box.clientHeight - current.offsetHeight) / 2;
+    if (box && current) box.scrollTop = current.offsetTop;
   };
-  useLayoutEffect(centerCurrent, [tasks]);
+  useLayoutEffect(showCurrent, [tasks?.findIndex(task => task.status === "in_progress")]);
   if (!tasks || tasks.every(task => task.status === "done")) return null;
   const current = tasks.find(task => task.status === "in_progress");
-  return <details class="pinned-plan" onToggle={centerCurrent}>
+  return <details class="pinned-plan" onToggle={showCurrent}>
     <summary>
       <span aria-live="polite">Plan · {progress(tasks)}</span>
       {current && <span class="plan-current">{current.content}</span>}

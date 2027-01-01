@@ -28,7 +28,9 @@ const SettingsView = lazy(() => import("./views/settings.tsx").then(m => m.Setti
 const SuggestionsView = lazy(() => import("./views/suggestions.tsx").then(m => m.SuggestionsView));
 const ProvidersView = lazy(() => import("./views/providers.tsx").then(m => m.ProvidersView));
 
-const appPages = {sessions: "Sessions", new: "New session", projects: "Projects", maintenance: "Storage & maintenance", settings: "Settings"} as const;
+const CommandCenter = lazy(() => import("./views/command-center.tsx").then(m => m.CommandCenter));
+
+const appPages = {center: "Command center", sessions: "Sessions", new: "New session", projects: "Projects", maintenance: "Storage & maintenance", settings: "Settings"} as const;
 
 function PageLinks({ pages }: { pages: typeof appPages }) {
   return <>{Object.entries(pages).map(([key, label]) => {
@@ -107,6 +109,7 @@ function SkipLink({ message }: { message: boolean }) {
 
 function View({ route }: { route: Route }) {
   switch (route.view) {
+    case "center": return <CommandCenter />;
     case "projects": return <ProjectsView />;
     case "maintenance": return <MaintenanceView />;
     case "sessions":
@@ -152,6 +155,18 @@ export function App() {
     root.classList.toggle("nav-hidden", collapsed.value);
   }, [sizes["--sidebar-size"], sizes["--drawer-size"], collapsed.value]);
   const { seq, route: current } = route.value;
+  const back = current.view === "session" && current.backToJob;
+  useLayoutEffect(() => {
+    if (!back) return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing || event.defaultPrevented || drawerOpen.peek() ||
+          document.querySelector("dialog[open], :popover-open, input:focus, textarea:focus")) return;
+      event.preventDefault();
+      go({ view: "center", ...back });
+    };
+    window.addEventListener("keydown", escape);
+    return () => window.removeEventListener("keydown", escape);
+  }, [back]);
   const [nav, setNav] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => { setNav(false); }, [seq]);
@@ -165,6 +180,7 @@ export function App() {
       if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "k" ||
           event.altKey || event.shiftKey || event.isComposing || document.querySelector("dialog[open]")) return;
       event.preventDefault();
+      if (route.peek().route.view === "center") go({ view: "sessions" });
       expanded.value = false;
       if (compact.matches) { drawerOpen.value = false; setNav(true); }
       else setCollapsed(false);
@@ -215,6 +231,7 @@ export function App() {
             <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M2 4h16M2 10h16M2 16h16" stroke="currentColor" stroke-width="1.6" /></svg>
           </button>
           {collapsed.value && <SidebarToggle />}
+          {back && <button type="button" onClick={() => go({ view: "center", ...back })}>← Back to job</button>}
           <TabBar />
           <AppMenu />
         </div>

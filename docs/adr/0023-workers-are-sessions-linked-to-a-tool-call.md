@@ -1,5 +1,7 @@
 # Workers are sessions linked to a tool call
 
+See [ADR-0039](0039-specialist-agents.md) for optional specialist profiles, follow-ups and cleanup.
+
 One session does one thing at a time on one model. To let separable parts of a piece of work run at the same time, on models chosen for each, a Chief delegates them to Workers through a resident tool, `delegate`. Each worker is a session of its own, so everything ADR-0003 promises of a session holds for it.
 
 ## Decisions

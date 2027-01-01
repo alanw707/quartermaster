@@ -2,6 +2,12 @@
 
 Decided 2026-12-09 after milestone three. This is the single plan for Quartermaster. See the [Windows evaluation](evaluation.md) for the 2026-12-12 measurements and remaining limitations. The release candidate still needs the developer's real-use checks.
 
+## 0.6.0 · Specialist agents and Command center
+
+[Implementation plan](agent-team/plan.md) · [Desktop design](agent-team/command-center.md) · [Matched results](agent-team/astra-command-center.md)
+
+The lead coordinates specialist jobs, keeps their work in separate folders and brings decisions back to the conversation. The existing workspace remains the start screen. All 60 checks passed in both modes, but the team spent more tokens and time on these small tasks. The later worker follow-up and cleanup work remains in the 0.7.0 plan.
+
 ## The goal
 
 Quartermaster is my daily-driver coding agent. I work in the **desktop app**; `qm` is the engine underneath, small and extensible in the way Pi is. What sets it apart stays the same: every request it sends is recorded, can be rebuilt and verified, and has a cost (ADR-0003). Everything can be inspected, and everything can be configured, down to the system prompt.
