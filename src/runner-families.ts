@@ -40,6 +40,11 @@ export function prepareFamilies(this: RunnerContext, options: SessionOptions, { 
           emit: (event) => this.emit(event),
           ...(this.options.readAnswer ? { readAnswer: this.options.readAnswer } : {}),
           workers: this.workers,
+          reserveJobs: count => {
+            if (this.bot?.name !== "quartermaster" || !this.current) return;
+            if (this.leadJobs + count > 4) throw Error("Ask the user before starting more than four jobs from one message.");
+            this.leadJobs += count;
+          },
           gate: this.sharedGate,
           ...(this.admission.budget ? { budget: this.admission.budget } : {}),
         }), settings.models.roles, agents?.agents, !!this.bot,

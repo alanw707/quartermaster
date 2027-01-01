@@ -2,6 +2,7 @@ import type { EndReason } from "../events.ts";
 import { connect, GatewayError, type ProviderName } from "../gateway.ts";
 import { ruleProblem } from "../permission-rules.ts";
 import { NoBudgetQuestion, PromptAlreadyDecided, SessionEnded, TurnRunning, UnknownPrompt, type LiveSessions } from "./live-sessions.ts";
+import { QueueClosed } from "../queue.ts";
 import { ApiError, json, type Router } from "./router.ts";
 import { AnswerDoesNotFit, DialogAlreadyAnswered, UnknownDialog } from "../dialogs.ts";
 import { SwitchRefused, WorkflowError } from "../runner.ts";
@@ -176,6 +177,18 @@ export function addSessionActions(router: Router, sessions: LiveSessions): void 
       throw error;
     }
     return json({ checks: "started" }, 202);
+  });
+
+  router.post("/api/sessions/:id/workers/:workerId/messages", async ({ params, request }) => {
+    const { text } = await body(request);
+    if (typeof text !== "string" || !text.trim()) throw new ApiError(400, "Enter a message for this job.");
+    const live = running(params.id!);
+    try {
+      if (live.steerWorker(params.workerId!, text)) return json({ queued: true }, 202);
+    } catch (error) {
+      if (!(error instanceof QueueClosed)) throw error;
+    }
+    throw new ApiError(409, "This job is no longer taking messages. Your draft has been kept.");
   });
 
   router.post("/api/sessions/:id/workers/:workerId/cancel", ({ params }) => {

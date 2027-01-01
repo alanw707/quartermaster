@@ -163,6 +163,7 @@ export async function turn(this: RunnerContext, text: string, marker?: WrittenBy
 export function openTurn(this: RunnerContext): AbortController {
   const controller = new AbortController();
   this.userStopped = false;
+  this.leadJobs = 0;
   this.current = controller;
   this.stopAsked = undefined;
   this.interruptPhase = { during: "reply" };

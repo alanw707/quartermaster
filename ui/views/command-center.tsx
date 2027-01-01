@@ -22,14 +22,30 @@ const empty: Overview = { tokens: 0, partial: false, actions: {}, stopped: [] };
 const focusKey = "qm.center.focus";
 let picked = "";
 
-function Conversation({ session }: { session: LiveSession }) {
+function Conversation({ session, open }: { session: LiveSession; open: (entry: ListEntry) => void }) {
   const log = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   const question = session.entries.value.find(entry => (entry.kind === "prompt" || entry.kind === "budget") && entry.waiting.value);
   const gate = session.gate.value;
   const dialog = session.dialogs.value[0];
+  const assigned = useMemo(() => {
+    const groups = new Map<string, ListEntry[]>();
+    for (const row of conversationList.value) {
+      if (row.brief?.chief !== session.id) continue;
+      const id = row.brief.toolCallId;
+      const group = groups.get(id) ?? [];
+      group.push(row);
+      groups.set(id, group);
+    }
+    for (const rows of groups.values()) rows.sort((a, b) => a.brief!.job - b.brief!.job);
+    return groups;
+  }, [session.id, conversationList.value]);
   const messages = session.entries.value.flatMap((entry, i) => {
     if (entry.kind === "reply") return [<Markdown key={i} text={entry.text.value} streaming={entry.streaming.value} />];
+    const call = entry.kind === "tool" ? entry : entry.kind === "exchange" && entry.item.kind === "tool_call" ? entry.item : undefined;
+    const group = call && assigned.get(call.toolCallId);
+    if (group) return [<p key={i} class="cc-assigned">Started {group.map((worker: ListEntry) =>
+      <button class="cc-report-link" key={worker.id} onClick={() => open(worker)}>{worker.title || worker.route?.name || "Job " + worker.brief?.job}</button>)}</p>];
     if (entry.kind !== "exchange") return [];
     const item = entry.item;
     if (item.kind === "user" && !item.by && !item.requestedBy)
@@ -204,7 +220,7 @@ export function CommandCenter() {
         {error && <p role="alert">{error} <button onClick={() => setRetry(n => n + 1)}>Retry</button></p>}
         {attention.length > 0 && <div class="cc-attention">{attention.map(j =>
           <button key={j.entry.id} onClick={() => open(j.entry)}>{states[j.state][1]} · {j.title}</button>)}</div>}
-        {known && session?.running ? <Conversation key={session.id} session={session} /> :
+        {known && session?.running ? <Conversation key={session.id} session={session} open={open} /> :
           known && <div class="cc-begin">
             {current ? <button onClick={() => { setOpenError(""); void openSession(current.id).catch(e => setOpenError(messageOf(e))); }}>Continue conversation</button>
               : <button onClick={start}>Start conversation</button>}

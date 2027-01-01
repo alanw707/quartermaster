@@ -48,7 +48,7 @@ import { sandbox } from "./harness.ts";
  *
  * Raised again for the shell tool's `summary` (ADR-0034): 154 characters, about 38 tokens a request, so the
  * app can say what a command does and not only show it. The set measures 5,964: 6,000.
- * Raised for 0.6.0's agents (the `agent` parameter and how to choose): 6,678 with ten specialists
+ * Raised for 0.6.0's agents (the `agent` parameter and how to choose): 6,581 with ten specialists and optional job titles and steps
  * within the limit of 6,700, and 8,800 in a TypeScript folder.
  */
 const BUDGET = 6_700;
@@ -126,16 +126,16 @@ test("in a TypeScript folder the Resident Tools, the code tools with them, stay 
  * tools in a sentence or two (`prompts/tools/short/`), schemas unchanged; `file` sends one `file` tool in place of
  * read, write and edit. Measured when written, in a folder without memory or TypeScript:
  *
- *   default  6,678 characters (read, write and edit 1,283)
- *   short    6,025 (read, write and edit 1,179): 653 fewer, about 163 tokens a request
- *   file     6,473 (file 1,078): 205 fewer, about 51 tokens a request
+ *   default  6,581 characters (read, write and edit 1,283)
+ *   short    5,974 (read, write and edit 1,179): 607 fewer, about 152 tokens a request
+ *   file     6,376 (file 1,078): 205 fewer, about 51 tokens a request
  *
  * Pinned exactly, so a change to an arm's definitions is a change to the comparison, made on purpose.
  */
 const ARMS = {
-  default: { size: 6_678, plainSize: 5_964, names: ["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "web_search", "delegate"] },
-  short: { size: 6_025, plainSize: 5_357, names: ["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "web_search", "delegate"] },
-  file: { size: 6_473, plainSize: 5_759, names: ["file", "shell", "grep", "find", "ls", "job", "tasks", "web_search", "delegate"] },
+  default: { size: 6_581, plainSize: 5_926, names: ["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "web_search", "delegate"] },
+  short: { size: 5_974, plainSize: 5_335, names: ["read", "write", "edit", "shell", "grep", "find", "ls", "job", "tasks", "web_search", "delegate"] },
+  file: { size: 6_376, plainSize: 5_721, names: ["file", "shell", "grep", "find", "ls", "job", "tasks", "web_search", "delegate"] },
 } as const;
 
 for (const [arm, { size, plainSize, names }] of Object.entries(ARMS)) {
@@ -150,6 +150,11 @@ for (const [arm, { size, plainSize, names }] of Object.entries(ARMS)) {
     expect(preview.tools.map((tool) => tool.name)).toEqual([...names]);
     const description = preview.tools.find(tool => tool.name === "delegate")!.description;
     expect(description).toContain("before acceptance");
+    const job = (preview.tools.find(tool => tool.name === "delegate")!.parameters as any).properties.jobs.items;
+    expect(job.properties.title.type).toBe("string");
+    expect(job.properties.steps.maxItems).toBe(5);
+    expect(job.required).not.toContain("title");
+    expect(job.required).not.toContain("steps");
     expect(description).toContain("original worker");
     expect(description).toContain("permissions");
     expect(description).toContain("model");

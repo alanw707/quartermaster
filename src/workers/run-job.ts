@@ -53,6 +53,7 @@ export async function runJob(host: Chief, run: JobRun): Promise<JobReport> {
   const base = { job: number, provider: spec.provider, model: spec.model, access: job.access };
   if (run.signal?.aborted) return { ...base, problem: "The chief's turn was interrupted before this worker started." };
   const sessionId = newSessionId();
+  let step: string | undefined;
   let activity = { brief: job.brief.slice(0, 240), started: Date.now(), action: "Starting", steps: 0, reply: "", output: "" };
   let pending: ReturnType<typeof setTimeout> | undefined;
   const publish = () => {
@@ -106,6 +107,8 @@ export async function runJob(host: Chief, run: JobRun): Promise<JobReport> {
     text = fillPlaceholders(run.framing.text, { brief: briefText(job), access: accessText(job.access, worktree) });
     const startedFrom: BriefStart = {
       kind: "brief",
+      ...(job.title ? { title: job.title } : {}),
+      ...(job.steps ? { steps: job.steps } : {}),
       chief: host.sessionId,
       toolCallId: run.toolCallId,
       job: number,
@@ -143,12 +146,14 @@ export async function runJob(host: Chief, run: JobRun): Promise<JobReport> {
         if (event.type === "text_delta") progress({ action: "Writing", reply: ((activity.action === "Writing" ? activity.reply : "") + event.text).slice(-2000), output: "" }, activity.action === "Writing");
         if (event.type === "tool_call") {
           const args = event.arguments as Record<string, unknown> | undefined;
+          if (typeof args?.step === "number" && Number.isInteger(args.step) && job.steps?.[args.step - 1])
+            step = job.steps[args.step - 1];
           const subject = [event.inner === undefined && event.name === "shell" ? args?.summary : undefined, args?.path, args?.pattern, args?.command, args?.query].find(v => typeof v === "string");
           const name = event.inner ?? event.name;
-          progress({ action: (actionWords[name] ?? name) + (subject ? " · " + String(subject).split("\n")[0]!.slice(0, 140) : ""), steps: activity.steps + 1, output: "" });
+          progress({ action: step ?? (actionWords[name] ?? name) + (subject ? " · " + String(subject).split("\n")[0]!.slice(0, 140) : ""), steps: activity.steps + 1, output: "" });
         }
         if (event.type === "tool_output") progress({ output: event.text.slice(-500) }, true);
-        if (event.type === "tool_result") progress({ action: event.isError ? "Reviewing an error" : "Reviewing results", output: event.text.slice(-320) });
+        if (event.type === "tool_result") progress({ action: event.isError ? "Reviewing an error" : step ?? "Reviewing results", output: event.text.slice(-320) });
         if (event.type === "permission_asked") progress({ action: "Waiting for approval" });
         if (event.type === "failure") failure = event.text.replace(/^qm: /, "");
         // A budget's stop (milestone twelve, ticket 03) ended its turn at a request boundary: it reports what it had.
@@ -178,7 +183,10 @@ export async function runJob(host: Chief, run: JobRun): Promise<JobReport> {
   host.workers.add({ workerId: sessionId, toolCallId: run.toolCallId, job: number, provider: spec.provider, model: spec.model, access: job.access, ...kept }, () => {
     cancelled = true;
     worker.interrupt();
-  });
+  }, worker.queue && worker.steerNow ? text => {
+    worker.queue!.add(text, "steer");
+    worker.steerNow!();
+  } : undefined);
   let report: JobReport;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const interrupt = () => worker.interrupt();

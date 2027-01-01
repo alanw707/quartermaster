@@ -97,7 +97,7 @@ function summaryFact(e: SessionEvent): SessionEvent | undefined {
     case "model_changed": return { ...base, provider, model };
     case "started_from": return { ...base, sessionId, autoContinueCount: e.autoContinueCount, kind: e.kind,
       ...(e.kind === "brief" ? { access: e.access === "write" ? "write" : "read" } : {}),
-      ...workerLink(e), text: e.kind === "brief" ? briefTitle(e.text) : undefined };
+      ...workerLink(e), text: e.kind === "brief" ? workerTitle(e) : undefined };
     case "user_message": {
       const typed = titleOf([e]);
       return typed ? { ...base, typed } : undefined;
@@ -141,7 +141,7 @@ export function summarise(path: string, events: readonly SessionEvent[], unreada
     ...(from && typeof startedFrom?.autoContinueCount === "number" ? { autoFrom: from } : {}),
     handoff: events.some((e) => e.type === "handoff"),
     ...(continued > 0 ? { continued } : {}),
-    ...withTitle((brief ? briefTitle(startedFrom?.text) : undefined) ?? titleOf(events)),
+    ...withTitle((brief ? workerTitle(startedFrom) : undefined) ?? titleOf(events)),
     ...(!brief && latest && latest !== titleOf(events) ? { latest } : {}),
     ...(typeof asked?.time === "string" ? { askedAt: asked.time } : {}),
     ...withWorkedAt(text(events.findLast((e) => e.type === "turn_usage")?.time)),
@@ -155,6 +155,10 @@ export function summarise(path: string, events: readonly SessionEvent[], unreada
  * so workers are told apart by their jobs rather than by the framing every one of them starts with.
  * Undefined when the framing has no such heading (a project's own `WORKER.md`): `titleOf` then.
  */
+function workerTitle(event?: SessionEvent) {
+  return typeof event?.title === "string" && event.title.trim() ? event.title.trim().slice(0, 64) : briefTitle(event?.text);
+}
+
 export function briefTitle(framed: unknown): string | undefined {
   if (typeof framed !== "string") return undefined;
   const at = framed.search(/^## Brief[ \t]*$/m);

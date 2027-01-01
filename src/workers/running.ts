@@ -33,10 +33,10 @@ export type RunningWorker = {
 export type CancelOutcome = "cancelled" | "already" | "unknown";
 
 export class RunningWorkers {
-  private readonly running = new Map<string, RunningWorker & { cancel: () => void }>();
+  private readonly running = new Map<string, RunningWorker & { cancel: () => void; steer?: (text: string) => void }>();
 
-  add(worker: Omit<RunningWorker, "cancelling">, cancel: () => void): void {
-    this.running.set(worker.workerId, { ...worker, cancelling: false, cancel });
+  add(worker: Omit<RunningWorker, "cancelling">, cancel: () => void, steer?: (text: string) => void): void {
+    this.running.set(worker.workerId, { ...worker, cancelling: false, cancel, steer });
   }
 
   update(workerId: string, activity: WorkerActivity) {
@@ -50,7 +50,14 @@ export class RunningWorkers {
 
   /** The workers running now, in the order they started. */
   list(): RunningWorker[] {
-    return [...this.running.values()].map(({ cancel: _cancel, ...worker }) => ({ ...worker }));
+    return [...this.running.values()].map(({ cancel: _cancel, steer: _steer, ...worker }) => ({ ...worker }));
+  }
+
+  steer(workerId: string, text: string): boolean {
+    const worker = this.running.get(workerId);
+    if (!worker?.steer || worker.cancelling) return false;
+    worker.steer(text);
+    return true;
   }
 
   /** Cancel one: its turn stops as an interrupt stops it, and it reports what it had. */

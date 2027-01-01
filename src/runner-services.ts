@@ -51,6 +51,7 @@ export function attachServices(this: RunnerContext, options: SessionOptions) {
     developerMessage: () => {
       this.autoContinueCount = 0;
       this.jobs.developerMessage();
+      this.leadJobs = 0;
     },
     takeReply: () => {
       const reply = this.replyController;

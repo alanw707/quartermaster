@@ -1017,6 +1017,11 @@ export class LiveSession {
   /** Stop the running turn, as Ctrl+C does; see `Session.interrupt`. */
   interrupt(byUser = false) {
     if (this.running) this.unsafeToResume = true;
+    if (this.correction) {
+      this.correction.abort();
+      this.session.interrupt(byUser);
+      return "interrupted" as const;
+    }
     if (this.studio.pauseIfRunning()) return "interrupted" as const;
     return this.session.interrupt(byUser);
   }
@@ -1027,6 +1032,20 @@ export class LiveSession {
 
   get workers(): RunningWorker[] {
     return this.session.workers.list();
+  }
+
+  private correction?: AbortController;
+  correctWorker(job: import("../studio.ts").Assignment) {
+    this.refuseUnlessIdle();
+    if (this.chatOnly || this.session.pendingGate || this.session.handoffDue || this.studio.state)
+      throw new Error("Finish the current workflow or Handoff before starting a correction.");
+    const controller = this.correction = new AbortController();
+    this.track(this.session.assignWorkers([job], controller.signal, true)
+      .finally(() => { this.correction = undefined; }));
+  }
+
+  steerWorker(workerId: string, text: string): boolean {
+    return this.session.workers.steer(workerId, text);
   }
 
   /** Cancel one of its running workers: it stops, keeps its worktree and record, and reports what it had (ticket 05). */

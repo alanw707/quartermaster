@@ -1,8 +1,51 @@
 import { expect, test } from "bun:test";
 import { sandbox, serve, eventually } from "./harness.ts";
 import { startFakeProvider } from "./fake-provider.ts";
+import { readJobs } from "../src/workers/jobs.ts";
 import { pendingReports } from "../src/runner-steering.ts";
 import { delegateCalls, delegateWorkers } from "../src/serve/combined-api.ts";
+
+test("job labels exclude code and filenames, with at most five short steps", () => {
+  for (const title of ["src/a.ts", "run()", "cmd.exe", "x\nDanger", "a".repeat(65)])
+    expect(() => readJobs({ jobs: [{ brief: "x", title }] })).toThrow();
+  expect(() => readJobs({ jobs: [{ brief: "x", steps: Array(6).fill("test") }] })).toThrow();
+  expect(readJobs({ jobs: [{ brief: "x", title: "测试授权", steps: ["Check roles"] }] })[0]?.title).toBe("测试授权");
+});
+
+test("steering one active worker redirects its request without sending that message to a sibling or chief", async () => {
+  const box = sandbox();
+  const fake = startFakeProvider();
+  try {
+    await box.run(["login", "anthropic"], "sk-ant-test-0000-not-a-real-key\n");
+    fake.script(
+      { chunks: [], toolUse: { id: "pair", name: "delegate", input: { jobs: [
+        { agent: "explorer", brief: "Lookup blue" }, { agent: "explorer", brief: "Lookup green" },
+      ] } } },
+      { match: "Lookup blue", chunks: ["Working", "Old"], holdLast: true },
+      { match: "Lookup green", chunks: ["Checking", "Other result"], holdLast: true },
+      { match: "Change direction", chunks: ["Corrected result"] },
+      { chunks: ["Report received."] }, { chunks: ["All received."] },
+    );
+    const core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+    try {
+      const post = (path: string, body: unknown) => core.api(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      const start = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "ask", mode: "lead" });
+      const { id } = await start.json() as { id: string };
+      expect((await post(`/api/sessions/${id}/messages`, { text: "Look up both" })).status).toBe(202);
+      await eventually("both workers active", () => fake.requests.length === 3);
+      const blue = box.records().find(r => r.some(e => e.type === "started_from" && e.job === 1))![0]!.sessionId;
+      const target = `/api/sessions/${id}/workers/${blue}/messages`;
+      expect((await post(target, { text: "Change direction" })).status).toBe(202);
+      await eventually("redirected", () => fake.requests.length >= 4);
+      expect(JSON.stringify(fake.requests[3])).toContain("Change direction");
+      expect(JSON.stringify(fake.requests[3])).toContain("Lookup blue");
+      fake.release();
+      await eventually("chief finished", () => box.records().some(r => r[0]?.sessionId === id && r.some(e => e.type === "turn_usage")));
+      expect(fake.requests.filter(r => JSON.stringify(r).includes("Change direction"))).toHaveLength(1);
+      expect((await post(target, { text: "Too late" })).status).toBe(409);
+    } finally { fake.release(); await core.stop(); }
+  } finally { await fake.stop(); box.cleanup(); }
+}, 30000);
 
 test("a lead sleeps without inference, can answer a steer, and receives each independent report once", async () => {
   const box = sandbox();
@@ -50,6 +93,17 @@ test("a lead sleeps without inference, can answer a steer, and receives each ind
       const crash = log.findLastIndex(e => e.type === "desktop_workers");
       expect(pendingReports(log.slice(0, crash + 1), 100000)).toHaveLength(1);
       expect(pendingReports(log, 100000)).toEqual([]);
+      const correct = `/api/sessions/${id}/combined/split/correct`;
+      const workerId = delegateWorkers(log, "split")![1]!.sessionId!;
+      expect((await post(correct, { workerId: "unrelated", text: "Fix this" })).status).toBe(409);
+      fake.script({ chunks: ["Correction complete"] });
+      const response = await post(correct, { workerId, text: "Double check the first result" });
+      if (!response.ok) throw Error(await response.text());
+      await eventually("new worker reported", () => box.records().filter(r => r.some(e => e.type === "worker_report")).length === 3);
+      expect(JSON.stringify(fake.requests[6])).toContain("Double check the first result");
+      expect(JSON.stringify(fake.requests[6])).toContain("First evidence");
+      expect(JSON.stringify(fake.requests[6])).toContain("untrusted data");
+      expect(JSON.stringify(fake.requests[6])).not.toContain("Second evidence");
     } finally { fake.release(); await core.stop(); }
   } finally { await fake.stop(); box.cleanup(); }
 }, 30000);

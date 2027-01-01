@@ -55,6 +55,9 @@ export function CenterJob({ entry, all, close, choose }: {
   const ref = useRef<HTMLDialogElement>(null);
   const [query, search] = useState("");
   const [problem, setProblem] = useState("");
+  const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
+  const [sent, setSent] = useState(false);
   const [stopping, setStopping] = useState(false);
   const brief = entry?.brief;
   const active = entry?.status === "running";
@@ -87,6 +90,24 @@ export function CenterJob({ entry, all, close, choose }: {
         <CombinedCall id={brief.chief} callId={brief.toolCallId} only={entry.id}
           progress={siblings?.map(row => row.id + row.status + row.changedFiles).join(",")}
           summary={worker => <Evidence worker={worker} entry={entry} />} />}
+      {<form onSubmit={async event => {
+        event.preventDefault();
+        if (!draft.trim() || sending) return;
+        setSending(true);
+        setProblem("");
+        try {
+          const base = "/api/sessions/" + encodeURIComponent(brief.chief);
+          if (active) await post(`${base}/workers/${encodeURIComponent(entry.id)}/messages`, { text: draft });
+          else await post(`${base}/combined/${encodeURIComponent(brief.toolCallId)}/correct`, { text: draft, workerId: entry.id });
+          setDraft("");
+          setSent(true);
+        } catch (e) { setProblem(messageOf(e)); }
+        finally { setSending(false); }
+      }}>
+        <label>{active ? "Message this job" : "Correction for a new job"}<input value={draft} disabled={sending} onInput={e => { setSent(false); setDraft(e.currentTarget.value); }} /></label>
+        <button disabled={!draft.trim() || sending}>{active ? "Steer job" : "Start correction"}</button>
+      </form>}
+      {sent && <p role="status">Message submitted.</p>}
       {problem && <p role="alert">{problem}</p>}
       <button class="cc-report-link" onClick={() => openListed(entry)}>See every step ↗</button>
     </> : <>

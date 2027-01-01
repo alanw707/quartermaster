@@ -29,6 +29,7 @@ export type Chief = {
   /** The chief's client's answers: a writing worker's prompts are answered where the chief's are (ticket 03). */
   readAnswer?: import("../session-phase.ts").ReadAnswer;
   /** The chief's running workers, to list and cancel (ticket 05). */
+  reserveJobs?: (count: number) => void;
   workers: RunningWorkers;
   gate?: ReturnType<typeof promptGate>;
   /** The tree's budgets (milestone twelve, ticket 03), shared with every worker; absent when none is set. */
@@ -37,6 +38,8 @@ export type Chief = {
 
 /** What `delegate` uses of a worker's session. */
 export type WorkerSession = {
+  readonly queue?: import("../queue.ts").MessageQueue;
+  steerNow?(): void;
   turn(text: string): Promise<boolean>;
   lastReply(): string | undefined;
   interrupt(): unknown;

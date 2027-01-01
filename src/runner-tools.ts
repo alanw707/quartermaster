@@ -117,7 +117,12 @@ export function installTools(this: RunnerContext, options: SessionOptions, recor
         ...familySpecs("lookup", lookup?.tools ?? [], (tool) => tool),
         ...residents(code, browser, web, delegate),
       ];
-      const tools = sentTools(specs);
+      const steps = options.startedFrom?.kind === "brief" && options.startedFrom.steps?.length;
+      const tools = sentTools(specs).map(tool => {
+        if (!steps || !("properties" in tool.parameters) || tool.parameters.properties?.step) return tool;
+        return { ...tool, parameters: { ...tool.parameters,
+          properties: { ...tool.parameters.properties, step: { type: "integer" } } } };
+      });
       return { tools, specs, prompts, hiddenNames, lookup };
     };
     const current = render(false);

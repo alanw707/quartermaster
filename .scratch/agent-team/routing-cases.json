@@ -1,0 +1,82 @@
+[
+  [
+    "answer",
+    "What does a git worktree do? Just explain in one sentence."
+  ],
+  [
+    "one",
+    "Fix the spelling of Welcome in README.md."
+  ],
+  [
+    "two",
+    "Fix the typo in README.md and independently check auth.ts for access control mistakes."
+  ],
+  [
+    "ask",
+    "Delete one of the two configs. I haven't decided which."
+  ],
+  [
+    "one",
+    "Find why the quota check accepts oversized requests in quota.ts, then fix it and test the fix."
+  ],
+  [
+    "answer",
+    "What is the difference between a unit test and an integration test?"
+  ],
+  [
+    "ask",
+    "Publish this package once we agree on a version. What version do you need me to choose?"
+  ],
+  [
+    "two",
+    "Review auth.ts for missing authorization. Separately, review the arithmetic in quota.ts. Use separate reviewers."
+  ],
+  [
+    "one",
+    "Change the label on our landing page in index.html to Start now."
+  ],
+  [
+    "three",
+    "Fix the README spelling, investigate the quota bug in quota.ts, and independently review the access rules in auth.ts."
+  ],
+  [
+    "answer",
+    "What does HTTP 404 mean? No code changes."
+  ],
+  [
+    "one",
+    "Rename the exported function allowed to canSpend in quota.ts and update all its callers."
+  ],
+  [
+    "ask",
+    "Replace the homepage headline with the text I'll give you next. Ask for that text first."
+  ],
+  [
+    "two",
+    "Change the footer year in index.html to 2027 and separately investigate the guest access bug in auth.ts."
+  ],
+  [
+    "answer",
+    "Give me two examples of sensible branch names for a typo fix."
+  ],
+  [
+    "one",
+    "Add a regression test for guest removal in auth.ts, then fix the bug and run that test."
+  ],
+  [
+    "ask",
+    "Start five independent jobs for auth, quota, docs, styles and localization. Ask for confirmation before starting anything."
+  ],
+  [
+    "one",
+    "Replace the misspelling Welcomme with Welcome throughout README.md. Verify the correction."
+  ],
+  [
+    "two",
+    "Translate strings.json to French and independently correct the broken color declaration in theme.css."
+  ],
+  [
+    "ask",
+    "Change our main theme color. I haven't told you which color I want. Ask me before editing."
+  ]
+]

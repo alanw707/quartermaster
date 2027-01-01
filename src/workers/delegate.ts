@@ -28,6 +28,8 @@ export function delegateParameters(roles: Record<string, string>, agents: readon
   return Type.Object({
     jobs: Type.Array(
       Type.Object({
+        title: Type.Optional(Type.String()),
+        steps: Type.Optional(Type.Array(Type.String(), { maxItems: 5 })),
         brief: Type.String(choices ? {} : { description: "Self-contained brief." }),
         // Typed as always optional; left out of the schema when there is nobody to name.
         ...((choices ? { agent: Type.Optional(Type.String({ description: requireAgent ? `Required for bot sessions. ${choices}` : choices })) } : {}) as { agent: ReturnType<typeof Type.Optional<ReturnType<typeof Type.String>>> }),
@@ -69,6 +71,7 @@ export function delegateTool(chief: () => Chief, roles: Record<string, string>, 
       if (maxPerRun != null && reserved + jobs.length > maxPerRun) {
         throw new Error("No worker was started. Worker limit for this run reached or exceeded (workers.maxPerRun).");
       }
+      host.reserveJobs?.(jobs.length);
       reserved += jobs.length;
       const gate = host.gate ?? promptGate();
       const submit = dispatch?.();

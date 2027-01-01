@@ -20,7 +20,7 @@ export type Access = "read" | "write";
 export const DEFAULT_TIME_LIMIT_MINUTES = 30;
 
 /** One job as the chief's model wrote it, checked; the time limit filled in. */
-export type Job = { brief: string; review?: string; agent?: string; skills?: string[]; model?: string; access?: Access; files?: string[]; timeLimitMinutes?: number; tokenLimit?: number };
+export type Job = { title?: string; steps?: string[]; brief: string; review?: string; agent?: string; skills?: string[]; model?: string; access?: Access; files?: string[]; timeLimitMinutes?: number; tokenLimit?: number };
 /** A job with its access and time limit settled, by the chief, its agent or the defaults: what a worker is started with. */
 export type ReadyJob = Job & { access: Access; timeLimitMinutes: number };
 
@@ -31,8 +31,13 @@ export { parseModelSpec, type ModelSpec } from "../model-roles.ts";
 export function readJobs(args: unknown): Job[] {
   const jobs = (args as { jobs?: unknown } | undefined)?.jobs;
   if (!Array.isArray(jobs) || jobs.length === 0 || jobs.length > MAX_JOBS) throw new Error(`delegate takes 1 to ${MAX_JOBS} jobs.`);
-  return jobs.map((job: { review?: unknown; brief?: unknown; agent?: unknown; skills?: unknown; model?: unknown; access?: unknown; files?: unknown; timeLimitMinutes?: unknown; tokenLimit?: unknown }, i) => {
+  return jobs.map((job: { title?: unknown; steps?: unknown; review?: unknown; brief?: unknown; agent?: unknown; skills?: unknown; model?: unknown; access?: unknown; files?: unknown; timeLimitMinutes?: unknown; tokenLimit?: unknown }, i) => {
     if (typeof job?.brief !== "string" || !job.brief.trim()) throw new Error(`Job ${i + 1} has no brief.`);
+    const label = (value: unknown): value is string => typeof value === "string" &&
+      value.trim().length > 0 && value.length <= 64 && /^[\p{L}\p{M}\p{N} ,’'&–-]+$/u.test(value);
+    if (job.title !== undefined && !label(job.title)) throw new Error("Use a short plain job title without code or paths.");
+    if (job.steps !== undefined && (!Array.isArray(job.steps) || job.steps.length > 5 || !job.steps.every(label)))
+      throw new Error("Use at most five short steps in plain words.");
     if (job.access !== undefined && job.access !== "read" && job.access !== "write") throw new Error(`Job ${i + 1}: access "${String(job.access)}" is not available; give "read" or "write".`);
     if (job.review !== undefined) {
       if (typeof job.review !== "string" || !job.review.trim()) throw new Error(`Job ${i + 1}: name the worker to review.`);
@@ -51,6 +56,8 @@ export function readJobs(args: unknown): Job[] {
     const files = ((job.files as string[] | undefined) ?? []).map((file) => file.trim()).filter(Boolean);
     return {
       brief: job.brief,
+      ...(job.title ? { title: job.title.trim() } : {}),
+      ...(job.steps?.length ? { steps: job.steps.map(s => s.trim()) } : {}),
       ...(typeof job.review === "string" ? { review: job.review, access: "read" as const } : {}),
       ...(Array.isArray(job.skills) ? { skills: job.skills.map(String) } : {}),
       ...(typeof job.agent === "string" && job.agent.trim() ? { agent: job.agent.trim() } : {}),
@@ -71,8 +78,9 @@ export function accessText(access: Access, worktree?: { path: string; branch: st
 }
 
 /** The brief as the worker reads it: the chief's text, then the files in scope when the job names them. */
-export function briefText(job: Pick<Job, "brief" | "files">): string {
-  const brief = job.brief.trim();
+export function briefText(job: Pick<Job, "brief" | "files" | "steps">): string {
+  const brief = job.brief.trim() + (job.steps?.length
+    ? "\n\nSet step on the first tool call of each step.\n" + job.steps.map((s, i) => (i + 1) + ". " + s).join("\n") : "");
   return job.files && job.files.length > 0 ? `${brief}\n\nFiles in scope: ${job.files.join(", ")}` : brief;
 }
 

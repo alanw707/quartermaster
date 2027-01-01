@@ -10,7 +10,7 @@ GitHub: #292
 
 **Covers stories:** 4
 
-**Status:** ready-for-agent
+**Status:** in progress. Permission and budget prompts, workflow gates and dialogs reuse the active session controls. Project-wide question routing is pending.
 
 - [ ] One queue for the lead's questions, a job's questions, permission prompts and budget prompts, from every job of this project.
 - [ ] One is open at a time, last in the conversation. New messages go above it. It leaves when it is answered or its job ends.
@@ -18,7 +18,7 @@ GitHub: #292
 - [ ] The sentence counts all that wait, including in other projects, and leads to them. Opening a waiting job brings its question forward.
 - [ ] Your answer shows which job it was about.
 - [ ] An answer given elsewhere, in the session or on another screen, closes it here too. Two answers can't both count.
-- [ ] A permission prompt shows the real command in full. It is never shortened or reworded.
+- [x] A permission prompt shows the real command in full. It is never shortened or reworded.
 - [ ] Typing something else while a question is open is allowed. Your draft stays, and the question comes back after the reply.
 - [ ] A failed job says what was tried, and gives choices.
 

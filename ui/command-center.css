@@ -52,6 +52,11 @@
 .cc .cc-feed small {grid-column:1/-1}
 .cc .cc-report-link {align-self:flex-start;padding:6px 0;color:var(--cyan);background:none;border:0;text-decoration:underline;text-underline-offset:4px}
 .cc-report {max-width:min(62ch,90vw);max-height:80vh;overflow:auto;background:var(--surface);color:var(--ink);padding:20px;border:1px solid #30516d;border-radius:12px}
+.cc .cc-assigned {display:flex;gap:5px 12px;flex-wrap:wrap;align-items:center;color:var(--quiet)}
+.cc .cc-assigned button {overflow-wrap:anywhere;text-align:left}
+.cc-work form {display:flex;gap:10px;align-items:end;flex-wrap:wrap;margin:14px 0}
+.cc-work form label {flex:1;min-width:12ch}
+.cc-work form input {display:block;width:100%;margin-top:5px}
 .cc .cc-work {width:min(720px,92vw);max-width:92vw;overflow-wrap:anywhere}
 .cc-work header {position:sticky;top:-20px;background:var(--surface);padding:12px 0;z-index:1}
 .cc-work h2 {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}

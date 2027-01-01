@@ -122,6 +122,8 @@ export type HandoffStart = { kind?: undefined; sessionId: string; text: string; 
  */
 export type BriefStart = {
   kind: "brief";
+  title?: string;
+  steps?: string[];
   chief: string;
   toolCallId: string;
   job: number;

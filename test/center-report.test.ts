@@ -78,7 +78,8 @@ test("a worker reports progress while its chief has no open tab", async () => {
   try {
     await box.run(["login", "anthropic"], "sk-ant-test-0000-not-a-real-key\n");
     fake.script(
-      { chunks: [], toolUse: { id: "dispatch", name: "delegate", input: { jobs: [{ brief: "Check the notes", access: "read" }] } } },
+      { chunks: [], toolUse: { id: "dispatch", name: "delegate", input: { jobs: [{ title: "Check the notes", steps: ["Find notes", "Check dates"], brief: "Inspect the project documentation", access: "read" }] } } },
+      { chunks: [], toolUse: { id: "list_notes", name: "ls", input: { path: ".", step: 1 } } },
       { chunks: ["Checking", " done"], holdLast: true },
       { chunks: ["All done"] },
     );
@@ -96,6 +97,9 @@ test("a worker reports progress while its chief has no open tab", async () => {
     const writing = page.locator(".cc-job small", { hasText: "Writing" });
     await writing.waitFor({ timeout: 10000 });
     expect(await page.locator("#composer").count()).toBe(0);
+    expect(JSON.stringify(fake.requests[1])).toContain("1. Find notes");
+    expect(JSON.stringify(fake.requests[1])).toContain('"step":{"type":"integer"}');
+    expect(await page.locator(".cc-job", { hasText: "Check the notes" }).count()).toBe(1);
     await writing.click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("button", { name: "Stop this job" }).waitFor();
@@ -114,6 +118,10 @@ test("a worker reports progress while its chief has no open tab", async () => {
     await dialog.getByText("Not checked", { exact: true }).waitFor({ timeout: 8000 });
     await dialog.getByText("← Back").click();
     await dialog.getByRole("searchbox").waitFor();
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Continue conversation" }).click();
+    await page.locator(".cc-assigned").getByRole("button", { name: "Check the notes" }).click({ timeout: 7000 });
+    await dialog.getByText("Not checked", { exact: true }).waitFor();
   } finally {
     fake.release();
     await browser.close();
