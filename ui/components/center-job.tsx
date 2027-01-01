@@ -50,7 +50,8 @@ function Evidence({ worker, entry }: { worker: CombinedWorker; entry: ListEntry 
   </div>;
 }
 
-export function CenterJob({ entry, all, close, choose, conversation, top }: {
+export function CenterJob({ entry, all, close, choose, conversation, top, intent }: {
+  intent?: "accept" | "discard";
   conversation?: string; top?: number;
   entry?: ListEntry; all: ListEntry[]; close: () => void; choose: (entry: ListEntry) => void;
 }) {
@@ -90,7 +91,7 @@ export function CenterJob({ entry, all, close, choose, conversation, top }: {
       {active ? <><p>{entry.route?.name} · {entry.model}</p>
         <button disabled={stopping} onClick={stop}>Stop this job</button>
         <p>Stopping leaves any changes in the job’s worktree.</p></> :
-        <CombinedCall id={brief.chief} callId={brief.toolCallId} only={entry.id}
+        <CombinedCall intent={intent} id={brief.chief} callId={brief.toolCallId} only={entry.id}
           progress={siblings?.map(row => row.id + row.status + row.changedFiles).join(",")}
           summary={worker => <Evidence worker={worker} entry={entry} />} />}
       {<form onSubmit={async event => {

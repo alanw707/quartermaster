@@ -10,7 +10,7 @@ GitHub: #293
 
 **Covers stories:** 6, 7
 
-**Status:** in progress. Open a worker in place or search All work. See test/center-report.test.ts.
+**Status:** in progress. Open a worker in place or search All work. The Back to job path restores the conversation and the job, covered by test/ui-combined.test.ts. See test/center-report.test.ts.
 
 - [ ] Level 2 shows, in this order: what it is about, progress, what changed with files and line counts, what was checked, what was not, then agent, model, time and tokens.
 - [ ] **Not checked** lists the agent's own words, and checks that failed or didn't run. With nothing to list it says all checks passed, and only if they did.

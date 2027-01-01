@@ -17,7 +17,7 @@ GitHub: #291
 - [x] `delegate` takes `title` and `steps`, both optional, within the spec's definition budgets. Titles are plain words with no file names or code.
 - [x] Agents mark a step as they begin it. Two ways are compared by tokens per job, and the cheaper one is used.
 - [x] The lead says in one line what it started. Each job in that line opens it.
-- [ ] Never more than four new jobs from one message without asking.
+- [x] Never more than four new jobs from one message without asking.
 - [x] Tested with 20 written requests and fake replies for the mechanics. **With a real model only after the maintainer's yes:** the same 20, recording how many were split, answered or asked about rightly. At least 17 must be right.
 
 **Notes:** The plan-by-talking flow (ADR-0037) stays for larger work and can be started from here.

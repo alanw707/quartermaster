@@ -1,5 +1,8 @@
+import { computed } from "@preact/signals";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api } from "../api.ts";
+import { combinedTold } from "../state/combined.ts";
+import { verificationLine } from "../state/verification.ts";
 import { count, money, messageOf } from "../format.ts";
 import { CenterJob } from "../components/center-job.tsx";
 import { PermissionPrompt } from "../components/permission-prompt.tsx";
@@ -22,7 +25,7 @@ const empty: Overview = { tokens: 0, partial: false, actions: {}, stopped: [] };
 const focusKey = "qm.center.focus";
 let picked = "";
 
-function Conversation({ session, promptOwner = session, open }: { session: LiveSession; promptOwner?: LiveSession; open: (entry: ListEntry) => void }) {
+function Conversation({ session, promptOwner = session, open }: { session: LiveSession; promptOwner?: LiveSession; open: (entry: ListEntry, intent?: "accept" | "discard") => void }) {
   const log = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   useLayoutEffect(() => {
@@ -49,6 +52,10 @@ function Conversation({ session, promptOwner = session, open }: { session: LiveS
     for (const rows of groups.values()) rows.sort((a, b) => a.brief!.job - b.brief!.job);
     return groups;
   }, [session.id, conversationList.value]);
+  const chief = conversationList.value.find(e => e.id === session.id);
+  const reviews = [...assigned.values()].flat().filter(row => row.changedFiles && row.status !== "running" && !chief?.reviewedWorkers?.includes(row.id));
+  const lastReview = [...combinedTold.value].filter(([key]) => key.startsWith(session.id + " ")).at(-1)?.[1];
+  const verdict = session.verdict.value;
   const messages = session.entries.value.flatMap((entry, i) => {
     if (entry.kind === "reply") return [<Markdown key={i} text={entry.text.value} streaming={entry.streaming.value} />];
     const call = entry.kind === "tool" ? entry : entry.kind === "exchange" && entry.item.kind === "tool_call" ? entry.item : undefined;
@@ -69,6 +76,13 @@ function Conversation({ session, promptOwner = session, open }: { session: LiveS
     <div class="cc-thread" ref={log} role="region" aria-label="Conversation" tabIndex={0}
       onScroll={e => { const el = e.currentTarget; follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40; }}>
       {messages.length ? messages : <p>What would you like to work on?</p>}
+      {reviews.map(row => <div class="cc-decision" key={row.id} role="group" aria-label={"Changes from " + (row.title || row.route?.name || "worker")}>
+        <strong>{row.title || row.route?.name || "Worker"} · {row.changedFiles} {row.changedFiles === 1 ? "file" : "files"} to review</strong>
+        <button onClick={() => open(row, "accept")}>Accept…</button>
+        <button onClick={() => open(row)}>Look first</button>
+        <button onClick={() => open(row, "discard")}>Discard…</button>
+      </div>)}
+      {lastReview && <p role="status">{lastReview} {verdict && verificationLine(verdict)?.words}</p>}
     </div>
     {session.connectionNotice.value && <p role="alert">{session.connectionNotice.value}</p>}
     {session.problem.value && <p role="alert">{session.problem.value}</p>}
@@ -177,22 +191,24 @@ export function CommandCenter() {
   const promptOwner = first && tabs.get(first.id);
   const thinking = !!session?.busy.value && current?.live?.status !== "waiting" &&
     ![...session.workers.value.values()].some(worker => worker.state === "running");
-  const typing = !!session?.draft.value;
+  // Rerender the dashboard only when the composer crosses empty/non-empty.
+  // The composer owns per-character updates.
+  const typing = useMemo(() => computed(() => !!session?.draft.value), [session]).value;
   const summary = useMemo(() => commandCenter(entries, day, data ?? empty, thinking, typing), [entries, day, data, thinking, typing]);
   const { jobs, models, feed } = summary;
   const notice = offline ? "Connection lost. Reconnecting…" : error ? "Could not refresh activity" : !known || !data ? "Loading activity…" : "";
   const voice = useCenterVoice(jobs, !notice);
   const [highlight, setHighlight] = useState("");
   const core = notice ? "idle" : voice.speech && !thinking ? "listening" : summary.core;
-  const [detail, setDetail] = useState<{ id?: string; fromAll?: boolean } | undefined>(() =>
+  const [detail, setDetail] = useState<{ id?: string; fromAll?: boolean; intent?: "accept" | "discard" } | undefined>(() =>
     currentRoute.view === "center" && currentRoute.job ? { id: currentRoute.job } : undefined);
-  const open = (entry: ListEntry) => {
+  const open = (entry: ListEntry, intent?: "accept" | "discard") => {
     const chief = entry.brief && entries.find(row => row.id === entry.brief?.chief);
     if (chief?.live?.status === "waiting" && workerSteps.value.get(entry.id)?.includes("Waiting for approval")) {
       open(chief);
       return;
     }
-    if (entry.brief) setDetail({ id: entry.id, fromAll: detail?.id === undefined && !!detail });
+    if (entry.brief) setDetail({ id: entry.id, intent, fromAll: detail?.id === undefined && !!detail });
     else if (entry.live && entry.cwd) {
       setDetail(undefined);
       setProject(entry.cwd);
@@ -205,7 +221,7 @@ export function CommandCenter() {
   const attention = jobs.filter(j => ["waiting", "stuck", "stopped"].includes(j.state));
   return <section class="cc" data-focus={focus} aria-label="Command center">
     <style>{css}</style>
-    {detail && <CenterJob conversation={session?.id} top={currentRoute.view === "center" && currentRoute.job === detail.id ? currentRoute.jobTop : undefined} key={detail.id || "all"} all={entries} entry={entries.find(e => e.id === detail.id)}
+    {detail && <CenterJob intent={detail.intent} conversation={session?.id} top={currentRoute.view === "center" && currentRoute.job === detail.id ? currentRoute.jobTop : undefined} key={detail.id || "all"} all={entries} entry={entries.find(e => e.id === detail.id)}
       close={() => setDetail(detail.fromAll ? {} : undefined)} choose={open} />}
     {reportOpen && <AgentReport close={() => setReportOpen(false)} />}
     <header class="cc-top">

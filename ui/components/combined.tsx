@@ -116,7 +116,8 @@ function ChiefVerdict({ id, loads }: { id: string; loads: number }) {
   );
 }
 
-export function CombinedCall({ id, callId, progress, only, summary }: {
+export function CombinedCall({ id, callId, progress, only, summary, intent }: {
+  intent?: "accept" | "discard";
   id: string; callId: string; progress?: string; only?: string;
   summary?: (worker: CombinedWorker) => import("preact").ComponentChildren;
 }) {
@@ -179,6 +180,19 @@ export function CombinedCall({ id, callId, progress, only, summary }: {
       setPending(false);
     }
   };
+  // A shortcut may open the preview or confirmation, never apply it.
+  // Consume the intent once, even when a sibling report refreshes the view.
+  const initial = useRef(intent);
+  const [discarding, setDiscarding] = useState<string>();
+  useEffect(() => {
+    if (!initial.current || !only || !view) return;
+    const action = initial.current;
+    initial.current = undefined;
+    const worker = view.workers.find(w => w.workerId === only);
+    if (!worker || view.pending || !worker.revision || !worker.worktree?.exists || worker.discarded) return;
+    if (action === "accept" && worker.files.length) void accept(worker);
+    if (action === "discard") setDiscarding(worker.workerId);
+  }, [only, view]);
   if (!view) return problem ? <p class="error" role="alert">{problem}</p> : null;
   if (view.pending && !only) return <>
     <p class="muted">Changes can be reviewed when the group finishes.</p>
@@ -233,7 +247,7 @@ export function CombinedCall({ id, callId, progress, only, summary }: {
       {view.workers.filter(worker => !only || worker.workerId === only).map((worker) => (
         <div key={worker.workerId + (worker.revision ?? "")}>
           {summary?.(worker)}
-          <WorkerSection pending={pending || view.pending} worker={worker} accept={() => void accept(worker)} discard={() => void discard(worker)} />
+          <WorkerSection confirmDiscard={discarding === worker.workerId} consumed={() => setDiscarding(undefined)} pending={pending || view.pending} worker={worker} accept={() => void accept(worker)} discard={() => void discard(worker)} />
         </div>
       ))}
     </>
@@ -262,8 +276,11 @@ function Conflicts({ conflicts, workers }: { conflicts: WorkerConflict[]; worker
 
 const range = ([from, to]: [number, number]) => (from === to ? String(from) : `${from}–${to}`);
 
-function WorkerSection({ worker, accept, discard, pending }: { pending: boolean; worker: CombinedWorker; accept: () => void; discard: () => void }) {
+function WorkerSection({ worker, accept, discard, pending, confirmDiscard, consumed }: { confirmDiscard?: boolean; consumed?: () => void; pending: boolean; worker: CombinedWorker; accept: () => void; discard: () => void }) {
   const [asking, setAsking] = useState(false);
+  useEffect(() => {
+    if (confirmDiscard) { setAsking(true); consumed?.(); }
+  }, [confirmDiscard]);
   const discardButton = useRef<HTMLButtonElement>(null);
   const keepButton = useRef<HTMLButtonElement>(null);
   const wasAsking = useRef(false);

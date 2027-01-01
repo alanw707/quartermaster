@@ -12,10 +12,10 @@ GitHub: #294
 
 **Status:** in progress. Existing review controls and checkpoint restore are available from the job dialog. Live steering and new correction jobs are covered in test/lead.test.ts.
 
-- [ ] A job with changes ends with a short message and Accept, Look first and Discard. Accept and Discard do what the Workers view does today, with the same checks and conflict handling.
+- [x] A job with changes ends with a short message and Accept, Look first and Discard. Accept and Discard do what the Workers view does today, with the same checks and conflict handling.
 - [x] Nothing reaches your folder without your yes.
-- [ ] Finished changes that wait are counted in the sentence, but don't hold up other questions.
-- [ ] Two jobs that changed the same lines say so before you accept either.
+- [x] Finished changes that wait are counted in the sentence, but don't hold up other questions.
+- [x] Two jobs that changed the same lines say so before you accept either.
 - [ ] After accepting, the checks run on the result, and a failure is told in the conversation.
 - [x] **Undo** puts the files back through the existing restore, and says so when later edits prevent it.
 - [x] Writing to a job that is running reaches that job. **Stop** stops only it, and says what happened to its changes.

@@ -10,7 +10,7 @@ GitHub: #285
 
 **Covers stories:** 16
 
-**Status:** ready-for-agent
+**Status:** implemented. See test/agent-metrics.test.ts, including the 300-worker fixture, and the 30-day report in Command center.
 
 **Recorded**
 

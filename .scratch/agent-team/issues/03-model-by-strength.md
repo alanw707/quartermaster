@@ -10,7 +10,7 @@ GitHub: #269
 
 **Covers stories:** 6, 7, 8
 
-**Status:** ready-for-agent
+**Status:** implemented. See test/agent-routing.test.ts for precedence, provider permission checks and fallback cases.
 
 - [ ] The order of choice is the spec's: profile's pin, job, `models.pin`, role, strength.
 - [ ] Effort follows strength unless the profile sets it, and is moved to the nearest level the model has.

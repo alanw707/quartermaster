@@ -20,6 +20,7 @@ try {
     if (!r.ok) throw Error(await r.text());
     return r.json() as Promise<any>;
   };
+  const compare = process.env.QM_COMPARE === "1";
   const projects = ["Harbor", "Juniper"];
   const titles = [
     "Review permissions",
@@ -45,7 +46,11 @@ try {
       ...jobs.map((j) => ({ match: j.brief, chunks: ["Inspecting", "Finished"], holdLast: true })),
     );
     await post("/api/sessions/" + id + "/messages", {
-      text: i ? "Check the release notes and settings" : "Review the access and retry changes",
+      text:
+        (i ? "Check the release notes and settings" : "Review the access and retry changes") +
+        (compare
+          ? "\n" + Array.from({ length: 80 }, (_, n) => "Check " + (n + 1) + " in the release checklist").join("\n")
+          : ""),
     });
     await eventually("three held workers", () => fake.requests.length === (i + 1) * 4, { timeout: 18000 });
   }
@@ -92,19 +97,49 @@ try {
   const phrase = "Double check access before release";
   await field.pressSequentially(phrase, { delay: 10 });
   const typed = await field.inputValue();
-  const geometry = await page
-    .locator(".cc")
-    .evaluate((e) => ({
-      width: e.clientWidth,
-      scrollWidth: e.scrollWidth,
-      gl: !!e.querySelector("canvas[data-ready]"),
-    }));
+  const geometry = await page.locator(".cc").evaluate((e) => ({
+    width: e.clientWidth,
+    scrollWidth: e.scrollWidth,
+    gl: !!e.querySelector("canvas[data-ready]"),
+  }));
   console.log(
     JSON.stringify({ graphics, warm, pct, reduced, geometry, typed: typed === phrase, requests: fake.requests.length }),
   );
-  await page.screenshot({
-    path: process.env.TEMP + "/command-center-webview-" + (process.env.QM_TEST_DISABLE_GPU || "0") + ".png",
-  });
+  if (compare) {
+    const measure = async (selector: string) => {
+      const input = page.locator("#field-message");
+      await input.waitFor();
+      const samples = [];
+      for (let rep = 0; rep < 3; rep++) {
+        await input.fill("");
+        const start = performance.now();
+        await input.pressSequentially(phrase);
+        const typingMs = performance.now() - start;
+        if ((await input.inputValue()) !== phrase) throw Error("Typed text changed");
+        const scrollMs = await page.locator(selector).evaluate(async (pane) => {
+          const frame = () =>
+            new Promise<number>((resolve) => pane.ownerDocument.defaultView!.requestAnimationFrame(resolve));
+          const range = pane.scrollHeight - pane.clientHeight;
+          if (range < 100) throw Error("Missing scroll fixture");
+          const start = await frame();
+          for (let i = 0; i <= 60; i++) {
+            pane.scrollTop = (range * i) / 60;
+            await frame();
+          }
+          return (await frame()) - start;
+        });
+        samples.push({ typingMs, scrollMs });
+      }
+      console.log(selector, JSON.stringify(samples));
+    };
+    await measure(".cc-thread");
+    await page.locator(".cc-top").getByText("Sessions", { exact: true }).click();
+    await page.locator("#tabbar [aria-pressed]").first().click();
+    await measure("#live");
+  } else
+    await page.screenshot({
+      path: process.env.TEMP + "/command-center-webview-" + (process.env.QM_TEST_DISABLE_GPU || "0") + ".png",
+    });
   await client.detach();
   if (typed !== phrase || geometry.width < geometry.scrollWidth || fake.requests.length !== 8)
     throw Error("native check failed");

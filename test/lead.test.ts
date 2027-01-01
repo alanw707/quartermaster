@@ -244,3 +244,32 @@ test("three lead jobs can fail, wait for permission and finish independently, wi
     } finally { fake.release(); await core.stop(); }
   } finally { await fake.stop(); box.cleanup(); }
 }, 90000);
+
+test("worker replies cannot reset the four-job limit across separate delegate calls", async () => {
+  const box = sandbox(), fake = startFakeProvider();
+  try {
+    await box.run(["login", "anthropic"], "sk-ant-test-0000-not-a-real-key\n");
+    writeFileSync(join(box.home, "config.json"), JSON.stringify({ workers: { maxPerRun: 8 } }));
+    const assign = (n: number) => ({ chunks: [], toolUse: { id: "call" + n, name: "delegate",
+      input: { jobs: [{ agent: "explorer", brief: "Check item " + n }] } } });
+    for (let i = 1; i <= 4; i++) fake.script(assign(i), { chunks: ["Result " + i] });
+    fake.script(assign(5), { chunks: ["Shall I continue?"] }, assign(6), { chunks: ["Last result"] }, { chunks: ["Done"] });
+    const core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+    try {
+      const post = (path: string, body: unknown) => core.api(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      const response = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "ask", mode: "lead" });
+      if (!response.ok) throw Error(await response.text());
+      const { id } = await response.json() as { id: string };
+      const record = () => box.records().find(r => r[0]?.sessionId === id)!;
+      const send = async (text: string, turn: number) => {
+        expect((await post("/api/sessions/" + id + "/messages", { text })).ok).toBe(true);
+        await eventually("finished turn " + turn, () => record().filter(e => e.type === "turn_usage").length === turn);
+      };
+      await send("Check each item", 1);
+      expect(record().filter(e => e.type === "lead_dispatch")).toHaveLength(4);
+      expect(JSON.stringify(fake.requests.at(-1)?.json)).toContain("Ask the user before starting more than four jobs");
+      await send("Go ahead", 2);
+      expect(record().filter(e => e.type === "lead_dispatch")).toHaveLength(5);
+    } finally { await core.stop(); }
+  } finally { await fake.stop(); box.cleanup(); }
+}, 30000);

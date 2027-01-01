@@ -10,7 +10,7 @@ GitHub: #268
 
 **Covers stories:** 1, 2, 14, 15
 
-**Status:** ready-for-agent
+**Status:** implemented in agents/ and src/agents/. See test/agent-tools.test.ts and test/specialist-session.test.ts. The built-ins share the existing agent directory instead of creating a second registry under prompts/.
 
 - [ ] The ten built-ins are files in `prompts/agents/`, written to the same rules as a developer's own.
 - [ ] `agent` stays optional. A job without one runs exactly as a worker does today, tested on the request it sends.
