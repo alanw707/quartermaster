@@ -9,7 +9,7 @@ The branch includes main through 0.5.66. The implementation has moved beyond the
 - Tickets 01–03 have implementation and tests in `src/agents`, `agents` and the specialist session tests. Verify each acceptance criterion before closing its issue.
 - Ticket 12 has local measurement via `qm agents` and a 30-day report under **Tokens today**. The [18-run Astra comparison](astra-early-comparison.md) found fewer tokens and higher estimated cost at equal accuracy.
 - Ticket 13 is available from **App menu → Command center**. It supports existing sessions and starts new conversations with Quartermaster selected by default. It uses the session list stream, indexed turn records and the existing composer. It stays opt-in. See [ticket 13](issues/13-command-center-screen.md) for remaining checks.
-- Work continues on [ticket 15](issues/15-jobs-in-the-background.md). The lead receives individual results and sleeps without inference. See ADR-0040 for remaining recovery and Handoff work. Ticket 14 can build on the shared state independently. The later start-screen decision still requires the comparison and user score.
+- Work continues on [ticket 15](issues/15-jobs-in-the-background.md). The lead receives individual results and sleeps without inference. ADR-0040 covers report recovery. The [24-run comparison](astra-command-center.md) found equal checks but 38% more tokens on the quota task. Keep Command center optional.
 
 Two specs: [the command center](command-center.md) for 0.6.0, and [agents](spec.md) for 0.6.0 and 0.7.0. The [retro](retro-2026-12-29.md) says what the review changed. Where the two differ, the spec is right. Reviewers read check results instead of running checks, and clean-up waits until accepted work is committed or 7 days old.
 

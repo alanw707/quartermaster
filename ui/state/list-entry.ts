@@ -2,6 +2,7 @@ import type { WorkerFacts } from "../../src/workers/list-facts.ts";
 
 /** One session as the core lists it (`ServedListEntry`). `live` is set while this core runs it. */
 export type ListEntry = WorkerFacts & {
+  external?: true;
   endedAt?: string;
   id: string;
   started?: string;

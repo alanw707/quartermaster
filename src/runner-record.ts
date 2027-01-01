@@ -2,6 +2,7 @@ import type { PromptProvenance } from "./prompt-provenance.ts";
 import { contextPolicy } from "./context/planner.ts";
 import { UsageMeter } from "./cost.ts";
 import { toolDefinitions } from "./tools/index.ts";
+import { recoverLeadReports } from "./workers/recover-lead.ts";
 import { pendingReports } from "./runner-steering.ts";
 import { SessionRecord } from "./record.ts";
 import { markRunning } from "./running-mark.ts";
@@ -37,7 +38,6 @@ export function startRecord(this: RunnerContext, options: SessionOptions, record
     this.ledger.follow(this.record);
     this.messages.push(...recorded.messages);
     this.context.resume(earlier);
-    if (this.bot?.name === "quartermaster") this.workerNotes.push(...pendingReports(earlier, this.toolOutputCap));
     this.meter.carryOn(recorded.turns);
     this.promptChangedAfterTurn = earlier.findLastIndex(e => e.type === "skills_refreshed") > earlier.findLastIndex(e => e.type === "turn_usage");
     const completed = logicalTurns();
@@ -51,6 +51,10 @@ export function startRecord(this: RunnerContext, options: SessionOptions, record
     if (options.recovering) this.meterCutOffTurn(earlier, unanswered);
     const recovered = options.recovering ? { recovered: { unanswered } } : {};
     this.record.append("session_resumed", { checks: this.settings.settings.checks, extensions: options.extensions.sources, ...recovered });
+    if (this.bot?.name === "quartermaster") {
+      const recoveredJobs = recoverLeadReports(this.record, earlier);
+      this.workerNotes.push(...pendingReports([...earlier, ...recoveredJobs], this.toolOutputCap));
+    }
     if (!chat) this.recordWorkspace(earlier);
     markRunning(recorded.sessionId);
   } else {

@@ -1,3 +1,5 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { sandbox, serve, eventually } from "./harness.ts";
 import { startFakeProvider } from "./fake-provider.ts";
@@ -107,3 +109,44 @@ test("a lead sleeps without inference, can answer a steer, and receives each ind
     } finally { fake.release(); await core.stop(); }
   } finally { await fake.stop(); box.cleanup(); }
 }, 30000);
+
+test("after a crash between worker and lead appends the saved report is delivered exactly once", async () => {
+  const box = sandbox();
+  const fake = startFakeProvider();
+  try {
+    await box.run(["login", "anthropic"], "sk-ant-test-0000-not-a-real-key\n");
+    fake.script(
+      { chunks: [], toolUse: { id: "scan", name: "delegate", input: { jobs: [{ agent: "explorer", brief: "Look up" }] } } },
+      { chunks: ["Signal orange"] }, { chunks: ["Not yet saved"] }, { chunks: ["Recovered"] }, { chunks: ["Continuing"] },
+    );
+    const env = { QM_ANTHROPIC_BASE_URL: fake.url };
+    let core = await serve(box, env);
+    const post = (path: string, body: unknown) => core.api(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    let id: string;
+    try {
+      const response = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "ask", mode: "lead" });
+      id = (await response.json() as { id: string }).id;
+      await post(`/api/sessions/${id}/messages`, { text: "Delegate" });
+      await eventually("chief complete", () => box.records().find(r => r[0]?.sessionId === id)?.some(e => e.type === "turn_usage"));
+    } finally { await core.stop(); }
+    const record = () => box.records().find(r => r[0]?.sessionId === id)!;
+    const before = record();
+    const index = before.findIndex(e => e.type === "desktop_workers");
+    expect(before.slice(0, index).some(e => e.type === "lead_dispatch")).toBe(true);
+    // Keep the exact prefix that survived, with the worker's independent record intact.
+    writeFileSync(join(box.home, "sessions", id + ".jsonl"), before.slice(0, index).map(e => JSON.stringify(e)).join("\n") + "\n");
+    for (let n=0; n<2; n++) {
+      core = await serve(box, env);
+      try {
+        const resumed = await post(`/api/sessions/${id}/continue`, {});
+        if (!resumed.ok) throw Error(await resumed.text());
+        const turns = record().filter(e => e.type === "turn_usage").length;
+        expect((await post(`/api/sessions/${id}/messages`, { text: "Continue please" })).ok).toBe(true);
+        await eventually("continued", () => record().filter(e => e.type === "turn_usage").length > turns);
+        expect(record().filter(e => e.type === "desktop_workers")).toHaveLength(1);
+        expect(record().filter(e => e.type === "user_message" && e.by === "worker reports")).toHaveLength(1);
+        expect(JSON.stringify(fake.requests.at(-1)).match(/Signal orange/g)).toHaveLength(1);
+      } finally { await core.stop(); }
+    }
+  } finally { await fake.stop(); box.cleanup(); }
+}, 45000);

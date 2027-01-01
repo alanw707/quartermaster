@@ -130,3 +130,38 @@ test("a worker reports progress while its chief has no open tab", async () => {
     box.cleanup();
   }
 }, 30000);
+
+test("Command center notices a conversation in another process without refreshing or polling", async () => {
+  const box = sandbox();
+  const fake = startFakeProvider();
+  const browser = await chromium.launch({ channel: "msedge" });
+  let viewer: Served | undefined;
+  let writer: Served | undefined;
+  try {
+    await box.run(["login", "anthropic"], "sk-ant-test-0000-not-a-real-key\n");
+    const env = { QM_ANTHROPIC_BASE_URL: fake.url, QM_NO_BROWSER: "1" };
+    viewer = await serve(box, env);
+    writer = await serve(box, env);
+    const page = await browser.newPage();
+    page.setDefaultTimeout(7000);
+    await page.goto(viewer.open);
+    await page.getByRole("button", { name: "App menu" }).click();
+    await page.getByRole("link", { name: "Command center" }).click();
+    await page.getByText("Ready when you are", { exact: true }).waitFor();
+    const response = await writer.api("/api/sessions", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ provider: "anthropic", model: "claude-sonnet-4-5", permissionLevel: "ask", cwd: box.work }) });
+    expect(response.status).toBe(201);
+    const card = page.locator(".cc-job");
+    await card.getByText("Running in another process").waitFor();
+    await writer.stop();
+    writer = undefined;
+    await page.locator('.cc-job:not([data-state="working"])').waitFor();
+    expect(fake.requests.length).toBe(0);
+  } finally {
+    await browser.close();
+    await writer?.stop();
+    await viewer?.stop();
+    await fake.stop();
+    box.cleanup();
+  }
+}, 30000);

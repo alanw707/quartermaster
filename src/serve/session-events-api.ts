@@ -1,5 +1,6 @@
 import { join } from "node:path";
-import { qmHome } from "../paths.ts";
+import { mkdirSync, watch, type FSWatcher } from "node:fs";
+import { qmHome, sessionsDir } from "../paths.ts";
 import { loadSettings } from "../settings.ts";
 import { prepareLibrary } from "./history.ts";
 import { listEntry, sessionList, summariseFile } from "../sessions.ts";
@@ -142,7 +143,41 @@ export function addSessionEventRoutes(router: Router, sessions: LiveSessions, up
             looking.delete(live.id);
           }, 300);
         };
+        // The runner creates a .running marker before its first record, and
+        // removes it after the last append. Watch only external records.
+        // Throttle long bursts without scanning unrelated sessions or polling.
+        const local = new Set(list.sessions.filter(e => sessions.get(e.id) || sessions.workerRunning(e.id)).map(e => e.id));
+        const external = new Set(list.sessions.filter(e => !local.has(e.id) && e.status === "interrupted" && !e.recoverable).map(e => e.id));
+        const dirty = new Map<string, ReturnType<typeof setTimeout>>();
+        const folder = sessionsDir();
+        let watcher: FSWatcher | undefined;
+        try {
+          mkdirSync(folder, { recursive: true });
+          watcher = watch(folder, { persistent: false }, (_, name) => {
+            const match = name && /^([\w-]+)\.(running|jsonl)$/.exec(name);
+            if (!match || stopped) return;
+            const id = match[1]!;
+            if (dirty.has(id) || (match[2] === "jsonl" && !external.has(id))) return;
+            dirty.set(id, setTimeout(() => {
+              dirty.delete(id);
+              if (stopped || sessions.get(id) || sessions.workerRunning(id)) return;
+              try {
+                const entry = listEntry(summariseFile(join(folder, id + ".jsonl")));
+                if (entry.id !== id) return;
+                if (entry.status === "interrupted" && !entry.recoverable) external.add(id);
+                else {
+                  external.delete(id);
+                  if (local.delete(id)) return;
+                }
+                send({ type: "changed", session: withStatus(entry, sessions) });
+              } catch { /* A deleted record or a mark preceding its first line. */ }
+            }, 250));
+          });
+          watcher.on("error", () => watcher?.close());
+        } catch { /* Network volumes may not support file watching. */ }
         stop = sessions.watch((change) => {
+          local.add(change.live.id);
+          external.delete(change.live.id);
           const events: SessionListEvent[] = [];
           try {
             events.push(eventOf(change, sessions));
@@ -197,6 +232,8 @@ export function addSessionEventRoutes(router: Router, sessions: LiveSessions, up
         }
         for (const entry of list.sessions) if (entry.brief && sessions.workerRunning(entry.id)) observe(entry.brief.chief);
         const stopWorkers = sessions.watchWorkers((change) => {
+          local.add(change.id);
+          external.delete(change.id);
           if (change.type === "started") observe(change.chief);
           if (change.type === "ended") actions.delete(change.id);
           let entry: ServedListEntry;
@@ -221,6 +258,8 @@ export function addSessionEventRoutes(router: Router, sessions: LiveSessions, up
         });
         stop = () => {
           stopped = true;
+          watcher?.close();
+          for (const timer of dirty.values()) clearTimeout(timer);
           waiting.clear();
           stopSessions();
           stopWorkers();

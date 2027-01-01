@@ -16,7 +16,7 @@ GitHub: #288
 
 - [x] A view beside the existing ones (`ui/state/route.ts`), with the parts in the spec's table: conversation, Agents, Live feed, Tokens today, Models, Focus. The core is a plain circle with the sentence until ticket 14.
 - [x] One module works out each job's state and the sentence. Everything on the screen reads it. It is a pure function with a test for each state and for mixes of them.
-- [ ] It shows today's workers and sessions, before any of the lead tickets: work started elsewhere appears too.
+- [x] It shows today's workers and sessions, before any of the lead tickets: work started elsewhere appears too.
 - [x] No polling, no Git call per row, no model request. Tested by counting requests while it is open.
 - [x] Each job has a title, its latest step or activity, and its state in words and an icon as well as a colour.
 - [ ] The feed lists changes of state only, newest first, and survives a reload because it is read from the records.

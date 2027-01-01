@@ -10,7 +10,7 @@ GitHub: #290
 
 **Covers stories:** 3, 11
 
-**Status:** in progress. See ADR-0040 and `test/lead.test.ts`. The bot name records the mode. Cross-record crash recovery, handoff ownership and other unchecked items still need proof.
+**Status:** in progress. See ADR-0040 and `test/lead.test.ts`. The bot name records the mode. Handoff ownership and other unchecked items still need proof.
 
 - [ ] A session can start in `lead` mode. It gets read and search tools, `delegate`, and a way to ask you. It gets no edit, write or shell, and can't reach them through `tool_search`. The mode is recorded and kept when the session continues.
 - [x] In this mode `delegate` returns at once, and its jobs run on. An ordinary session behaves as today.

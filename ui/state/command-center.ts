@@ -18,7 +18,8 @@ export function commandCenter(entries: ListEntry[], since: number, activity: Ove
   for (const entry of entries) {
     const chief = entry.brief && byId.get(entry.brief.chief);
     const pending = !!(entry.brief && entry.changedFiles && !chief?.reviewedWorkers?.includes(entry.id));
-    const active = entry.status === "running" && (!entry.live || entry.live.busy || entry.live.background);
+    const elsewhere = entry.external && !stopped.has(entry.id);
+    const active = elsewhere || entry.status === "running" && (!entry.live || entry.live.busy || entry.live.background);
     const interrupted = stopped.has(entry.id) || entry.status === "interrupted" ||
       ["interrupt", "interrupted_twice", "cancelled", "app_closed"].includes(entry.endReason ?? "");
     const history = activity.transitions?.[entry.id] ?? [];
@@ -32,7 +33,7 @@ export function commandCenter(entries: ListEntry[], since: number, activity: Ove
     const waiting = entry.live?.waitingFor?.kind;
     const step = state === "waiting" ? waiting ? { permission: "Permission requested", budget: "Budget reached",
       dialog: "Answer requested", gate: "Approval requested" }[waiting] : pending ? "Review changes" : "Answer requested"
-      : state === "working" ? activity.actions[entry.id] || entry.latest || "In progress"
+      : elsewhere ? "Running in another process" : state === "working" ? activity.actions[entry.id] || entry.latest || "In progress"
       : state === "stuck" ? "Check the last result" : state === "stopped" ? "Work interrupted"
       : entry.latest || (entry.turns ? entry.turns + (entry.turns === 1 ? " turn" : " turns") : "No messages");
     jobs.push({ entry, state, title, step: pending && state !== "waiting" ? step + " · Review changes" : step, updated, project: chief?.cwd ?? entry.cwd });

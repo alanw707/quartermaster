@@ -37,7 +37,11 @@ export function prepareFamilies(this: RunnerContext, options: SessionOptions, { 
             options.onWorker?.({ sessionId: worker.record.sessionId, record: worker.record.path });
             return worker;
           },
-          emit: (event) => this.emit(event),
+          emit: (event) => {
+            if (event.type === "worker_started" && this.bot?.name === "quartermaster" && this.current)
+              this.record.append("lead_dispatch", { job: event });
+            this.emit(event);
+          },
           ...(this.options.readAnswer ? { readAnswer: this.options.readAnswer } : {}),
           workers: this.workers,
           reserveJobs: count => {
