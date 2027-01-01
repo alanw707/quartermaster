@@ -25,6 +25,8 @@ test("ranked choices require twice the estimated context and share one provider 
   });
   expect(await route(explorer, undefined, 50)).toMatchObject({ model: "exact", reason: "fast" });
   expect(await route(explorer, undefined, 51)).toMatchObject({ model: "unknown" });
+  expect(await route(explorer, undefined, 50, "codex/exact")).toMatchObject({ model: "unknown" });
+  expect(await route(explorer, undefined, 51, "codex/unknown")).toMatchObject({ model: "unknown" });
   expect(calls).toBe(1);
 });
 

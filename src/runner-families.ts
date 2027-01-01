@@ -76,7 +76,7 @@ export function prepareFamilies(this: RunnerContext, options: SessionOptions, { 
   const allWeb = on.web ? [webSearchTool((toolCallId, query, signal) => this.searchWeb(toolCallId, query, signal))] : [];
   const web = allWeb.filter(policy.include);
   // A new session's `{{memory}}`, fixed now; a continued one sends its recorded system prompt.
-  const memoryStart = recorded ? undefined : this.memory.selectStartup(undefined, pinsOnly(this.cwd, settings.memory));
+  const memoryStart = recorded ? undefined : this.memory.selectStartup(undefined, pinsOnly(options.reviewFolder ?? this.cwd, settings.memory));
   // Extension tools come after the built-ins, with their own descriptions (ticket 01; ticket 02 puts them behind the lookup).
   this.extensions = options.extensions;
   const allExtensions: AgentTool<any>[] = options.extensions.tools.filter(tool => !this.bot || (tool.name === "tasks" && tool.source === "builtin")).map(({ readOnly: _r, by: _b, core: _c, ...tool }) => tool);

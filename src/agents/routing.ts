@@ -34,7 +34,7 @@ export function workerRouter(chief: ModelSpec, loaded: LoadedSettings, profiles:
     if (!cache.has(provider)) cache.set(provider, list(provider));
     return cache.get(provider)!;
   }
-  return async (agent: AgentProfile | undefined, jobModel: string | undefined, estimatedTokens: number): Promise<WorkerRoute | { problem: string }> => {
+  return async (agent: AgentProfile | undefined, jobModel: string | undefined, estimatedTokens: number, author?: string): Promise<WorkerRoute | { problem: string }> => {
     const search = !!agent?.tools?.includes("web_search");
     const check = (spec: ModelSpec) => routeProblem(spec, permitted, workers.allowedModels, search);
     const role = agent && (Object.hasOwn(models.roles, agent.name) ? agent.name : aliases[agent.name]);
@@ -55,6 +55,7 @@ export function workerRouter(chief: ModelSpec, loaded: LoadedSettings, profiles:
       return route;
     }
     if (!agent) return finish(chief, "chief");
+    let same: ModelSpec | undefined;
     for (const provider of permitted) {
       if (search && !canSearch({ provider })) continue;
       const ids = agents.strengths[provider]?.[agent.strength] ?? rankings[provider][agent.strength];
@@ -65,9 +66,11 @@ export function workerRouter(chief: ModelSpec, loaded: LoadedSettings, profiles:
       catch { return finish(chief, "chief fallback: model listing failed"); }
       for (const model of candidates) {
         const match = available.find(m => m.id === model);
-        if (match && (!match.contextLimit || match.contextLimit.tokens >= 2 * estimatedTokens)) return finish({ provider, model }, agent.strength);
+        if (!match || (match.contextLimit && match.contextLimit.tokens < 2 * estimatedTokens)) continue;
+        if (specText({ provider, model }) !== author) return finish({ provider, model }, agent.strength);
+        same = { provider, model };
       }
     }
-    return finish(chief, "chief fallback: no suitable model");
+    return same ? finish(same, agent.strength) : finish(chief, "chief fallback: no suitable model");
   };
 }

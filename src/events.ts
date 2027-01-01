@@ -68,7 +68,7 @@ export type RunnerEvent =
    * A `delegate` call started a Worker (milestone ten, ticket 03): told to the chief's client, never recorded in the
    * chief's record (the worker's own record says where it came from). `worktree`: a writing job's.
    */
-  | { type: "worker_started"; route?: import("./workers/list-facts.ts").WorkerRoute; toolCallId: string; job: number; workerId: string; provider: string; model: string; access: "read" | "write"; worktree?: { path: string; branch: string; startHead: string } }
+  | { type: "worker_started"; review?: { workerId: string; revision: string }; route?: import("./workers/list-facts.ts").WorkerRoute; toolCallId: string; job: number; workerId: string; provider: string; model: string; access: "read" | "write"; worktree?: { path: string; branch: string; startHead: string } }
   /**
    * A Worker ended (tickets 04 and 05): `reported` when its loop stopped by itself, `stopped` by a limit
    * (`stopped` says which), `cancelled` by the developer, `failed` when its turn failed or was interrupted.

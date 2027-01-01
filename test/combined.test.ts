@@ -113,6 +113,16 @@ function twoJobs(second: { oldText: string; newText: string } = { oldText: "seve
 }
 
 const workersOf = (s: Session) => delegateWorkers(readEvents(s.record.path), "call_c")!.sort((a, b) => a.job - b.job) as any[];
+test("a reviewer uses the author's files but the chief's instructions", async () => {
+  twoJobs();
+  const s = await chief();
+  try {
+    await s.turn("split it");
+    const [w] = workersOf(s);
+    await (await import("./worker-review-case.ts")).reviewCase(s, fake, w.sessionId, w.worktree.path);
+  } finally { s.end("user_exit"); }
+}, 60000);
+
 const chiefStore = () => CheckpointStore.forFolder(work);
 const target = (s: Session, runChecks?: () => any) => ({
   cwd: work,

@@ -87,6 +87,8 @@ export type SessionOptions = {
    * writing worker in its own worktree keeps the chief's rules, and an "always" answer saves to the chief's file.
    */
   rulesFolder?: string;
+  /** A review reads tools' inputs from cwd but never loads configuration from the change. */
+  reviewFolder?: string;
   /**
    * A Worker's (ticket 03): every decision that asks the developer runs inside it, so a chief's workers put
    * one prompt at a time to the chief's client, which has one place to answer.

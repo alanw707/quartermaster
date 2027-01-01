@@ -18,6 +18,7 @@ import { type Chief, type WorkerSession, promptGate } from "./delegate-types.ts"
 import { toolDiscovery } from "../agents/tool-policy.ts";
 
 type JobRun = {
+  review?: import("./review.ts").ReviewInput;
   target?: import("../studio.ts").DelegationTarget;
   toolCallId: string;
   job: ReadyJob;
@@ -88,9 +89,9 @@ export async function runJob(host: Chief, run: JobRun): Promise<JobReport> {
   try {
     // A writing job works in a worktree of its own, from the chief's HEAD, named by the worker's id (ticket 03).
     if (job.access === "write") worktree = await createWorktree(host.cwd, shortIdOf(sessionId), job.files, run.target);
-    const cwd = worktree?.path ?? host.cwd;
+    const cwd = run.review?.cwd ?? worktree?.path ?? host.cwd;
     const connection = await connect(spec.provider, spec.model);
-    const extensions = await loadExtensions({ cwd, settings: host.settings, model: connection.model.id, sessionId });
+    const extensions = await loadExtensions({ cwd: run.review ? host.cwd : cwd, settings: host.settings, model: connection.model.id, sessionId });
     if (run.agent?.tools) {
       discovery = toolDiscovery(run.agent.tools, extensions.tools, extensions.toolSources.length);
       extensions.toolSources = extensions.toolSources.map((source, index) => ({
@@ -130,6 +131,7 @@ export async function runJob(host: Chief, run: JobRun): Promise<JobReport> {
       ...(host.readAnswer ? { readAnswer: host.readAnswer } : {}),
       promptGate: run.gate,
       rulesFolder: host.cwd,
+      ...(run.review ? { reviewFolder: host.cwd } : {}),
       // The tree's budgets: checked before each of its requests, and paused with the rest of the tree (milestone twelve).
       ...(host.budget ? { budget: host.budget } : {}),
       ...(worktree ? { worktree } : {}),
@@ -181,7 +183,7 @@ export async function runJob(host: Chief, run: JobRun): Promise<JobReport> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const interrupt = () => worker.interrupt();
   try {
-    host.emit({ type: "worker_started", toolCallId: run.toolCallId, job: number, workerId: sessionId, provider: spec.provider, model: spec.model, access: job.access,
+    host.emit({ type: "worker_started", ...(run.review ? { review: { workerId: run.review.workerId, revision: run.review.revision } } : {}), toolCallId: run.toolCallId, job: number, workerId: sessionId, provider: spec.provider, model: spec.model, access: job.access,
       ...(run.agent ? { route: { name: run.agent.name, strength: run.agent.strength, reason: spec.reason, model: spec.model } } : {}), ...kept });
     progress({ action: "Working" });
     run.signal?.addEventListener("abort", interrupt);
@@ -249,6 +251,8 @@ export async function runJob(host: Chief, run: JobRun): Promise<JobReport> {
       toolCallId: run.toolCallId,
       job: number,
       text: reportText(report),
+      ...(run.review ? { review: { workerId: run.review.workerId, revision: run.review.revision } } : {}),
+      ...(checks !== undefined ? { checks } : {}),
       changedFiles: diff?.match(/^diff --git /gm)?.length ?? 0,
       ...(!cancelled && !interrupted && !stop && problem ? { failed: true } : {}),
       ...(report.stopped ? { stopped: report.stopped } : {}),

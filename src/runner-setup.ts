@@ -94,9 +94,10 @@ export function prepareProject(this: RunnerContext, options: SessionOptions, { r
   const { shell } = this;
   const allOn = Object.fromEntries(TOOL_NAMES.map((name) => [name, true])) as Record<ToolName, boolean>;
   // Memory: the index brought up to date, and what a continued session has seen read from its record.
-  this.memory = new SessionMemory({ cwd: this.cwd, ...settings.memory, ...(earlier ? { earlier } : {}) });
+  const setupFolder = options.reviewFolder ?? this.cwd;
+  this.memory = new SessionMemory({ cwd: setupFolder, ...settings.memory, ...(earlier ? { earlier } : {}) });
   this.disabledSkills = settings.skills.off;
-  const found = discoverSkills(this.cwd, this.disabledSkills);
+  const found = discoverSkills(setupFolder, this.disabledSkills);
   const ordinarySkills = { ...found };
   const prior = earlier?.[0]?.agent;
   const selected = options.agent?.skills;
@@ -132,7 +133,7 @@ export function prepareProject(this: RunnerContext, options: SessionOptions, { r
     carriesWorkflow: options.startedFrom?.kind === undefined && options.startedFrom?.workflow !== undefined,
     memoryExists: () => this.memory.exists(),
     hasTypeScript: () => hasTypeScript(this.cwd),
-    hasWorkflows: () => discoverWorkflows(this.cwd).workflows.length > 0,
+    hasWorkflows: () => discoverWorkflows(setupFolder).workflows.length > 0,
     browserWanted: () => browserWanted(settings),
     canSearch: () => canSearch(connection),
     isCodeTool,
@@ -190,7 +191,7 @@ export function prepareProject(this: RunnerContext, options: SessionOptions, { r
   // Agents are found once, from the chief's folder, so a worker in a worktree gets what the chief was offered.
   const agents = !on.delegate || !settings.agents.enabled ? undefined
     : this.bot ? botAgents(this.bot.agents, settings.agents.off)
-    : loadAgents(this.cwd, options.extensions.agents, settings.skills.alwaysOn, settings.agents.off);
+    : loadAgents(setupFolder, options.extensions.agents, settings.skills.alwaysOn, settings.agents.off);
   if (agents) {
     const leftOut = agentChoices(agents.agents).leftOut;
     this.skillNotices.push(...agents.notices, ...(leftOut.length ? [leftOutNotice(leftOut)] : []));

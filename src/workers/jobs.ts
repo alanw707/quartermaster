@@ -20,7 +20,7 @@ export type Access = "read" | "write";
 export const DEFAULT_TIME_LIMIT_MINUTES = 30;
 
 /** One job as the chief's model wrote it, checked; the time limit filled in. */
-export type Job = { brief: string; agent?: string; skills?: string[]; model?: string; access?: Access; files?: string[]; timeLimitMinutes?: number; tokenLimit?: number };
+export type Job = { brief: string; review?: string; agent?: string; skills?: string[]; model?: string; access?: Access; files?: string[]; timeLimitMinutes?: number; tokenLimit?: number };
 /** A job with its access and time limit settled, by the chief, its agent or the defaults: what a worker is started with. */
 export type ReadyJob = Job & { access: Access; timeLimitMinutes: number };
 
@@ -31,9 +31,13 @@ export { parseModelSpec, type ModelSpec } from "../model-roles.ts";
 export function readJobs(args: unknown): Job[] {
   const jobs = (args as { jobs?: unknown } | undefined)?.jobs;
   if (!Array.isArray(jobs) || jobs.length === 0 || jobs.length > MAX_JOBS) throw new Error(`delegate takes 1 to ${MAX_JOBS} jobs.`);
-  return jobs.map((job: { brief?: unknown; agent?: unknown; skills?: unknown; model?: unknown; access?: unknown; files?: unknown; timeLimitMinutes?: unknown; tokenLimit?: unknown }, i) => {
+  return jobs.map((job: { review?: unknown; brief?: unknown; agent?: unknown; skills?: unknown; model?: unknown; access?: unknown; files?: unknown; timeLimitMinutes?: unknown; tokenLimit?: unknown }, i) => {
     if (typeof job?.brief !== "string" || !job.brief.trim()) throw new Error(`Job ${i + 1} has no brief.`);
     if (job.access !== undefined && job.access !== "read" && job.access !== "write") throw new Error(`Job ${i + 1}: access "${String(job.access)}" is not available; give "read" or "write".`);
+    if (job.review !== undefined) {
+      if (typeof job.review !== "string" || !job.review.trim()) throw new Error(`Job ${i + 1}: name the worker to review.`);
+      if (job.access === "write") throw new Error(`Job ${i + 1}: a review must be read-only.`);
+    }
     const positive = (value: unknown, what: string) => {
       if (value === undefined) return undefined;
       if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) throw new Error(`Job ${i + 1}: ${what} must be a number above 0.`);
@@ -47,6 +51,7 @@ export function readJobs(args: unknown): Job[] {
     const files = ((job.files as string[] | undefined) ?? []).map((file) => file.trim()).filter(Boolean);
     return {
       brief: job.brief,
+      ...(typeof job.review === "string" ? { review: job.review, access: "read" as const } : {}),
       ...(Array.isArray(job.skills) ? { skills: job.skills.map(String) } : {}),
       ...(typeof job.agent === "string" && job.agent.trim() ? { agent: job.agent.trim() } : {}),
       ...(typeof job.model === "string" && job.model.trim() ? { model: job.model.trim() } : {}),

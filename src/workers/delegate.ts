@@ -6,6 +6,7 @@ import type { UndescribedTool } from "../tools/context.ts";
 import { combineReports, DEFAULT_TIME_LIMIT_MINUTES, MAX_JOBS, readJobs, type JobReport, type ReadyJob } from "./jobs.ts";
 import { type Chief, promptGate } from "./delegate-types.ts";
 import { runJob } from "./run-job.ts";
+import { finishedWorker, reviewInput, withWorkerClaim } from "./review.ts";
 export * from "./delegate-types.ts";
 
 export const DELEGATE = "delegate";
@@ -29,7 +30,7 @@ export function delegateParameters(roles: Record<string, string>, agents: readon
         brief: Type.String({ description: "Self-contained brief." }),
         // Typed as always optional; left out of the schema when there is nobody to name.
         ...((choices ? { agent: Type.Optional(Type.String({ description: requireAgent ? `Required for bot sessions. ${choices}` : choices })) } : {}) as { agent: ReturnType<typeof Type.Optional<ReturnType<typeof Type.String>>> }),
-        ...((choices ? { skills } : {}) as { skills: typeof skills }),
+        ...((choices ? { skills, review: Type.Optional(Type.String({ description: "Finished writing worker ID to review, read-only." })) } : {}) as { skills: typeof skills; review: ReturnType<typeof Type.Optional<ReturnType<typeof Type.String>>> }),
         model: Type.Optional(Type.String({ description: model })),
         access: Type.Optional(Type.Union([Type.Literal("read"), Type.Literal("write")], { description: choices ? "Default the agent's, else read." : "Default read." })),
         files: Type.Optional(Type.Array(Type.String(), { description: "Writes: this repo only." })),
@@ -55,7 +56,7 @@ export function delegateTool(chief: () => Chief, roles: Record<string, string>, 
       const target = (args as { [destination]?: import("../studio.ts").DelegationTarget })[destination];
       // A job's model may be a role the chief's settings map, through the pin (milestone twelve, ADR-0026).
       const { maxPerRun } = host.settings.settings.workers;
-      const { ready, specs, profiles } = await prepareJobs(host, jobs, requireAgent);
+      const { ready, specs, profiles } = await prepareJobs(host, jobs, requireAgent, host.sessionId);
       // Resolved once for the call, so every worker of it is framed by the same text.
       const standard = resolvePrompt(WORKER_PROMPT, host.cwd);
       const framing = host.settings.settings.tools.interface === "compact" && standard.layer === "builtin"
@@ -72,7 +73,13 @@ export function delegateTool(chief: () => Chief, roles: Record<string, string>, 
           const spec = specs[i]!;
           const agent = profiles[i];
           try {
-            return await runJob(host, { toolCallId, target, job, number: i + 1, of: ready.length, spec, ...(agent ? { agent } : {}), framing, gate, ...(signal ? { signal } : {}) });
+            const run = { toolCallId, target, job, number: i + 1, of: ready.length, spec, ...(agent ? { agent } : {}), framing, gate, ...(signal ? { signal } : {}) };
+            const id = job.review;
+            if (!id) return await runJob(host, run);
+            return await withWorkerClaim(id, async () => {
+              const review = await reviewInput(host.sessionId, id);
+              return runJob(host, { ...run, review, job: { ...job, brief: `${job.brief}\n\n${review.evidence}` } });
+            });
           } catch (error) {
             return { job: i + 1, provider: spec.provider, model: spec.model, access: job.access, problem: "Worker failed: " + String(error) };
           }
@@ -100,7 +107,7 @@ export function delegateTool(chief: () => Chief, roles: Record<string, string>, 
   };
 }
 
-export async function prepareJobs(host: Pick<Chief, "model" | "settings" | "agents" | "skillNames" | "promptChars">, jobs: ReturnType<typeof readJobs>, requireAgent: boolean) {
+export async function prepareJobs(host: Pick<Chief, "model" | "settings" | "agents" | "skillNames" | "promptChars">, jobs: ReturnType<typeof readJobs>, requireAgent: boolean, chiefId?: string) {
   const route = workerRouter(host.model, host.settings, host.agents ?? []);
   const specs: WorkerRoute[] = [];
   const ready: ReadyJob[] = [];
@@ -124,7 +131,14 @@ export async function prepareJobs(host: Pick<Chief, "model" | "settings" | "agen
       continue;
     }
     const estimated = Math.ceil((job.brief.length + (agent?.instructions.length ?? 0) + (host.promptChars ?? 0)) / 4);
-    const parsed = await route(agent, job.model, estimated);
+    let author: string | undefined;
+    if (job.review) {
+      if (!chiefId || !host.agents?.length) throw new Error("Review requires an enabled agent team.");
+      const worker = finishedWorker(chiefId, job.review);
+      const start = worker.find(e => e.type === "session_start");
+      if (start) author = `${start.provider}/${start.model}`;
+    }
+    const parsed = await route(agent, job.model, estimated, author);
     if ("problem" in parsed) problems.push(`Job ${i + 1}: ${parsed.problem}`);
     else {
       specs.push(parsed);

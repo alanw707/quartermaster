@@ -84,7 +84,7 @@ export function installTools(this: RunnerContext, options: SessionOptions, recor
       // A late source counts: its tools are there to be listed (ticket 08).
       const lookupNames = split.hidden.length > 0 || lateNames.length > 0 ? [TOOL_SEARCH, USE_TOOL] : [];
       const prompts = sessionPrompts({
-        cwd: this.cwd,
+        cwd: options.reviewFolder ?? this.cwd,
         shell: shell.label,
         tools: [...available.map((tool) => tool.name), ...lookupNames, ...code.map((tool) => tool.name), ...browser.map((tool) => tool.name), ...web.map((tool) => tool.name), ...delegate.map((tool) => tool.name), ...stageTools.map((tool) => tool.name)],
         catalogue: catalogueText(sourced(split.hidden), lateNames),
