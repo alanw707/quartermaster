@@ -171,6 +171,6 @@ export function reportText(report: JobReport): string {
 }
 
 /** The chief's `delegate` result: each job's report under its heading, in the call's order. */
-export function combineReports(reports: readonly JobReport[]): string {
-  return reports.map((report) => `${reportHeading(report, reports.length)}\n\n${reportText(report)}`).join("\n\n");
+export function combineReports(reports: readonly JobReport[], groupSize = reports.length): string {
+  return reports.map((report) => `${reportHeading(report, groupSize)}\n\n${reportText(report)}`).join("\n\n");
 }

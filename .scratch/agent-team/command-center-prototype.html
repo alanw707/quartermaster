@@ -1,0 +1,456 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quartermaster command center prototype</title>
+<meta name="claude:search" content="A clickable app prototype of a futuristic command center for coding work. A wireframe globe with orbiting lights stands for one AI that you talk to; glowing panels show its agents, a live feed, tokens and models, and each job opens to a summary and then to every command. All work shown is made up.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono&display=swap">
+<style>
+/* Throwaway prototype. All content is made up. Cyan is normal, amber needs you, red is stuck, green is done. */
+:root {
+  color-scheme: dark;
+  --bg: #020713; --ink: #e3f3fd; --dim: #8fb0cb; --cyan: #3fdcf5; --blue: #2f86ff; --line: #123a61; --edge: #1d5c8f; --panel: #06152bcc; --cell: #0a2140b0; --hover: #0f3260;
+  --amber: #ffb84d; --red: #ff6675; --green: #42e6a4;
+  --ui: "IBM Plex Sans", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; --hud: "Chakra Petch", Bahnschrift, "Segoe UI", sans-serif; --mono: "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
+}
+* { box-sizing: border-box; min-width: 0; scrollbar-color: var(--line) transparent; scrollbar-width: thin; }
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; background: var(--bg); color: var(--ink); font: 400 15px/1.5 var(--ui); overflow: hidden; }
+h1, h2, h3, p, ul, ol { margin: 0; padding: 0; } ul, ol { list-style: none; }
+button, input, textarea, select { font: inherit; color: inherit; }
+button { cursor: pointer; min-height: 34px; padding: 5px 14px; border: 1px solid var(--edge); border-radius: 6px; background: var(--cell); line-height: 1.3; }
+button:hover { background: var(--hover); border-color: var(--cyan); }
+button.go { border-color: var(--amber); background: #3a2a0c; color: #ffe6bd; } button.go:hover { background: #523b10; }
+button.link { border: 0; padding: 0; min-height: 0; background: none; color: var(--cyan); text-align: left; text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 4px; } button.link:hover { text-decoration-color: currentColor; }
+:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+::selection { background: var(--cyan); color: var(--bg); } textarea, input { caret-color: var(--cyan); } ::placeholder { color: var(--dim); opacity: 1; }
+[hidden] { display: none !important; }
+svg.i { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Belongs to the prototype, not to the app. */
+#proto { position: relative; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; padding: 3px 14px; font-size: 14px; color: var(--dim); border-bottom: 1px dashed var(--line); }
+#proto span:first-child { margin-right: auto; } #proto button { min-height: 28px; padding: 2px 10px; border-color: transparent; background: none; } #proto button[aria-pressed=true] { background: var(--hover); color: var(--ink); }
+#proto select { min-height: 28px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); }
+
+#app { position: relative; flex: 1; min-height: 0; padding: 10px 14px 14px; display: grid; gap: 12px; grid-template: auto minmax(0, 1fr) / minmax(250px, 300px) minmax(0, 1fr) minmax(250px, 300px); background: radial-gradient(70% 60% at 50% 26%, #0a2c5c 0, #05152e88 45%, #02071300 80%), radial-gradient(#16406b55 1px, #0000 1.2px) 0 0 / 22px 22px; }
+#robot, #robot canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
+header { position: relative; grid-column: 1 / -1; display: flex; gap: 6px; align-items: center; } header b { margin-right: auto; font: 600 18px var(--hud); letter-spacing: .04em; } header button { background: none; border-color: transparent; color: var(--dim); } header button[aria-pressed=true] { color: var(--cyan); border-color: var(--edge); }
+
+.side { position: relative; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+.panel { position: relative; border: 1px solid var(--line); border-radius: 8px; background: linear-gradient(#0a2448b0, #06152bcc 40%); padding: 12px; display: flex; flex-direction: column; min-height: 0; }
+.panel::before, .panel::after { content: ""; position: absolute; width: 16px; height: 16px; border: 2px solid var(--cyan); pointer-events: none; } .panel::before { left: -1px; top: -1px; border-width: 2px 0 0 2px; border-radius: 8px 0 0; } .panel::after { right: -1px; bottom: -1px; border-width: 0 2px 2px 0; border-radius: 0 0 8px; }
+.panel h2 { font: 500 16px/1.2 var(--hud); color: var(--cyan); display: flex; justify-content: space-between; padding-bottom: 10px; } .panel h2 span { color: var(--dim); font-weight: 400; font-size: 14px; }
+.grow { flex: 1; } .list { overflow: auto; display: grid; gap: 7px; align-content: start; }
+
+#jobs button { display: grid; grid-template-columns: 34px minmax(0, 1fr) 44px; gap: 0 10px; align-items: center; width: 100%; padding: 8px 10px; text-align: left; border-color: var(--line); --c: var(--cyan); } #jobs button:hover, #jobs button[aria-current=true] { border-color: var(--c); background: var(--hover); }
+#jobs .need { --c: var(--amber); } #jobs .stuck { --c: var(--red); } #jobs .done { --c: var(--green); } #jobs .stop { --c: var(--dim); } #jobs .need, #jobs .stuck { border-color: color-mix(in srgb, var(--c) 55%, transparent); }
+#jobs .ic { display: grid; place-items: center; width: 34px; height: 34px; border: 1px solid color-mix(in srgb, var(--c) 60%, transparent); border-radius: 6px; color: var(--c); background: color-mix(in srgb, var(--c) 12%, transparent); }
+#jobs b { display: block; font-weight: 500; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; } #jobs small { display: block; font-size: 14px; color: var(--c); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #jobs .run small, #jobs .stop small { color: var(--dim); }
+.wave { display: flex; align-items: center; justify-content: end; gap: 2px; height: 26px; } .wave i { width: 2px; height: calc(var(--h) * 1%); background: var(--c); border-radius: 1px; animation: wave .9s ease-in-out infinite alternate; animation-delay: calc(var(--h) * -37ms); } @keyframes wave { to { transform: scaleY(.25); } }
+.mark { justify-self: end; color: var(--c); display: grid; }
+
+#feed li { display: grid; grid-template-columns: 46px minmax(0, 1fr); gap: 0 8px; padding: 7px 0; border-top: 1px solid var(--line); animation: in .5s cubic-bezier(.16, 1, .3, 1); } #feed li:first-child { border: 0; } @keyframes in { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+#feed time { color: var(--dim); font-size: 14px; font-variant-numeric: tabular-nums; } #feed p { line-height: 1.35; } #feed small { font-size: 14px; color: var(--c); }
+#today .sum { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 14px; align-items: center; } #today svg { width: 84px; height: 84px; } #today .sum b { display: block; font: 500 24px/1.1 var(--hud); } #today .sum small, #models small { color: var(--dim); font-size: 14px; }
+#models li { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; gap: 0 10px; align-items: center; padding: 6px 0; } #models li::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
+
+/* Centre: the globe, and under it what it says or the job you opened. */
+#mid { position: relative; display: grid; grid-template-rows: minmax(0, 47fr) minmax(0, 53fr); min-height: 0; } #app.open #mid { grid-template-rows: 130px minmax(0, 1fr); } #app.focus { grid-template-columns: minmax(0, 1fr) minmax(0, 860px) minmax(0, 1fr); } #app.focus .side { visibility: hidden; }
+#core { position: relative; display: grid; place-content: center; text-align: center; padding-bottom: 5%; } #core p { font: 600 clamp(19px, 2vw, 29px)/1.1 var(--hud); letter-spacing: .13em; margin-right: -.13em; color: #c9f6ff; text-shadow: 0 0 3px #020713, 0 0 8px #020713, 0 0 22px #1aa6d8; } #core h1 { font: 500 17px/1.3 var(--hud); color: var(--say, var(--cyan)); padding-top: 8px; text-shadow: 0 0 10px #020713, 0 0 4px #020713; } .open #core p, .open #core h1 { opacity: 0; }
+#side { display: flex; flex-direction: column; min-height: 0; } #side .panel { flex: 1; padding: 0; overflow: hidden; }
+#chat, #panel { flex: 1; min-height: 0; overflow: auto; outline: 0; } .col { padding: 16px 18px; }
+#log > * { margin-top: 14px; animation: in .5s cubic-bezier(.16, 1, .3, 1); } #log > :first-child { margin-top: 0; }
+#log .q { font-size: 16px; max-width: 68ch; text-wrap: pretty; } #log .q p + p { margin-top: 5px; }
+#log .u { margin-left: auto; width: fit-content; max-width: 84%; padding: 6px 12px; border-radius: 8px; background: #0d2f5c; overflow-wrap: anywhere; } #log .u small { display: block; color: var(--dim); font-size: 14px; }
+#log .when { color: var(--dim); font-size: 14px; text-align: center; }
+#log .ask { max-width: none; border: 1px solid #93692a; border-radius: 8px; background: #1b1407; padding: 12px 14px; } #log .ask.bad { border-color: #94404b; background: #1e0a12; }
+.opts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; } .opts button { text-align: left; padding: 8px 12px; } .opts small { display: block; margin-top: 1px; font-size: 14px; color: var(--dim); } .opts .go small { color: #dcb983; }
+.new { display: grid; gap: 4px; margin-top: 6px; } #typing { color: var(--dim); }
+form .col { padding: 10px 0 0; } #about { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--dim); padding-bottom: 8px; } #about button { min-height: 24px; padding: 0 8px; }
+.box { display: flex; align-items: flex-end; gap: 8px; border: 1.5px solid var(--cyan); border-radius: 26px; background: linear-gradient(90deg, #0a3a63, #06203f 30% 70%, #0a3a63); padding: 5px 5px 5px 20px; box-shadow: 0 4px 26px -4px #19a7dd88, inset 0 1px 10px #1c87b955; }
+.box textarea { flex: 1; resize: none; border: 0; outline: 0; background: none; padding: 7px 0; max-height: 120px; font-size: 16px; field-sizing: content; } .box button { width: 38px; height: 38px; padding: 0; border-radius: 50%; display: grid; place-items: center; color: var(--bg); background: var(--cyan); } .box button:hover { background: #8cecfb; }
+#tries { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 20px; padding-bottom: 8px; } #tries button { min-height: 26px; padding: 0; border: 0; background: none; color: var(--dim); } #tries button:hover { color: var(--cyan); }
+
+/* Opened job */
+.crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-bottom: 14px; } .crumbs span { color: var(--dim); }
+#panel h2 { font: 500 24px/1.2 var(--hud); text-wrap: balance; } .lead { font-size: 16px; margin-top: 6px; max-width: 68ch; text-wrap: pretty; } h3 { font: 500 16px var(--hud); color: var(--cyan); margin: 22px 0 6px; }
+.steps li { display: flex; gap: 10px; align-items: center; padding: 3px 0; } .steps .todo { color: var(--dim); } .ok { color: var(--green); } .no { color: var(--red); } .steps span { display: flex; } .run > span > .run { animation: turn 2.4s linear infinite; } @keyframes turn { to { transform: rotate(1turn); } }
+.files li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 16px; padding: 8px 0; border-top: 1px solid var(--line); } .files code { font: 14px var(--mono); overflow-wrap: anywhere; } .files small { grid-column: 1; color: var(--dim); font-size: 14px; } .files .n { font-size: 14px; font-variant-numeric: tabular-nums; }
+.acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 24px; } .facts { color: var(--dim); margin-top: 20px; }
+details { border-top: 1px solid var(--line); } details:last-of-type { border-bottom: 1px solid var(--line); }
+summary { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; gap: 0 12px; padding: 8px 4px; cursor: pointer; list-style: none; } summary:hover { background: var(--cell); } summary::-webkit-details-marker { display: none; }
+summary time, summary small { color: var(--dim); font-size: 14px; font-variant-numeric: tabular-nums; } summary code { font: 14px/1.6 var(--mono); display: block; overflow-wrap: anywhere; color: var(--dim); }
+pre { margin: 0 0 12px; padding: 12px 14px; border-radius: 6px; background: #030b1a; border: 1px solid var(--line); font: 14px/1.55 var(--mono); overflow-x: auto; } pre ins, pre del { display: block; text-decoration: none; } pre ins { background: #0c3a2c; } pre del { background: #43161f; }
+#find { width: 100%; min-height: 40px; padding: 6px 14px; border: 1px solid var(--edge); border-radius: 6px; background: #030b1a; margin: 14px 0 4px; }
+.all button { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 16px; width: 100%; text-align: left; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; padding: 9px 4px; } .all button:hover { background: var(--cell); } .all small { color: var(--dim); font-size: 14px; }
+
+@media (min-width: 861px) and (max-width: 1120px) { #app, #app.focus { grid-template-columns: 250px minmax(0, 1fr); } #app.focus { grid-template-columns: minmax(0, 1fr); } #app.focus .side, .side.right { display: none; } }
+@media (max-width: 860px) {
+  #proto span:first-child { flex-basis: 100%; } #app, #app.focus { grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr); gap: 8px; padding: 6px 12px 12px; } .side.right, #today, #focus { display: none; } #app.focus .side { visibility: visible; }
+  #mid { grid-row: 3; grid-template-rows: minmax(150px, 36fr) minmax(0, 64fr); } .side.left { grid-row: 2; } .side.left .panel { padding: 0; border: 0; background: none; } .side.left .panel::before, .side.left .panel::after, .side.left h2 { display: none; }
+  #jobs { display: flex; overflow-x: auto; scrollbar-width: none; } #jobs li { flex: 0 0 min(270px, 76vw); } #jobs b { white-space: nowrap; display: block; text-overflow: ellipsis; } #tries { flex-wrap: nowrap; justify-content: start; overflow-x: auto; scrollbar-width: none; } #tries button { flex: none; } .col { padding: 12px 14px; }
+}
+@media (max-width: 860px) and (max-height: 700px) { #tries { display: none; } #mid { grid-template-rows: 110px minmax(0, 1fr); } #core p { font-size: 15px; } #core h1 { font-size: 14px; padding: 0; } }
+@media (max-width: 520px) { .opts { grid-template-columns: 1fr; } }
+@media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; } }
+</style>
+</head>
+<body>
+<div id="proto">
+  <span>Prototype. All work shown is made up.</span>
+  <button data-scene="busy">Busy day</button><button data-scene="quiet">Quiet morning</button><button data-scene="done">All done</button>
+  <label>Core <select id="mood"><option value="">follows the work</option><option value="rest">resting</option><option value="listen">listening</option><option value="think">thinking</option><option value="work">working</option><option value="need">needs you</option><option value="stuck">stuck</option><option value="happy">finished</option></select></label>
+</div>
+<div id="app">
+  <div id="robot" aria-hidden="true"><canvas id="gl"></canvas><canvas id="hud"></canvas></div>
+  <header><b>Quartermaster</b><button id="focus" aria-pressed="false">Focus</button><button id="voice" aria-pressed="false">Voice off</button><button id="allwork">All work</button></header>
+  <div class="side left">
+    <section class="panel grow"><h2>Agents <span id="count"></span></h2><ul id="jobs" class="list" aria-label="Jobs"></ul></section>
+    <section class="panel" id="today"><h2>Tokens today</h2><div class="sum"></div></section>
+  </div>
+  <main id="mid">
+    <div id="core"><p aria-hidden="true">QUARTERMASTER</p><h1 id="say" aria-live="polite"></h1></div>
+    <div id="side">
+      <div class="panel"><div id="chat"><div class="col" id="log" role="log" aria-label="Conversation with Quartermaster"></div></div><div id="panel" hidden tabindex="-1"></div></div>
+      <form id="form"><div class="col">
+        <div id="tries"></div>
+        <div id="about" hidden><span></span><button type="button">Clear</button></div>
+        <div class="box"><textarea id="msg" rows="1" aria-label="Message Quartermaster" placeholder="Talk to Quartermaster"></textarea><button aria-label="Send"><svg class="i" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button></div>
+      </div></form>
+    </div>
+  </main>
+  <div class="side right">
+    <section class="panel grow"><h2>Live feed</h2><ul id="feed" class="list" style="gap:0"></ul></section>
+    <section class="panel"><h2>Models</h2><ul id="models"></ul></section>
+  </div>
+</div>
+<script>
+{
+const $ = s => document.querySelector(s), esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const ICON = {
+  run: '<svg class="i run" viewBox="0 0 24 24"><path d="M12 4a8 8 0 1 1-8 8"/></svg>',
+  need: '<svg class="i" viewBox="0 0 24 24"><path d="M5 5h14v11h-8l-4 4v-4H5z"/></svg>',
+  stuck: '<svg class="i" viewBox="0 0 24 24"><path d="M12 4 21 19H3zM12 10v4M12 16.6v.1"/></svg>',
+  done: '<svg class="i" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>',
+  stop: '<svg class="i" viewBox="0 0 24 24"><path d="M6 12h12"/></svg>',
+  todo: '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/></svg>',
+};
+const WORD = { run: "Working", need: "Needs you", stuck: "Stuck", done: "Done", stop: "Stopped" };
+
+/* ---------- Made-up work ---------- */
+const seed = () => ({
+  signin: { title: "Fix the sign-in that logs people out", state: "run", at: 2, who: "Debugger and tester", mins: 11, tok: "214k",
+    lead: "People were signed out every hour because two windows renewed the same sign-in at once, and the second renewal cancelled the first.",
+    steps: ["Found the cause", "Wrote a test that fails the same way", "Testing the fix with two windows open", "Having a second agent review it"],
+    files: [["src/auth/renew.ts", 14, 6, "Only one window renews; the others wait for it"], ["test/auth-renew.test.ts", 41, 0, "Two windows renewing at the same moment"]],
+    checked: ["The new test fails without the fix"], unchecked: ["Staying signed in overnight"],
+    end: "Sign-in is fixed. Two windows were renewing it at the same time and cancelling each other out, so now only one does. All 212 tests pass, but I haven't tried it overnight.",
+    log: [["09:12", "Debugger", "Searched for where sign-in is renewed", "grep \"renewToken\" src", "src/auth/renew.ts:31\nsrc/auth/renew.ts:58\nsrc/window/start.ts:112"], ["09:15", "Debugger", "Wrote a failing test", "bun test test/auth-renew.test.ts", "1 fail\n  two windows renew at once\n  expected: signed in\n  received: signed out"], ["09:19", "Debugger", "Changed how renewal works", "edit src/auth/renew.ts", "D- const next = await renew(token)\nD- await save(next)\nD+ const next = await withLock(\"renew\", async () => {\nD+   const saved = await load()\nD+   return isFresh(saved) ? saved : renew(token)\nD+ })"], ["09:21", "Tester", "Running the sign-in tests", "bun test test/auth", "38 pass so far"]] },
+  search: { title: "Speed up search in long sessions", state: "need", at: 2, who: "Performance reviewer", mins: 18, tok: "176k",
+    lead: "Search reads every message again each time you type. Keeping a small index fixes that, and there are two reasonable places to keep it.",
+    steps: ["Measured where the time goes", "Tried two ways to fix it", "Waiting for your choice", "Build it and measure again"], files: [], checked: ["Both versions return the same results as today"], unchecked: ["Sessions over 50,000 messages"],
+    log: [["08:58", "Performance reviewer", "Timed search in a long session", "bun bench/search.ts --messages 20000", "today      1,840 ms\nin memory     35 ms\non disk       60 ms"]] },
+  build: { title: "Move the build to the new machine", state: "stuck", at: 2, who: "Developer", mins: 24, tok: "131k",
+    lead: "The app builds on the new machine, but signing it fails: the certificate isn't installed there. I tried twice, then stopped.",
+    steps: ["Set up the new machine", "Built the app", "Sign the app", "Compare it with the old build"], files: [[".github/workflows/build.yml", 9, 4, "Use the new machine"]], checked: ["The unsigned app starts"], unchecked: ["Signing", "Installing an update"],
+    log: [["08:31", "Developer", "Built the app", "bun run build:app", "Built in 3m 12s"], ["08:36", "Developer", "Tried to sign it", "sign app.exe", "Error: no certificate found in the store"], ["08:40", "Developer", "Tried again after a restart", "sign app.exe", "Error: no certificate found in the store"]] },
+  docs: { title: "Update the help for the new settings", state: "done", at: 4, who: "Editor", mins: 6, tok: "48k",
+    lead: "The help pages now describe all nine new settings, and two pages that repeated each other are one.",
+    steps: ["Listed the new settings", "Wrote the help", "Checked every link", "Read it through"], files: [["docs/settings.md", 86, 31, "Nine new settings, in the order the app shows them"], ["docs/advanced.md", 0, 54, "Merged into the settings page"]], checked: ["Every link opens", "Every setting name matches the app"], unchecked: [],
+    log: [["08:10", "Editor", "Listed settings with no help text", "grep \"setting(\" src/settings", "9 without a help page"], ["08:14", "Editor", "Rewrote the settings page", "edit docs/settings.md", "D- See the advanced page.\nD+ Quiet hours: no sounds between the times you pick."]] },
+});
+const EARLIER = [["Stop the window flashing at start", "Yesterday"], ["Show file sizes in the download list", "Yesterday"], ["Find out why the installer is slow", "Monday"], ["Remove the old theme code", "Monday"], ["Warn before closing with unsaved text", "Last week"]];
+let jobs = {}, n = 0, timers = new Set(), view = null, about = null, pending = 0, happyUntil = 0, typingUntil = 0, pose = "", hover = null;
+const later = (f, ms) => { const t = setTimeout(() => { timers.delete(t); f(); }, ms); timers.add(t); return t; };
+const list = () => Object.entries(jobs), count = s => list().filter(([, j]) => j.state === s).length;
+const WORDS = ["no", "one", "two", "three", "four", "five", "six"], num = k => WORDS[k] ?? k;
+
+/* ---------- Conversation ---------- */
+const chat = $("#chat"), log = $("#log"), panel = $("#panel"), msg = $("#msg");
+function add(cls, html) {
+  const follow = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 80;
+  const el = document.createElement("div"); el.className = cls; el.innerHTML = html; const open = log.querySelector(".ask"); open && cls !== "u" ? open.before(el) : log.append(el);
+  if (follow || cls === "u") chat.scrollTop = chat.scrollHeight;
+  return el;
+}
+const bot = (text, job) => (speak(text), add("q", `<p>${esc(text)}</p>` + (job ? `<p><button class="link" data-open="${job}">See what was done</button></p>` : "")));
+let asks = [];
+function ask(...q) { asks.push(q); nextAsk(); }
+function nextAsk(id) {
+  const on = log.querySelector(".ask"); if (on && !id) return; if (on) { on.remove(); }
+  asks = asks.filter(q => jobs[q[0]]?.state === "need" || jobs[q[0]]?.state === "stuck"); const q = asks.find(q => q[0] === id) ?? asks[0]; if (q) showAsk(...q); draw(); chat.scrollTop = chat.scrollHeight;
+}
+function showAsk(id, text, opts, bad) {
+  const el = add("q ask" + (bad ? " bad" : ""), `<p>${esc(text)}</p><div class="opts">${opts.map(([t, s], i) => `<button class="${i ? "" : "go"}" data-i="${i}">${esc(t)}<small>${esc(s)}</small></button>`).join("")}</div>`);
+  el.dataset.job = id;
+  el.addEventListener("click", e => { const b = e.target.closest("[data-i]"); if (b) { const o = opts[b.dataset.i]; settle(id); asks = asks.filter(q => q[0] !== id); add("u", `<small>About: ${esc(jobs[id].title)}</small>${esc(o[0])}`); o[2](); later(nextAsk, 1600); } });
+}
+// A question stays readable once answered; only its buttons go.
+const settle = id => log.querySelectorAll(`.ask[data-job="${id}"]`).forEach(el => { el.className = "q"; el.querySelector(".opts")?.remove(); });
+function thinking(ms, then) {
+  pending++; const el = add("q", "<p>Thinking…</p>"); el.id = "typing"; draw();
+  later(() => { el.remove(); pending--; then(); draw(); }, ms);
+}
+function run(id, done) {
+  const j = jobs[id]; j.state = "run"; draw();
+  const step = () => { if (jobs[id] !== j || j.state !== "run") return; j.at++; j.mins++;
+    if (j.at >= j.steps.length) { j.state = "done"; happyUntil = Date.now() + 4200; later(draw, 4300); bot(j.end, id); done?.(); draw(); } else { draw(); later(step, 5200); } };
+  later(step, 5200);
+}
+function askSearch() {
+  ask("search", "Search in long sessions can be about 30 times faster. Where should I keep the index?", [
+    ["Keep it on disk", "60 ms, still fast after a restart, uses about 40 MB", () => pick("on disk", "60 ms")],
+    ["Keep it in memory", "35 ms, rebuilt each time the app starts", () => pick("in memory", "35 ms")]]);
+}
+function pick(where, ms) {
+  const j = jobs.search; j.steps[2] = `You chose to keep it ${where}`; j.at = 3;
+  j.files = [["src/search/index.ts", 118, 22, `Keeps a small index ${where}`]]; j.checked.push("All 212 tests pass");
+  j.end = `Search is fast now: ${ms} instead of 1.8 seconds in a session of 20,000 messages. I haven't measured anything over 50,000.`;
+  bot("On it. I'll measure it again before I call it done."); run("search");
+}
+function askBuild() {
+  ask("build", "The new build machine can't sign the app because the certificate isn't on it. I tried twice and stopped. Installing it needs you, so what should I do?", [
+    ["Keep signing on the old machine", "Everything else moves now, and nothing waits for you", () => { const j = jobs.build; j.steps[2] = "Sign on the old machine instead"; j.at = 2; j.unchecked = ["Installing an update"]; j.checked.push("The signed app matches the old build"); j.end = "The build has moved. Signing still happens on the old machine, so that one has to stay on for now."; bot("Good, that gets it unstuck."); run("build"); }],
+    ["I'll install the certificate", "The job waits, and the old build keeps working", () => { jobs.build.state = "stop"; jobs.build.note = "Waiting for the certificate"; bot("I'll leave it there. Tell me when the certificate is installed and I'll carry on from the signing step."); draw(); }]], true);
+}
+// If you were at the newest message, you stay there when the space around it changes.
+let pinned = true; chat.addEventListener("scroll", () => pinned = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 60);
+const keep = new ResizeObserver(() => { if (pinned) chat.scrollTop = chat.scrollHeight; }); keep.observe(chat);
+function scene(s) {
+  timers.forEach(clearTimeout); timers.clear(); asks = []; log.innerHTML = ""; jobs = {}; feed = []; seen = {}; started = Date.now(); pending = 0; happyUntil = 0; setAbout(null); close();
+  document.querySelectorAll("[data-scene]").forEach(b => b.setAttribute("aria-pressed", b.dataset.scene === s));
+  const all = seed();
+  if (s === "quiet") bot("Good morning. Nothing is running, and nothing is waiting for you. What are we doing today?");
+  if (s === "done") {
+    for (const j of Object.values(all)) { j.state = "done"; j.at = 4; }
+    Object.assign(all.search, { files: [["src/search/index.ts", 118, 22, "Keeps a small index on disk"]], steps: ["Measured where the time goes", "Tried two ways to fix it", "You chose to keep it on disk", "Built it and measured again"], lead: "Search in a session of 20,000 messages now takes 60 ms instead of 1.8 seconds." });
+    Object.assign(all.build, { lead: "The build runs on the new machine. Signing still happens on the old one, so that one has to stay on.", unchecked: ["Installing an update"] });
+    jobs = all; bot("All four jobs are finished. Two things I couldn't check: staying signed in overnight, and installing an update from the new build."); happyUntil = Date.now() + 4200; later(draw, 4300);
+  }
+  if (s === "busy") {
+    jobs = all;
+    add("when", "Today, 08:05"); add("u", "Morning. Fix the sign-in bug, make search faster, move the build to the new machine, and update the help for the new settings.");
+    bot("Four separate jobs, so I've started a helper on each. I'll only interrupt you for a decision or a problem.");
+    bot("The help is up to date: all nine new settings are in, and I merged two pages that said the same thing.", "docs");
+    askBuild(); askSearch(); run("signin");
+  }
+  speakUntil = 0; window.speechSynthesis?.cancel(); draw(); pinned = true; chat.scrollTop = chat.scrollHeight;
+}
+
+/* ---------- What you type ---------- */
+const QUESTION = /\?\s*$|^(what|why|how|when|who|which|where|is|are|can|did|does|do|show|tell)\b/i;
+function answer(t) {
+  if (/cost|token|spen[dt]|budget/i.test(t)) return list().length ? `About ${list().reduce((a, [, j]) => a + parseInt(j.tok), 0)}k tokens today. Each job shows its own share when you open it.` : "Nothing spent today.";
+  if (/need|wait|decid|stuck|wrong|problem/i.test(t)) { const w = list().filter(([, j]) => j.state === "need" || j.state === "stuck").map(([, j]) => j.title); return w.length ? `${w.length === 1 ? "One thing" : "Two things"}: ${w.join("; ")}.` : "Nothing. Nobody is waiting for you."; }
+  if (/run|doing|status|progress|going|busy/i.test(t)) { const w = list().filter(([, j]) => j.state === "run").map(([, j]) => `${j.title} (${j.steps[j.at].toLowerCase()})`); return w.length ? `${w.join("; ")}.` : "Nothing is running right now."; }
+  return "In the real app I'd answer that here myself, without starting a job. This prototype only knows answers about what's running, what needs you and what it cost.";
+}
+function start(titles) {
+  const ids = titles.map(t => {
+    const id = "j" + ++n, title = t[0].toUpperCase() + t.slice(1);
+    jobs[id] = { title, state: "run", at: 0, who: "Developer, tester and code reviewer", mins: 0, tok: "60k", lead: "You asked for this in the conversation.",
+      steps: ["Reading the code it touches", "Making the change", "Running the checks", "Having a second agent review it"], files: [["src/example.ts", 24, 7, "A stand-in: the prototype writes no code"]], checked: ["A stand-in check passed"], unchecked: [], end: `Done: ${title}. The checks pass and a second agent reviewed it.`,
+      log: [["now", "Developer", "Read the files it touches", "read src/example.ts", "24 lines"]] };
+    return id; });
+  const el = add("q", `<p>${ids.length > 1 ? `That's ${num(ids.length)} separate jobs, so they can run side by side.` : "On it. I'll tell you when it's done."}</p><div class="new">${ids.map(id => `<button class="link" data-open="${id}">${esc(jobs[id].title)}</button>`).join("")}</div>`);
+  ids.forEach((id, i) => later(() => run(id), i * 1400)); return el;
+}
+function send(t) {
+  t = t.trim(); if (!t) return;
+  const a = about; setAbout(null); if (view) close(); log.querySelector(".ask")?.remove(); later(nextAsk, 2300);
+  add("u", (a ? `<small>About: ${esc(jobs[a].title)}</small>` : "") + esc(t)); msg.value = ""; typingUntil = 0;
+  thinking(1500, () => {
+    if (a && jobs[a]) return bot(jobs[a].state === "run" ? "Passed on. The helper will take it into account from its next step." : QUESTION.test(t) ? jobs[a].lead : "Noted. I'll use that when this job carries on.");
+    if (QUESTION.test(t)) return bot(answer(t));
+    const parts = t.replace(/[.!]+$/, "").split(/,\s*(?:and\s+)?|\s+and\s+/i).filter(Boolean);
+    start(parts.length > 1 && parts.length < 5 && parts.every(p => p.trim().split(/\s+/).length > 1) ? parts.map(p => p.trim()) : [t.replace(/[.!]+$/, "")]);
+  });
+}
+function setAbout(id) { about = id; $("#about").hidden = !id; if (id) { $("#about span").textContent = `About: ${jobs[id].title}`; msg.focus(); } }
+
+/* ---------- Opening a job: summary, then every step ---------- */
+const crumbs = (...c) => `<nav class="crumbs" aria-label="Where you are"><button class="link" data-back>Conversation</button>${c.map(([t, a], i) => `<span>/</span>${i < c.length - 1 ? `<button class="link" ${a}>${esc(t)}</button>` : `<span aria-current="page">${esc(t)}</span>`}`).join("")}</nav>`;
+function open(v) { view = v; $("#chat").hidden = true; panel.hidden = false; $("#app").classList.add("open"); panel.dataset.was = ""; draw(); panel.scrollTop = 0; panel.focus({ preventScroll: true }); }
+function close() { view = null; panel.hidden = true; $("#app").classList.remove("open"); chat.hidden = false; chat.scrollTop = chat.scrollHeight; draw(); }
+function summary(id, j) {
+  const on = i => i < j.at || j.state === "done" ? "done" : i === j.at ? j.state : "todo";
+  return crumbs([j.title]) + `<h2>${esc(j.title)}</h2><p class="lead">${esc(j.lead)}</p>
+  ${j.state === "need" || j.state === "stuck" ? `<div class="acts" style="margin-top:16px"><button class="go" data-answer="${id}">Answer the question</button></div>` : ""}
+  <h3>Progress</h3><ol class="steps">${j.steps.map((s, i) => { const o = on(i); return `<li class="${o}"><span class="${o === "done" ? "ok" : o === "stuck" ? "no" : ""}">${ICON[o]}</span>${esc(s)}</li>`; }).join("")}</ol>
+  ${j.files.length ? `<h3>What changed</h3><ul class="files">${j.files.map(f => `<li><code>${esc(f[0])}</code><span class="n"><span class="ok">+${f[1]}</span> <span class="no">−${f[2]}</span></span><small>${esc(f[3])}</small></li>`).join("")}</ul>` : ""}
+  ${j.checked.length ? `<h3>Checked</h3><ul class="steps">${j.checked.map(c => `<li><span class="ok">${ICON.done}</span>${esc(c)}</li>`).join("")}</ul>` : ""}
+  ${j.unchecked.length ? `<h3>Not checked</h3><ul class="steps">${j.unchecked.map(c => `<li><span>${ICON.todo}</span>${esc(c)}</li>`).join("")}</ul>` : ""}
+  <div class="acts"><button data-log="${id}">See every step</button><button data-about="${id}">Ask about this</button>${j.state === "run" ? `<button data-stop="${id}">Stop</button>` : j.state === "done" && j.files.length ? `<button data-undo="${id}">Undo this change</button>` : ""}</div>
+  <p class="facts">${esc(j.who)}, ${j.mins} min, ${esc(j.tok)} tokens</p>`;
+}
+const output = o => esc(o).split("\n").map(l => l.startsWith("D+") ? `<ins>${l.slice(1)}</ins>` : l.startsWith("D-") ? `<del>${l.slice(1)}</del>` : l + "\n").join("");
+const steps = (id, j) => crumbs([j.title, `data-open="${id}"`], ["Every step"]) + `<h2>Every step</h2><p class="lead">The commands the helpers ran, with their full output.</p><div style="margin-top:20px">${j.log.map((l, i) => `<details ${i === j.log.length - 1 ? "open" : ""}><summary><time>${l[0]}</time><span>${esc(l[2])}<code>${esc(l[3])}</code></span><small>${esc(l[1])}</small></summary><pre>${output(l[4])}</pre></details>`).join("")}</div>`;
+const allWork = () => crumbs(["All work"]) + `<h2>All work</h2><input id="find" type="search" aria-label="Find a job" placeholder="Find a job"><div class="all">${list().map(([id, j]) => `<button data-open="${id}"><span>${esc(j.title)}</span><small>${WORD[j.state]}</small></button>`).join("")}${EARLIER.map(([t, d]) => `<button data-old="${esc(t)}"><span>${esc(t)}</span><small>${d}</small></button>`).join("")}</div><p class="facts" id="none" hidden>No job matches that.</p>`;
+
+/* ---------- Draw: the sentence, the panels and the globe all come from the same state ---------- */
+function moodNow() {
+  if (pending) return "think"; if (typingUntil > Date.now()) return "listen"; if (happyUntil > Date.now()) return "happy";
+  return count("need") ? "need" : count("stuck") ? "stuck" : count("run") ? "work" : "rest";
+}
+function sentence() {
+  const q = count("need") + count("stuck"), r = count("run");
+  if (q) return `I need ${q === 1 ? "one answer" : num(q) + " answers"} from you`;
+  if (r) return `Working on ${num(r)} ${r === 1 ? "job" : "jobs"}`;
+  return count("stop") ? "Nothing running" : list().length ? "Everything is done" : "What are we doing today?";
+}
+function setHTML(el, h) { if (el.dataset.was !== h) { el.dataset.was = h; el._html = 1; const f = el.contains(document.activeElement) ? [...el.querySelectorAll("button")].indexOf(document.activeElement) : -1; el.innerHTML = h; if (f >= 0) el.querySelectorAll("button")[f]?.focus(); } }
+function draw() {
+  const s = sentence(); if ($("#say").textContent !== s) $("#say").textContent = s;
+  // Labels keep their places. Past six, finished jobs give way first; All work has the rest.
+  let shown = list(); while (shown.length > 6) { const i = shown.findIndex(([, j]) => j.state === "done" || j.state === "stop"); shown.splice(i < 0 ? 0 : i, 1); }
+  const now = j => j.state === "stop" ? j.note ?? "Stopped" : j.state === "done" ? "Done" : j.state === "need" ? "Needs your choice" : j.state === "stuck" ? "Stuck: can't sign the app" : j.steps[j.at];
+  setHTML($("#jobs"), shown.map(([id, j]) => card(id, j, now)).join("")); panels();
+  if (view) { const j = jobs[view.id]; if (view.all) { if (!panel.querySelector("#find")) setHTML(panel, `<div class="col">${allWork()}</div>`); } else if (j) setHTML(panel, `<div class="col">${view.log ? steps(view.id, j) : summary(view.id, j)}</div>`); }
+  const tries = list().length ? ["What needs me?", "Add a dark theme and fix the slow start"] : ["Add a dark theme and fix the slow start", "What did today cost?"];
+  $("#tries").hidden = !!log.querySelector(".ask");
+  setHTML($("#tries"), tries.map(t => `<button type="button" data-try="${esc(t)}">${esc(t)}</button>`).join(""));
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return; const d = b.dataset;
+  if (d.scene) scene(d.scene);
+  else if (d.open) open({ id: d.open });
+  else if (d.log) open({ id: d.log, log: 1 });
+  else if ("back" in d) close();
+  else if (d.try) send(d.try);
+  else if (d.about) { close(); setAbout(d.about); }
+  else if (d.answer) { close(); nextAsk(d.answer); const q = log.querySelector(`.ask[data-job="${d.answer}"]`); q?.scrollIntoView({ block: "center" }); q?.querySelector("button")?.focus(); }
+  else if (d.stop) { jobs[d.stop].state = "stop"; bot(`Stopped: ${jobs[d.stop].title}. What it had changed so far is kept apart from your files.`); draw(); }
+  else if (d.undo) { const j = jobs[d.undo]; j.state = "stop"; j.note = "Undone"; j.files = []; j.lead = "You undid this change. Your files are as they were before the job."; bot(`Undone: ${j.title}. Your files are back as they were.`); draw(); }
+  else if (d.old) { panel.querySelector("#none").hidden = false; panel.querySelector("#none").textContent = `“${d.old}” would open like the jobs above. The prototype only has its name.`; }
+  else if (b.id === "allwork") open({ all: 1 });
+  else if (b.closest("#about")) setAbout(null);
+});
+document.addEventListener("keydown", e => { if (e.key === "Escape" && view) view.log ? open({ id: view.id }) : close(); });
+panel.addEventListener("input", e => { if (e.target.id !== "find") return; const q = e.target.value.toLowerCase(); let k = 0; panel.querySelectorAll(".all button").forEach(b => { b.hidden = !b.textContent.toLowerCase().includes(q); k += !b.hidden; }); const none = panel.querySelector("#none"); none.textContent = "No job matches that."; none.hidden = k > 0; });
+$("#form").addEventListener("submit", e => { e.preventDefault(); send(msg.value); });
+msg.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(msg.value); } });
+msg.addEventListener("input", () => { typingUntil = msg.value ? Date.now() + 2500 : 0; wake(); });
+for (const t of ["pointerover", "focusin"]) $("#jobs").addEventListener(t, e => { hover = e.target.closest("[data-open]")?.dataset.open ?? null; });
+$("#jobs").addEventListener("pointerleave", () => hover = null);
+$("#mood").addEventListener("change", e => { pose = e.target.value; wake(); });
+
+
+
+/* ---------- The panels: each one reads the same jobs ---------- */
+const AGENT = [[/debug/i, "M9 9h6v6a3 3 0 0 1-6 0zM12 9V6M5 8l4 3M19 8l-4 3M4 14h5M15 14h5M6 20l3-3M18 20l-3-3", "gpt-6.3-astra"], [/review/i, "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16 16l5 5", "gpt-6.3-astra"], [/edit/i, "M4 20l1-5L16 4l4 4L9 19z", "gpt-6-luna"], [/./, "M8 7l-5 5 5 5M16 7l5 5-5 5", "gpt-6.2-sol"]];
+const agentOf = j => AGENT.find(a => a[0].test(j.who.split(" and ")[0].split(",")[0]));
+let feed = [], seen = {}, started = Date.now(); const TAG = { run: ["Started", "--cyan"], need: ["Needs you", "--amber"], stuck: ["Stuck", "--red"], done: ["Done", "--green"], stop: ["Stopped", "--dim"] };
+function card(id, j, now) {
+  const wave = j.state === "run" ? `<span class="wave" aria-hidden="true">${[40, 75, 55, 100, 62, 88, 45, 70, 35].map(h => `<i style="--h:${h}"></i>`).join("")}</span>` : `<span class="mark">${ICON[j.state]}</span>`;
+  return `<li><button class="${j.state}" data-open="${id}" aria-current="${view?.id === id}"><span class="ic"><svg class="i" viewBox="0 0 24 24"><path d="${agentOf(j)[1]}"/></svg></span><span><b>${esc(j.title)}</b><small>${esc(now(j))}</small></span>${wave}</button></li>`;
+}
+function panels() {
+  const clock = new Date(2026, 0, 1, 9, 22, (Date.now() - started) / 1000), at = clock.toTimeString().slice(0, 5), first = !Object.keys(seen).length, fresh = [];
+  for (const [id, j] of list()) if (seen[id] !== j.state) { fresh.push({ at: first ? j.log.at(-1)[0] : at, title: j.title, s: j.note === "Undone" ? ["Undone", "--dim"] : seen[id] && j.state === "run" ? ["Carrying on", "--cyan"] : TAG[j.state] }); seen[id] = j.state; }
+  if (first) fresh.sort((a, b) => a.at < b.at ? -1 : 1); for (const f of fresh) feed.unshift(f);
+  setHTML($("#feed"), feed.slice(0, 20).map(f => `<li style="--c:var(${f.s[1]})"><time>${f.at}</time><div><p>${esc(f.title)}</p><small>${f.s[0]}</small></div></li>`).join("") || '<li style="grid-template-columns:1fr;color:var(--dim)">Nothing yet today</li>');
+  const r = count("run"); $("#count").textContent = list().length ? `${r} working` : ""; if (!list().length) setHTML($("#jobs"), '<li style="color:var(--dim)">No agents working. They start when you ask for something.</li>');
+  const sum = list().reduce((a, [, j]) => a + parseInt(j.tok), 0), part = Math.min(1, sum / 2000);
+  setHTML($("#today .sum"), `<svg viewBox="0 0 84 84" aria-hidden="true"><g fill="none" stroke-width="7"><circle cx="42" cy="42" r="35" stroke="#0f2f52"/><circle cx="42" cy="42" r="35" stroke="#3fdcf5" stroke-dasharray="${220 * part} 220" transform="rotate(-90 42 42)"/></g><text x="42" y="47" text-anchor="middle" fill="#e3f3fd" style="font:500 16px var(--hud)">${Math.round(part * 100)}%</text></svg><div><b>${sum}k</b><small>of the 2M you allow a day</small></div>`);
+  const use = {}; for (const [, j] of list()) if (j.state === "run") use[agentOf(j)[2]] = (use[agentOf(j)[2]] || 0) + 1;
+  setHTML($("#models"), [["gpt-6.3-astra", "Strong"], ["gpt-6.2-sol", "Standard"], ["gpt-6-luna", "Fast"]].map(([m, s]) => `<li style="--c:var(${use[m] ? "--cyan" : "--line"})"><span>${m}<br><small>${s}</small></span><small>${use[m] ? `${use[m]} working` : "Ready"}</small></li>`).join(""));
+  $("#app").style.setProperty("--say", count("need") + count("stuck") ? "var(--amber)" : "var(--cyan)");
+}
+$("#focus").addEventListener("click", e => { const on = $("#app").classList.toggle("focus"); e.target.setAttribute("aria-pressed", on); });
+/* ---------- Voice: the computer's own speech, so it costs no tokens ---------- */
+let voiceOn = false, energy = 0, speakUntil = 0;
+function speak(t) {
+  speakUntil = Date.now() + Math.min(5000, 600 + t.length * 32);
+  if (!voiceOn || !window.speechSynthesis) return;
+  const u = new SpeechSynthesisUtterance(t), v = speechSynthesis.getVoices(); u.voice = v.find(x => /en-GB/i.test(x.lang) && /ryan|george|daniel|male/i.test(x.name) && !/female/i.test(x.name)) || v.find(x => /en-GB/i.test(x.lang)) || null; u.rate = 1.04; u.pitch = .9;
+  u.onstart = () => speakUntil = Date.now() + 6e4; u.onend = u.onerror = () => speakUntil = 0; speechSynthesis.speak(u);
+}
+$("#voice").addEventListener("click", e => { voiceOn = !voiceOn; e.target.setAttribute("aria-pressed", voiceOn); e.target.textContent = voiceOn ? "Voice on" : "Voice off"; window.speechSynthesis?.cancel(); if (voiceOn) speak(sentence() + "."); });
+msg.addEventListener("input", () => energy = Math.min(1, energy + .35));
+
+
+/* ---------- The core: a globe of linked points, drawn in WebGL. No library and no model file ---------- */
+// K: 0 on the globe's surface, 1 plain, 2 the ripples under it
+const VERT = `attribute vec4 a; uniform mat3 M; uniform vec2 C,S; uniform float T,K,form,amp,crack,wave,P,gain; varying float b;
+void main(){ vec3 p=a.xyz; float s=a.w,g=1.;
+  if(K<.5){ float n=(sin(p.x*4.+T*1.3)+sin(p.y*5.-T*1.7)+sin(p.z*4.5+T))/3.; p*=1.+n*amp; float q=floor((p.y+1.)*4.); p*=1.+crack*(fract(sin(q*12.99+floor(T*2.))*4375.5)-.3); g=.75+1.7*step(.94,fract(s*9.+T*.11)); float r=acos(clamp(a.y,-1.,1.))/3.1416-wave; g+=3.*exp(-r*r*160.); }
+  if(K>1.5){ float r=length(p.xz); g=.35+.9*pow(.5+.5*sin(r*9.-T*2.2),3.); g*=smoothstep(2.15,.5,r); p.y+=.02*sin(r*9.-T*2.2); }
+  vec3 v=M*p; float f=smoothstep(0.,1.,clamp(form*1.7-fract(s*13.7)*.7,0.,1.)); v=mix(normalize(v+.001)*(2.+fract(s*31.)*3.),v,f);
+  float w=1./(1.-v.z*.2); gl_Position=vec4(C+v.xy*S*w,0.,1.); float front=smoothstep(-1.,1.,v.z); b=g*gain*f*(K<.5?.1+.95*front*front:K<1.5?.35+.65*front:.5+.5*front); gl_PointSize=P*w*(K<.5?.7+fract(s*57.)*1.1:1.); }`;
+const FRAG = `precision mediump float; uniform vec3 col; uniform float dot_; varying float b; void main(){ float d=dot_>.5?smoothstep(.5,.08,length(gl_PointCoord-.5)):1.; gl_FragColor=vec4(col*b*d+vec3(max(b-1.,0.)*.35*d),min(1.,b*d)); }`;
+const box = $("#robot"), slot = $("#core"), cv = $("#gl"), hud = $("#hud"), pen = hud.getContext("2d"), slow = matchMedia("(prefers-reduced-motion: reduce)"), bloom = document.createElement("canvas");
+const CYAN = [.2, .78, 1], AMBER = [1, .68, .22], RED = [1, .32, .4], HEX = { run: "#7deeff", need: "#ffb84d", stuck: "#ff6675", done: "#42e6a4" };
+// c colour, v turning speed, amp surface ripple, crack how far its layers slip, out brightness
+const MOOD = {
+  rest:   { c: CYAN, v: .06, amp: .008, crack: 0, out: .55 }, listen: { c: CYAN, v: .1, amp: .035, crack: 0, out: 1 },
+  think:  { c: CYAN, v: .9, amp: .05, crack: 0, out: 1 },     work:   { c: CYAN, v: .24, amp: .015, crack: 0, out: .9 },
+  need:   { c: AMBER, v: .1, amp: .012, crack: 0, out: .95 }, stuck:  { c: RED, v: .03, amp: .01, crack: .13, out: .9 },
+  happy:  { c: CYAN, v: .35, amp: .02, crack: 0, out: 1.25 },
+};
+let gl, U = {}, sets = {}, scale = 1, still = false, frames = 0, spent = 0, last = 0, drawnAt = 0, px = 0, py = 0, frameReq = 0, spin = 0, clock = 0, born = 0, was = "", waveAt = -9;
+const cur = { c: [...CYAN], v: .1, amp: 0, crack: 0, out: .5, x: 0, y: 0, r: 0 };
+const ORBIT = [[1.3, .5, .35], [1.42, -.62, .2], [1.52, .2, -.3], [1.36, -.2, .75], [1.6, .36, .12], [1.48, -.42, -.55]]; // size, lean sideways, lean forward
+function geometry() {
+  const rnd = (() => { let s = 11; return () => (s = s * 16807 % 2147483647) / 2147483647; })(), out = {}, pts = [];
+  for (let i = 0; i < 520; i++) { const y = 1 - 2 * (i + .5) / 520, r = Math.sqrt(1 - y * y), t = i * 2.39996 + (rnd() - .5) * .22, v = [Math.cos(t) * r, y + (rnd() - .5) * .05, Math.sin(t) * r], l = Math.hypot(...v); pts.push(v.map(q => q / l)); }
+  const link = []; pts.forEach((n, i) => pts.map((m, j) => [(n[0] - m[0]) ** 2 + (n[1] - m[1]) ** 2 + (n[2] - m[2]) ** 2, j]).sort((a, b) => a[0] - b[0]).slice(1, 6).forEach(([, j]) => { if (j > i) { const s = rnd(); link.push(...n, s, ...pts[j], s); } }));
+  const grid = [], seg = (a, b) => grid.push(...a, .3, ...b, .3), on = (u, v) => [Math.cos(u) * Math.cos(v), Math.sin(u), Math.cos(u) * Math.sin(v)]; for (let i = 1; i < 9; i++) for (let k = 0; k < 72; k++) seg(on((i / 9 - .5) * 3.1416, k / 72 * 6.2832), on((i / 9 - .5) * 3.1416, (k + 1) / 72 * 6.2832)); for (let i = 0; i < 14; i++) for (let k = 0; k < 36; k++) seg(on((k / 36 - .5) * 3.1416, i / 14 * 6.2832), on(((k + 1) / 36 - .5) * 3.1416, i / 14 * 6.2832));
+  out.link = link; out.grid = grid; out.nodes = pts.flatMap(p => [...p, rnd()]); out.inner = Array.from({ length: 700 }, () => { const u = rnd() * 2 - 1, t = rnd() * 6.2832, k = Math.sqrt(1 - u * u), r = Math.cbrt(rnd()) * .93; return [Math.cos(t) * k * r, u * r, Math.sin(t) * k * r, rnd()]; }).flat();
+  // The ripples open like a lotus: eight petals, wider the further out.
+  const rip = []; for (let i = 0; i < 15; i++) for (let k = 0; k < 150; k++) { const t = k / 150 * 6.2832, r = (.35 + i * .115) * (1 + (.05 + i * .011) * Math.abs(Math.sin(t * 4))); rip.push(Math.cos(t) * r, -1.2, Math.sin(t) * r, rnd()); } out.ripple = rip;
+  out.ring = Array.from({ length: 128 }, (_, i) => [[i, i + 1].map(k => [Math.cos(k / 128 * 6.2832), 0, Math.sin(k / 128 * 6.2832), .3])]).flat(3); out.dust = Array.from({ length: 200 }, () => [rnd() * 10 - 5, rnd() * 5 - 2.5, rnd() * 2 - 2.5, rnd()]).flat(); return out;
+}
+function setup() {
+  gl = cv.getContext("webgl", { alpha: true, premultipliedAlpha: true, antialias: true, powerPreference: "low-power" }); if (!gl) return false;
+  const p = gl.createProgram(); for (const [t, s] of [[gl.VERTEX_SHADER, VERT], [gl.FRAGMENT_SHADER, FRAG]]) { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) console.error("core", gl.getShaderInfoLog(o)); gl.attachShader(p, o); }
+  gl.bindAttribLocation(p, 0, "a"); gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) return false; gl.useProgram(p); gl.enableVertexAttribArray(0); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+  for (const k of ["M", "C", "S", "T", "K", "dot_", "form", "amp", "crack", "wave", "P", "gain", "col"]) U[k] = gl.getUniformLocation(p, k);
+  const from = performance.now(); for (const [k, v] of Object.entries(geometry())) { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(v), gl.STATIC_DRAW); sets[k] = { b, n: v.length / 4 }; } sets.ms = Math.round(performance.now() - from); return true;
+}
+// Column-major rotation: about y, then x, then z.
+function rot(y, x, z, k = 1) { const a = Math.cos(y), b = Math.sin(y), c = Math.cos(x), d = Math.sin(x), e = Math.cos(z), f = Math.sin(z); return [e * a - f * d * b, f * a + e * d * b, -c * b, -f * c, e * c, d, e * b + f * d * a, f * b - e * d * a, c * a].map(v => v * k); }
+function paint(now, dt) {
+  const calm = slow.matches, name = pose || moodNow(), m = MOOD[name], k = calm || still ? 1 : 1 - Math.exp(-dt * 4.2), W = box.clientWidth, Hh = box.clientHeight; if (!W || !Hh) return;
+  if (name !== was) { if (name === "happy") waveAt = clock; was = name; }
+  for (const f of ["v", "amp", "crack", "out"]) cur[f] += (m[f] - cur[f]) * k; m.c.forEach((v, i) => cur.c[i] += (v - cur.c[i]) * k);
+  const o = box.getBoundingClientRect(), s = slot.getBoundingClientRect(), goal = [s.left - o.left + s.width / 2, s.top - o.top + s.height * .475, Math.min(s.height * .385, s.width * .3)], j = !drawnAt || calm || still ? 1 : 1 - Math.exp(-dt * 6);
+  cur.x += (goal[0] - cur.x) * j; cur.y += (goal[1] - cur.y) * j; cur.r += (goal[2] - cur.r) * j; if (!calm) { clock += dt; spin += dt * cur.v; energy *= Math.exp(-dt * 3); }
+  const t = clock, talk = speakUntil > Date.now() && !calm ? .5 + .5 * Math.sin(t * 11) * Math.sin(t * 4.3) : 0, form = calm ? 1 : Math.min(1, (now - born) / 1800), beat = name === "need" && !calm ? .5 + .5 * Math.sin(t * 2.8) : 0, R = cur.r, cx = cur.x, cy = cur.y;
+  const d = Math.min(devicePixelRatio, 2) * scale, w = Math.round(W * d), h = Math.round(Hh * d); if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; } gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.uniform2f(U.C, cx / W * 2 - 1, 1 - cy / Hh * 2); gl.uniform2f(U.S, 2 * R / W, 2 * R / Hh); gl.uniform1f(U.T, t); gl.uniform1f(U.form, form); gl.uniform1f(U.amp, cur.amp + talk * .05 + energy * .06); gl.uniform1f(U.crack, calm ? 0 : cur.crack); gl.uniform1f(U.wave, clock - waveAt < 2.5 ? (clock - waveAt) * .6 : 9);
+  const show = (set, dots, K, mat, gain, size = 1, col = cur.c) => { const q = sets[set]; gl.bindBuffer(gl.ARRAY_BUFFER, q.b); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 0, 0); gl.uniformMatrix3fv(U.M, false, mat); gl.uniform1f(U.K, K); gl.uniform1f(U.dot_, dots ? 1 : 0); gl.uniform1f(U.gain, gain); gl.uniform1f(U.P, Math.max(1, size * d)); gl.uniform3fv(U.col, col); gl.drawArrays(dots ? gl.POINTS : gl.LINES, 0, q.n); };
+  const ly = px * .25, lx = .2 + py * .12, globe = rot(spin + ly, lx, .12), lit = cur.out * (1 + talk * .5 + beat * .3 + energy * .4), pt = Math.max(1.6, R / 46), blue = CYAN.map((v, i) => v * [.45, .62, 1][i]), mesh = CYAN.map((v, i) => v * .78 + cur.c[i] * .22);
+  show("dust", 1, 1, rot(ly * .3, 0, 0), .35, 1.7, CYAN); show("ripple", 1, 2, rot(t * .05, .2 + py * .05, 0), .8 * lit, pt * .62, CYAN); show("grid", 0, 0, globe, .2 * lit, 1, blue); show("link", 0, 0, globe, .42 * lit, 1, mesh); show("nodes", 1, 0, globe, .95 * lit, pt * 1.15); show("inner", 1, 0, rot(-spin * .6 + ly, lx, 0), .3 * lit, pt * .6, blue);
+  const at = ORBIT.map(([z, a, b]) => rot(0, lx + b, a + ly * .2, z)); at.forEach((q, i) => show("ring", 0, 1, q, (i < list().length ? .3 : .13) * (.6 + lit * .4), 1, CYAN));
+  over(W, Hh, cx, cy, R, t, form, at, lit); drawnAt++;
+}
+// Each agent at work is a light on its own orbit, in its state's colour. Pointing at a job makes its light grow.
+function over(W, Hh, cx, cy, R, t, form, at, lit) {
+  const d = Math.min(devicePixelRatio, 2); if (hud.width !== Math.round(W * d) || hud.height !== Math.round(Hh * d)) { hud.width = Math.round(W * d); hud.height = Math.round(Hh * d); } pen.setTransform(d, 0, 0, d, 0, 0); pen.clearRect(0, 0, W, Hh);
+  const bw = bloom.width = Math.ceil(W / 6), bh = bloom.height = Math.ceil(Hh / 6), bp = bloom.getContext("2d"); bp.drawImage(cv, 0, 0, bw, bh); pen.globalCompositeOperation = "lighter"; pen.save(); pen.imageSmoothingQuality = "high"; pen.globalAlpha = .8; pen.filter = "blur(5px)"; pen.drawImage(bloom, 0, 0, W, Hh); pen.restore();
+  const glow = (x, y, r, c, o) => { const g = pen.createRadialGradient(x, y, 0, x, y, r); g.addColorStop(0, c); g.addColorStop(.25, c + "66"); g.addColorStop(1, c + "00"); pen.globalAlpha = o; pen.fillStyle = g; pen.fillRect(x - r, y - r, r * 2, r * 2); pen.globalAlpha = 1; };
+  const hex = "#" + CYAN.map((v, i) => v * .6 + cur.c[i] * .4).map(v => Math.round(v * 255).toString(16).padStart(2, "0")).join(""); pen.strokeStyle = hex; const rim = pen.createRadialGradient(cx, cy, R * .7, cx, cy, R * 1.22); rim.addColorStop(0, hex + "00"); rim.addColorStop(.62, hex + "3a"); rim.addColorStop(1, hex + "00"); pen.globalAlpha = lit * form; pen.fillStyle = rim; pen.fillRect(cx - R * 1.3, cy - R * 1.3, R * 2.6, R * 2.6);
+  pen.lineWidth = 1.4; pen.globalAlpha = .55 * form; pen.beginPath(); pen.arc(cx, cy, R * 1.035, -.5 + t * .1, .7 + t * .1); pen.stroke(); pen.beginPath(); pen.arc(cx, cy, R * 1.035, 2.4 + t * .1, 3.9 + t * .1); pen.stroke(); pen.globalAlpha = 1; if (form < .8) return;
+  document.querySelectorAll("#jobs button").forEach((b, i) => { const st = b.className, c = HEX[st]; if (!c || !at[i]) return; const M = at[i], hot = b.dataset.open === hover || b.getAttribute("aria-current") === "true", v = st === "run" ? .55 : st === "done" ? .07 : 0, a = i * 1.9 + 1 + (slow.matches ? 0 : t * v * (i % 2 ? -1 : 1)), spot = q => { const X = Math.cos(q), Z = Math.sin(q), x = M[0] * X + M[6] * Z, y = M[1] * X + M[7] * Z, z = M[2] * X + M[8] * Z, e = 1 / (1 - z * .2); return [cx + x * e * R, cy - y * e * R, z < 0 && Math.hypot(x, y) < 1 ? .3 : 1]; };
+    if (st === "run") for (let n = 1; n < 16; n++) { const [x, y, o] = spot(a - n * .035 * (i % 2 ? -1 : 1)); glow(x, y, R * .035, c, o * .5 * (1 - n / 16)); }
+    const [x, y, o] = spot(a), pulse = st === "need" || st === "stuck" ? .75 + .25 * Math.sin(t * 3.4) : 1; glow(x, y, R * (st === "done" ? .1 : .17) * (hot ? 1.7 : 1) * pulse, c, o); pen.globalAlpha = o; pen.fillStyle = "#fff"; pen.beginPath(); pen.arc(x, y, Math.max(1.4, R * (hot ? .024 : .015)), 0, 6.3); pen.fill(); pen.globalAlpha = 1; });
+}
+function loop(now) {
+  frameReq = requestAnimationFrame(loop); if (now - last < (slow.matches ? 400 : 30)) return;
+  const gap = now - last, dt = Math.min(gap / 1000, .1); last = now; paint(now, dt);
+  // Slow machine: draw fewer pixels, then stop moving rather than use up the computer.
+  if (!slow.matches && gap < 1500 && ++frames > 15) { spent += gap; if (frames === 45) { const avg = spent / 30; frames = 0; spent = 0; if (avg > 75) { if (scale > .45) scale *= .65; else { still = true; cancelAnimationFrame(frameReq); } } } }
+}
+function wake() { if (still && gl) paint(performance.now(), 1); }
+addEventListener("resize", wake); addEventListener("pointermove", e => { px = e.clientX / innerWidth * 2 - 1; py = e.clientY / innerHeight * 2 - 1; });
+cv.addEventListener("webglcontextlost", () => cancelAnimationFrame(frameReq));
+window.holo = () => ({ scale, still, frames: drawnAt, ms: sets.ms, pts: sets.nodes?.n, mood: pose || moodNow(), size: [cv.width, cv.height] });
+
+function boot(d) { scene(d?.scene || "busy"); if (d?.draft) msg.value = d.draft; if (setup()) { born = performance.now(); frameReq = requestAnimationFrame(loop); } }
+const hot = window.claude?.hot; hot?.snapshot?.(() => ({ draft: msg.value, scene: $("[data-scene][aria-pressed=true]")?.dataset.scene }));
+hot?.ready ? hot.ready(boot) : boot(hot?.data);
+}
+</script>
+</body>
+</html>

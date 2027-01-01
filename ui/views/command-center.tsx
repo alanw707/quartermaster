@@ -1,0 +1,197 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { api } from "../api.ts";
+import { count, money, messageOf } from "../format.ts";
+import { Composer } from "../components/composer.tsx";
+import { Markdown } from "../components/markdown.tsx";
+import { commandCenter, states, type Overview } from "../state/command-center.ts";
+import { workerSteps, conversationList, listKnown, listDisconnected, openListed, type ListEntry } from "../state/session-list.ts";
+import { folderLabels } from "../state/session-words.ts";
+import { openSession, openSessions, type LiveSession } from "../state/sessions.ts";
+import { go, route } from "../state/route.ts";
+import css from "../command-center.css" with { type: "text" };
+
+const clock = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
+const empty: Overview = { tokens: 0, partial: false, actions: {}, stopped: [] };
+const focusKey = "qm.center.focus";
+let picked = "";
+
+function Conversation({ session }: { session: LiveSession }) {
+  const log = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
+  const messages = session.entries.value.flatMap((entry, i) => {
+    if (entry.kind === "reply") return [<Markdown key={i} text={entry.text.value} streaming={entry.streaming.value} />];
+    if (entry.kind !== "exchange") return [];
+    const item = entry.item;
+    if (item.kind === "user" && !item.by && !item.requestedBy)
+      return [<p key={i} class="cc-user">{item.typed ?? item.text}</p>];
+    return item.kind === "reply" ? [<Markdown key={i} text={item.text} />] : [];
+  });
+  useLayoutEffect(() => {
+    const el = log.current;
+    if (el && follow.current) el.scrollTop = el.scrollHeight;
+  });
+  return <>
+    <div class="cc-thread" ref={log} role="region" aria-label="Conversation" tabIndex={0}
+      onScroll={e => { const el = e.currentTarget; follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40; }}>
+      {messages.length ? messages : <p>What would you like to work on?</p>}
+    </div>
+    {session.connectionNotice.value && <p role="alert">{session.connectionNotice.value}</p>}
+    {session.problem.value && <p role="alert">{session.problem.value}</p>}
+    {session.asking.value || session.budgetWaiting.value
+      ? <button onClick={() => go({ view: "live", id: session.id })}>Answer in session</button>
+      : <Composer session={session} />}
+  </>;
+}
+
+function AgentReport({ close }: { close: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [report, setReport] = useState<ReturnType<typeof import("../../src/agents/metrics.ts").agentReport>>();
+  const [error, setError] = useState("");
+  useLayoutEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    const controller = new AbortController();
+    api("/api/command-center/agents", { signal: controller.signal })
+      .then(data => setReport(data), reason => { if (!controller.signal.aborted) setError(messageOf(reason)); });
+    return () => { controller.abort(); dialog.close(); };
+  }, []);
+  return <dialog ref={ref} class="cc-report" aria-labelledby="cc-report-title" onClose={close}>
+    <header><h2 id="cc-report-title">Agent usage · Last 30 days</h2>
+      <button onClick={() => ref.current?.close()}>Close</button></header>
+    {error ? <p role="alert">{error}</p> : !report ? <p role="status">Loading agent usage…</p>
+      : !report.rows.length ? <p>No worker jobs in this period.</p> : <>
+      <p>{report.notice}</p>
+      {report.rows.map(r => {
+        const delta = r.estimates?.chiefModelSavings;
+        return <details key={r.agent ?? ""}>
+          <summary>{r.agent ?? "Without agent"} · {r.finished} of {r.jobs} finished · {count(Math.round(r.tokensPerJob))} tokens per job</summary>
+          <p>{r.failed} failed · {r.stopped} stopped · {r.incomplete} incomplete · {r.refused} refused calls</p>
+          <p>Per job · {r.costPerJob ? money(r.costPerJob) : "Cost unavailable"} · {r.msPerJob === null ? "Time unavailable" : (r.msPerJob / 1000).toFixed(1) + " s"}</p>
+          <p>{r.accepted} accepted · {r.sentBack} sent back · {r.discarded} discarded · {r.undecided} undecided</p>
+          {r.estimates ? <p>Estimates · {count(Math.abs(r.estimates.tokensNotSent))} tokens {r.estimates.tokensNotSent < 0 ? "extra" : "saved"}
+            {delta && " · " + money({ ...delta, amount: Math.abs(delta.amount) }) + (delta.amount < 0 ? " extra" : " saved") + " against the chief model"}</p>
+            : <p>No comparison yet. Both groups need 10 completed jobs with size data.</p>}
+        </details>;
+      })}
+      <small>{report.method}</small>
+    </>}
+    {!!report?.skipped && <p>{report.skipped} records skipped</p>}
+  </dialog>;
+}
+
+export function CommandCenter() {
+  const [reportOpen, setReportOpen] = useState(false);
+  const entries = conversationList.value;
+  const known = listKnown.value;
+  const offline = listDisconnected.value;
+  const [focus, setFocus] = useState(() => localStorage.getItem(focusKey) === "1");
+  const currentRoute = route.value.route;
+  const started = currentRoute.view === "center" ? currentRoute.conversation : undefined;
+  const [project, setProject] = useState<string | undefined>();
+  const [data, setData] = useState<Overview>();
+  const [error, setError] = useState("");
+  const [openError, setOpenError] = useState("");
+  const [retry, setRetry] = useState(0);
+  const [day, setDay] = useState(() => new Date().setHours(0,0,0,0));
+  useEffect(() => {
+    const next = new Date(day);
+    next.setDate(next.getDate() + 1);
+    const timer = setTimeout(() => setDay(new Date().setHours(0,0,0,0)), next.getTime() - Date.now());
+    return () => clearTimeout(timer);
+  }, [day]);
+  useEffect(() => {
+    if (!known) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      api<Overview>("/api/command-center", { signal: controller.signal }).then(result => {
+        if (!controller.signal.aborted) { setData(result); setError(""); }
+      }, reason => { if (!controller.signal.aborted) setError(messageOf(reason)); });
+    }, 100);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [entries, known, retry, day]);
+
+  const projects = useMemo(() => folderLabels([...new Set(entries.flatMap(e => !e.brief && e.cwd ? [e.cwd] : []))]), [entries]);
+  const created = entries.find(e => e.id === started)?.cwd;
+  const chosen = project ?? created ?? picked;
+  const folder = projects.has(chosen) ? chosen : projects.keys().next().value;
+  useEffect(() => { if (folder && (!started || created)) { picked = folder; setProject(folder); } }, [folder, created]);
+  const tabs = openSessions.value;
+  const [selected, select] = useState(new Map<string, string>());
+  const current = entries.find(e => e.id === (selected.get(folder ?? "") ?? started) && e.cwd === folder && e.live)
+    ?? entries.find(e => !e.brief && e.cwd === folder && e.live && tabs.has(e.id))
+    ?? entries.find(e => !e.brief && e.cwd === folder && e.live);
+  useEffect(() => {
+    if (folder && current && selected.get(folder) !== current.id) select(new Map(selected).set(folder, current.id));
+  }, [folder, current?.id]);
+  const session = current && tabs.get(current.id);
+  const thinking = !!session?.busy.value && current?.live?.status !== "waiting" &&
+    ![...session.workers.value.values()].some(worker => worker.state === "running");
+  const typing = !!session?.draft.value;
+  const summary = useMemo(() => commandCenter(entries, day, data ?? empty, thinking, typing), [entries, day, data, thinking, typing]);
+  const { jobs, models, feed } = summary;
+  const notice = offline ? "Connection lost. Reconnecting…" : error ? "Could not refresh activity" : !known || !data ? "Loading activity…" : "";
+  const open = (entry: ListEntry) => openListed(entry);
+  const start = () => go({ view: "new", folder, center: true });
+  const attention = jobs.filter(j => ["waiting", "stuck", "stopped"].includes(j.state));
+  return <section class="cc" data-focus={focus} aria-label="Command center">
+    <style>{css}</style>
+    {reportOpen && <AgentReport close={() => setReportOpen(false)} />}
+    <header class="cc-top">
+      <h2>Command center</h2>
+      {projects.size > 0 && <select aria-label="Conversation project" value={folder}
+        onChange={e => { setOpenError(""); setProject(e.currentTarget.value); }}>
+        {[...projects].map(([path, label]) => <option key={path} value={path}>{label}</option>)}
+      </select>}
+      <button aria-pressed={focus} onClick={() => { localStorage.setItem(focusKey, focus ? "0" : "1"); setFocus(!focus); }}>Focus</button>
+      <button onClick={() => go({ view: "sessions" })}>Sessions</button>
+    </header>
+    <div class="cc-layout">
+      {!focus && <aside class="cc-agents" aria-label="Agents">
+        <h3>Agents <span>{jobs.length}</span></h3>
+        <div class="cc-jobs">
+          {!jobs.length && !notice && <p>No jobs today</p>}
+          {jobs.map(({ entry, title, state, step, project }) =>
+            <button key={entry.id} class="cc-job" data-state={state} onClick={() => open(entry)}>
+              <span><b aria-hidden="true">{states[state][0]}</b> {states[state][1]}</span>
+              <strong>{title}</strong>
+              <small>{state === "working" && entry.brief && (workerSteps.value.get(entry.id) ||
+                tabs.get(entry.brief.chief)?.workers.value.get(entry.id)?.activity?.action) || step}</small>
+              {project && project !== folder && <small>{projects.get(project) ?? project}</small>}
+            </button>)}
+        </div>
+      </aside>}
+      <div class="cc-middle">
+        <div class="cc-core" data-state={notice ? "idle" : summary.core}>
+          <i aria-hidden="true" />
+          <strong>Quartermaster</strong>
+          <span role="status">{notice || summary.sentence}</span>
+        </div>
+        {openError && <p role="alert">{openError}</p>}
+        {error && <p role="alert">{error} <button onClick={() => setRetry(n => n + 1)}>Retry</button></p>}
+        {focus && attention.length > 0 && <div class="cc-attention">{attention.map(j =>
+          <button key={j.entry.id} onClick={() => open(j.entry)}>{states[j.state][1]} · {j.title}</button>)}</div>}
+        {known && session?.running ? <Conversation key={session.id} session={session} /> :
+          known && <div class="cc-begin">
+            {current ? <button onClick={() => { setOpenError(""); void openSession(current.id).catch(e => setOpenError(messageOf(e))); }}>Continue conversation</button>
+              : <button onClick={start}>Start conversation</button>}
+            <p>{current?.title || (folder ? projects.get(folder) : "Choose a project to get started")}</p>
+          </div>}
+      </div>
+      {!focus && <aside class="cc-side" aria-label="Project activity">
+        <h3>Live feed</h3>
+        <div class="cc-feed">
+          {!feed.length && !notice && <p>No changes today</p>}
+          {feed.map(row => <button key={row.entry.id + row.event + row.time} onClick={() => open(row.entry)}>
+            <time>{clock.format(row.time)}</time><strong>{row.event}</strong><small>{row.title}</small>
+          </button>)}
+        </div>
+        <h3>Tokens today</h3>
+        <strong class="cc-total">{data ? count(data.tokens) : "—"}</strong>
+        <small>All projects{notice && data ? " · Last known" : ""}{data?.partial ? " · Partial count" : ""}</small>
+        <button class="cc-report-link" onClick={() => setReportOpen(true)}>Agent usage ↗</button>
+        <h3>Models in use</h3>
+        {models.size ? [...models].map(([name, n]) => <div class="cc-model" key={name}>{name}<b>{n}</b></div>) : !notice && <small>None running</small>}
+      </aside>}
+    </div>
+  </section>;
+}

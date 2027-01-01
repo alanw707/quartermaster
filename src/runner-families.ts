@@ -42,11 +42,13 @@ export function prepareFamilies(this: RunnerContext, options: SessionOptions, { 
           workers: this.workers,
           gate: this.sharedGate,
           ...(this.admission.budget ? { budget: this.admission.budget } : {}),
-        }), settings.models.roles, agents?.agents, !!this.bot),
+        }), settings.models.roles, agents?.agents, !!this.bot,
+          () => this.bot?.name === "quartermaster" && this.current
+            ? (id, job) => this.trackGroup(id, job) : undefined),
       ]
     : [];
   // A desktop chief's `delegate` lets a steer through while its workers run: they go on in the background.
-  const steerableDelegate = options.onWorker
+  const steerableDelegate = options.onWorker && this.bot?.name !== "quartermaster"
     ? (tool: AgentTool<any>): AgentTool<any> => ({
         ...tool,
         execute: async (id, args, signal, update) => {

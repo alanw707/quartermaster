@@ -45,6 +45,7 @@ export function NewSessionView() {
   const problem = useSignal<string | undefined>(undefined);
   const form = useLoad(async () => {
     const result = await startForm(problem);
+    if (project?.center) result.bot.value = "quartermaster";
     const folder = project?.folder ?? (project?.choose ? "" : result.defaultFolder.peek());
     if (folder) await result.chooseFolder(folder);
     return result;
@@ -154,7 +155,8 @@ export function NewSessionView() {
             const picked = project?.story ? undefined : pendingPick.peek();
             pendingPick.value = undefined;
             if (text || picked) await sendFirst(started.id, text, picked);
-            if (route.peek().route === source) go({ view: "live", id: started.id });
+            if (project?.center && !text && !picked) await openSession(started.id).catch(() => undefined);
+            if (route.peek().route === source) go(project?.center ? { view: "center", conversation: started.id } : { view: "live", id: started.id });
           } catch (error) {
             problem.value = messageOf(error);
             starting.value = false;

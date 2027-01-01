@@ -99,22 +99,29 @@ const MAX_PLANS = 50;
 
 type HeldPlan = { sessionId: string; toolCallId: string; workerId: string; job: number; plan: AcceptPlan; revision: string; head?: string; made: number };
 
-/** The workers a `delegate` call's result names (`details.workers`); undefined while the call has no result. */
-export function delegateWorkers(events: readonly SessionEvent[], toolCallId: string): DetailsWorker[] | undefined {
-  const result = events.find((event) => !(event.message as any)?.details?.pending && (event.type === "tool_result" || event.type === "desktop_workers") && (event.message as any)?.toolCallId === toolCallId && (event.message as any)?.toolName === "delegate");
-  if (!result) return undefined;
-  const workers = (result.message as any)?.details?.workers;
-  return Array.isArray(workers) ? (workers as DetailsWorker[]) : [];
+/** A lead records one result per job, possibly out of order. */
+function resultGroups(events: readonly SessionEvent[]) {
+  const groups = new Map<string, { workers: DetailsWorker[]; expected: number }>();
+  for (const event of events) {
+    if (event.type !== "tool_result" && event.type !== "desktop_workers") continue;
+    const message = event.message as { toolName?: string; toolCallId?: string; details?: { pending?: boolean; groupSize?: number; workers?: DetailsWorker[] } } | undefined;
+    if (message?.toolName !== "delegate" || !message.toolCallId || message.details?.pending) continue;
+    const group = groups.get(message.toolCallId) ?? { workers: [] as DetailsWorker[], expected: message.details?.groupSize ?? 0 };
+    if (Array.isArray(message.details?.workers)) group.workers.push(...message.details.workers);
+    groups.set(message.toolCallId, group);
+  }
+  for (const group of groups.values()) group.workers.sort((a, b) => a.job - b.job);
+  return groups;
 }
 
-/** The session's `delegate` calls that have a result, in order. */
+export function delegateWorkers(events: readonly SessionEvent[], toolCallId: string): DetailsWorker[] | undefined {
+  return resultGroups(events).get(toolCallId)?.workers;
+}
+
+/** The session's delegate calls that have a result, in order. */
 export function delegateCalls(events: readonly SessionEvent[]): DelegateCall[] {
   const assignments = assignmentBriefs(events);
-  return events
-    .filter((event) => !(event.message as any)?.details?.pending && (event.type === "tool_result" || event.type === "desktop_workers") && (event.message as any)?.toolName === "delegate")
-    .map((event) => {
-      const workers = ((event.message as any)?.details?.workers ?? []) as DetailsWorker[];
-      const toolCallId = String((event.message as any).toolCallId);
+  return Array.from(resultGroups(events), ([toolCallId, { workers }]) => {
       const title = assignments.get(toolCallId)?.find(Boolean)?.replace(/\s+/g, " ");
       return { toolCallId, workers: workers.length, writing: workers.filter(w => w.worktree).length,
         reported: workers.filter(w => stateOf(w) === "reported").length, ...(title ? { title: title.length > 88 ? title.slice(0, 87) + "…" : title } : {}) };
@@ -127,7 +134,8 @@ const text = (bytes: Uint8Array | null) => (bytes === null ? null : Buffer.from(
 
 /** The Combined view of one call: each worker's files, verdict and cost, what the chief did with it, and the conflicts between them. */
 export async function combinedView(events: readonly SessionEvent[], toolCallId: string): Promise<CombinedView> {
-  const listed = delegateWorkers(events, toolCallId);
+  const group = resultGroups(events).get(toolCallId);
+  const listed = group?.workers;
   if (!listed) {
     const at = events.findLastIndex(e => (e.type === "desktop_assignment" && e.toolCallId === toolCallId) ||
       (e.type === "tool_result" && (e.message as { toolCallId?: string })?.toolCallId === toolCallId));
@@ -209,7 +217,7 @@ export async function combinedView(events: readonly SessionEvent[], toolCallId: 
       for (const file of worker.files) if (key(file.path) === key(conflict.path)) file.conflict = true;
     }
   }
-  return { toolCallId, pending: false, workers, conflicts, ...(unstarted.length ? { unstarted } : {}) };
+  return { toolCallId, pending: listed.length < (group?.expected ?? 0), workers, conflicts, ...(unstarted.length ? { unstarted } : {}) };
 }
 
 function cwdOf(events: readonly SessionEvent[]): string {

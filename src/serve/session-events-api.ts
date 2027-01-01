@@ -37,6 +37,7 @@ import type { UpdateState, Updates } from "./update-api.ts";
  */
 
 export type SessionListEvent =
+  | { type: "worker-step"; id: string; action: string }
   | { type: "snapshot"; sessions: ServedListEntry[]; autoCollapseOutput?: boolean }
   | { type: "started"; session: ServedListEntry }
   | ({ type: "status"; id: string } & LiveStatus)
@@ -172,7 +173,32 @@ export function addSessionEventRoutes(router: Router, sessions: LiveSessions, up
         });
         const stopSessions = stop;
         // Workers (milestone ten, ticket 07): one started is listed running; one ended is told as its record now reads.
+        // A chief need not have a tab open. Forward only changes to the
+        // short action, never the streamed text, arguments or output.
+        const observing = new Map<string, () => void>();
+        const actions = new Map<string, string>();
+        function observe(chief: string) {
+          if (observing.has(chief)) return;
+          const live = sessions.get(chief);
+          if (!live) return;
+          const unsubscribe = live.subscribe(event => {
+            if (event.type === "session_ended") {
+              unsubscribe();
+              observing.delete(chief);
+            } else if (event.type === "worker_activity" && sessions.workerRunning(event.workerId)) {
+              const action = event.activity.action.split(" · ", 1)[0]!;
+              if (actions.get(event.workerId) !== action) {
+                actions.set(event.workerId, action);
+                send({ type: "worker-step", id: event.workerId, action });
+              }
+            }
+          });
+          observing.set(chief, unsubscribe);
+        }
+        for (const entry of list.sessions) if (entry.brief && sessions.workerRunning(entry.id)) observe(entry.brief.chief);
         const stopWorkers = sessions.watchWorkers((change) => {
+          if (change.type === "started") observe(change.chief);
+          if (change.type === "ended") actions.delete(change.id);
           let entry: ServedListEntry;
           try {
             entry = withStatus(listEntry(summariseFile(change.record)), sessions);
@@ -198,6 +224,7 @@ export function addSessionEventRoutes(router: Router, sessions: LiveSessions, up
           waiting.clear();
           stopSessions();
           stopWorkers();
+          for (const unsubscribe of observing.values()) unsubscribe();
           stopDeletions();
           stopUpdates();
         };

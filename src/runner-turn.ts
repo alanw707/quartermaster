@@ -183,7 +183,7 @@ export async function run(this: RunnerContext, prompts: { text: string; fields: 
       for (const worker of this.workers.list()) this.workers.cancel(worker.workerId);
       await Promise.all(this.groups);
     }
-    this.workerNotes.length = 0;
+    if (this.bot?.name !== "quartermaster") this.workerNotes.length = 0;
   } finally {
     // Whatever is still queued goes back to the client: after Ctrl+C, or a turn that failed.
     left = this.closeTurn();

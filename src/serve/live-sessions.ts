@@ -460,8 +460,15 @@ export class LiveSession {
     // A `delegate` call's result recorded supersedes its workers' progress (combined-api reads the record from then on).
     this.session.record.watch((event) => {
       if (event.type !== "tool_result" && event.type !== "desktop_workers") return;
-      const message = event.message as { toolName?: string; toolCallId?: string; details?: { pending?: unknown } } | undefined;
-      if (message?.toolName === "delegate" && !message.details?.pending && message.toolCallId) this.workerProgress.delete(message.toolCallId);
+      const message = event.message as { toolName?: string; toolCallId?: string; details?: { pending?: unknown; groupSize?: number; workers?: { job: number }[] } } | undefined;
+      if (message?.toolName === "delegate" && !message.details?.pending && message.toolCallId) {
+        const group = this.workerProgress.get(message.toolCallId);
+        if (message.details?.groupSize && group) {
+          for (const worker of message.details.workers ?? []) group.delete(worker.job);
+          if (group.size) return;
+        }
+        this.workerProgress.delete(message.toolCallId);
+      }
     });
     // A recorded change or check result changes the verdict: the app is told rather than asking after every result.
     this.session.record.watch((event) => {

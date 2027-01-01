@@ -1,0 +1,83 @@
+#view:has(> .cc) { padding: 0; }
+#view:has(> .cc)::after { display: none; }
+#app:has(.cc) > :is(#sidebar,.pane-grip,#drawer), #main:has(.cc) .window-bar { display:none; }
+.cc {
+  --ink:#e4f4ff; --quiet:#a2bdd1; --edge:#1c3951; --cyan:#5ae3f6;
+  --accent:#72defa; --surface:#0b1d32; --text:var(--ink); --muted:var(--quiet); --bg:#040c19;
+  color-scheme:dark; background:var(--bg); color:var(--ink); min-height:100%; height:100%;
+  display:flex; flex-direction:column; font-size:1rem; container: center / inline-size;
+}
+.cc :is(button,select):focus-visible,.cc-thread:focus-visible {outline:2px solid var(--cyan);outline-offset:-2px}
+.cc :is(.cc-top,.cc-begin,.cc-attention) :is(button,select) {min-height:38px; color:var(--ink); background:#0a1b2c; border:1px solid #30516d; padding:6px 14px; border-radius:8px}
+.cc .cc-top {display:flex;align-items:center;gap:10px;padding:14px clamp(12px,2vw,32px);border-bottom:1px solid var(--edge)}
+.cc .cc-top h2 {margin:0 auto 0 0;font-size:1.15rem;letter-spacing:-.02em}
+.cc .cc-top select {max-width:36%; text-overflow:ellipsis}
+.cc .cc-top button[aria-pressed=true],.cc .cc-begin button {background:var(--cyan);color:#041421;font-weight:650}
+.cc .cc-top button:hover,.cc .cc-begin button:hover {border-color:var(--cyan)}
+.cc-layout {display:grid;grid-template-columns:clamp(225px,22%,345px) minmax(0,1fr) clamp(215px,20%,315px);min-height:0;flex:1}
+.cc-layout > * {min-width:0;min-height:0}
+.cc aside {display:flex;flex-direction:column;padding:20px;overflow:auto;background:#071324}
+.cc-agents {border-right:1px solid var(--edge)}
+.cc-side {border-left:1px solid var(--edge)}
+.cc h3 {font-size:1rem;color:var(--ink);margin:0 0 12px;display:flex;justify-content:space-between}
+.cc h3 span,.cc small,.cc time,.cc aside p,.cc-begin p {color:var(--quiet);font-size:.91rem}
+.cc-jobs,.cc-feed {overflow:auto;min-height:0}
+.cc .cc-job,.cc .cc-feed button {text-align:left;display:flex;flex-direction:column;align-items:flex-start;gap:4px;border:0;border-radius:0;border-top:1px solid var(--edge);width:100%;padding:14px 6px;color:var(--ink);background:transparent;white-space:normal;line-height:1.4}
+.cc .cc-job:hover,.cc .cc-feed button:hover {background:#0e243b}
+.cc :is(.cc-job,.cc-feed button) :is(strong,small) {max-width:100%;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.cc [data-state] {--tone:var(--cyan)}
+.cc [data-state=waiting] {--tone:#ffc572}
+.cc [data-state=stuck] {--tone:#ff918f}
+.cc [data-state=done] {--tone:#63e9bf}
+.cc :is([data-state=idle],[data-state=stopped]) {--tone:var(--quiet)}
+.cc-job span {color:var(--tone);font-size:.88rem;font-weight:600}
+.cc-job b {margin-right:4px}
+.cc-middle {display:flex;flex-direction:column;align-items:stretch;overflow:auto;gap:14px;padding:clamp(12px,2vw,32px);background:radial-gradient(ellipse at 50% 10%,#0b2944,transparent 62%)}
+.cc-core {display:grid;justify-items:center;text-align:center;gap:6px;flex:none}
+.cc-core i {display:block;width:clamp(46px,9vh,96px);aspect-ratio:1;border-radius:50%;border:2px solid var(--tone);background:radial-gradient(circle at 50% 120%,#236492,transparent 70%)}
+.cc-core strong {font-size:clamp(1.3rem,2.4vw,2rem);letter-spacing:-.035em}
+.cc-core span {color:var(--tone);font-variant-numeric:tabular-nums}
+.cc-begin {margin:auto;text-align:center;overflow-wrap:anywhere}
+.cc-attention {max-height:25%;overflow:auto;flex:none}
+.cc-thread {flex:1;min-height:120px;overflow:auto;overflow-wrap:anywhere;line-height:1.6}
+.cc-middle > :is(.cc-thread,#composer) {width:100%;max-width:74ch;margin-inline:auto;box-sizing:border-box}
+.cc-user {margin:20px 0 20px auto;max-width:80%;width:fit-content;background:#133552;border-radius:14px 14px 3px 14px;padding:9px 14px;white-space:pre-wrap}
+.cc-side h3:not(:first-child) {border-top:1px solid var(--edge);padding-top:18px;margin-top:22px}
+.cc-side .cc-feed {flex:1;min-height:100px}
+.cc .cc-feed button {display:grid;grid-template-columns:1fr auto;gap:4px;padding-block:10px}
+.cc .cc-feed time {grid-column:2;font-variant-numeric:tabular-nums;font-size:.875rem}
+.cc .cc-feed strong {grid-row:1;grid-column:1;font-size:.91rem}
+.cc .cc-feed small {grid-column:1/-1}
+.cc .cc-report-link {align-self:flex-start;padding:6px 0;color:var(--cyan);background:none;border:0;text-decoration:underline;text-underline-offset:4px}
+.cc-report {max-width:min(62ch,90vw);max-height:80vh;overflow:auto;background:var(--surface);color:var(--ink);padding:20px;border:1px solid #30516d;border-radius:12px}
+.cc-report::backdrop {background:#020713ba}
+.cc-report header {display:flex;align-items:center;justify-content:space-between;gap:12px}
+.cc-report h2 {font-size:1.16rem;margin:0}
+.cc-report details {border-top:1px solid var(--edge);padding:12px 0}
+.cc-report summary {cursor:pointer;color:var(--cyan)}
+.cc-total {font-size:1.6rem;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.cc-model {display:flex;justify-content:space-between;gap:6px;overflow-wrap:anywhere}
+.cc[data-focus=true] .cc-layout {grid-template-columns:1fr}
+@container center (max-width:940px) {
+  .cc-layout {display:flex;flex-direction:column;overflow:auto}
+  .cc-layout .cc-agents {flex:none;padding:10px 14px;border:0}
+  .cc-agents h3 {margin-bottom:4px}
+  .cc-jobs {display:flex;gap:8px;scroll-snap-type:x proximity}
+  .cc .cc-job {flex:0 0 min(78%,260px);scroll-snap-align:start;padding-block:6px}
+  .cc .cc-job :is(strong,small) {-webkit-line-clamp:1}
+  .cc-middle {flex:1 0 max(420px,68vh)}
+  .cc-layout .cc-side {flex:none;border:0}
+  .cc-side .cc-feed {flex:auto;max-height:240px}
+  .cc-core i {width:42px}
+}
+@container center (max-width:580px) {
+  .cc .cc-top {flex-wrap:wrap;gap:6px}
+  .cc .cc-top h2 {width:100%}
+  .cc .cc-top :is(button,select) {padding-inline:8px;font-size:.9rem}
+  .cc .cc-top select {flex:1;min-width:0;max-width:none}
+}
+@media (prefers-reduced-motion:no-preference) {
+  .cc-core i {transition:border-color .3s ease-out}
+  .cc-core[data-state=working] i,.cc-core[data-state=thinking] i {animation:cc-breathe 2.8s ease-in-out infinite alternate}
+  @keyframes cc-breathe {to {transform:scale(.93);opacity:.76}}
+}

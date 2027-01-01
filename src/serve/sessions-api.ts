@@ -1,3 +1,5 @@
+import { indexedSession, recordPaths } from "../session-history.ts";
+import type { Tokens } from "../cost.ts";
 import { selectionRevision } from "./storage-evidence.ts";
 import { qmHome } from "../paths.ts";
 import { chainReport } from "../chain.ts";
@@ -31,6 +33,57 @@ import { recordedWorktree, type SessionWorktree } from "../workspace.ts";
  * The list's changes stream from `GET /api/sessions/events` (session-events-api.ts).
  */
 export function addSessionRoutes(router: Router, live?: LiveSessions): void {
+  router.get("/api/command-center/agents", async () => {
+    const report = await historyRead({ mode: "agent-report" });
+    if (!report) throw new ApiError(503, "Could not read agent usage.");
+    return json(report);
+  });
+
+  // No transcript reads or repository probes. Count each recorded turn once,
+  // including workers whose costs also appear in their chief's tree totals.
+  router.get("/api/command-center", async () => {
+    await prepareLibrary();
+    const since = new Date().setHours(0, 0, 0, 0);
+    let tokens = 0, partial = false;
+    const stopped: string[] = [];
+    const transitions: Record<string, { time: number; event: string }[]> = Object.create(null);
+    const actions: Record<string, string> = Object.create(null);
+    for (const path of recordPaths()) {
+      try {
+        const { index, summary } = indexedSession(path);
+        if (index.unreadableLines) partial = true;
+        const worker = summary.brief && live?.get(summary.brief.chief)?.workers.find(w => w.workerId === summary.id);
+        if (worker?.activity?.action) actions[summary.id] = worker.activity.action;
+        const history: { time: number; event: string }[] = [];
+        let previous = 0, cursor = 0, failed = false;
+        for (const event of index.facts) {
+          if (event.type === "assistant_message") failed = event.failed === true;
+          if (event.type === "worker_report" && event.stopped) stopped.push(summary.id);
+          if (event.type !== "turn_usage" || !(Date.parse(event.time) >= since)) continue;
+          const time = Date.parse(event.time);
+          // A new turn starts at its first request. Retries and tool calls
+          // within that turn do not produce additional feed rows.
+          if (previous) {
+            while (cursor < index.spans.length && (index.spans[cursor]!.header?.seq ?? 0) <= previous) cursor++;
+            const request = index.spans[cursor]?.header;
+            if (request && request.seq < event.seq) history.push({ time: Date.parse(request.time), event: "Working" });
+          }
+          history.push({ time, event: failed ? "Stuck" : "Done" });
+          previous = event.seq;
+          failed = false;
+          const usage = event.tokens as Tokens | undefined;
+          if (!usage) { partial = true; continue; }
+          for (const value of [usage.input, usage.output, usage.cacheRead, usage.cacheWrite]) {
+            if (Number.isFinite(value) && value >= 0) tokens += value;
+            else partial = true;
+          }
+        }
+        if (history.length) transitions[summary.id] = history.slice(-30);
+      } catch { partial = true; }
+    }
+    return json({ tokens, partial, actions, stopped, transitions });
+  });
+
   router.get("/api/sessions", async () => {
     await prepareLibrary();
     const list = sessionList();

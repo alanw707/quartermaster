@@ -28,7 +28,9 @@ const SettingsView = lazy(() => import("./views/settings.tsx").then(m => m.Setti
 const SuggestionsView = lazy(() => import("./views/suggestions.tsx").then(m => m.SuggestionsView));
 const ProvidersView = lazy(() => import("./views/providers.tsx").then(m => m.ProvidersView));
 
-const appPages = {sessions: "Sessions", new: "New session", projects: "Projects", maintenance: "Storage & maintenance", settings: "Settings"} as const;
+const CommandCenter = lazy(() => import("./views/command-center.tsx").then(m => m.CommandCenter));
+
+const appPages = {center: "Command center", sessions: "Sessions", new: "New session", projects: "Projects", maintenance: "Storage & maintenance", settings: "Settings"} as const;
 
 function PageLinks({ pages }: { pages: typeof appPages }) {
   return <>{Object.entries(pages).map(([key, label]) => {
@@ -107,6 +109,7 @@ function SkipLink({ message }: { message: boolean }) {
 
 function View({ route }: { route: Route }) {
   switch (route.view) {
+    case "center": return <CommandCenter />;
     case "projects": return <ProjectsView />;
     case "maintenance": return <MaintenanceView />;
     case "sessions":
@@ -165,6 +168,7 @@ export function App() {
       if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "k" ||
           event.altKey || event.shiftKey || event.isComposing || document.querySelector("dialog[open]")) return;
       event.preventDefault();
+      if (route.peek().route.view === "center") go({ view: "sessions" });
       expanded.value = false;
       if (compact.matches) { drawerOpen.value = false; setNav(true); }
       else setCollapsed(false);

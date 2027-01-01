@@ -17,7 +17,10 @@ import { isBot } from "../bots.ts";
 export function addStartRoutes(router: Router, sessions: LiveSessions): void {
   router.post("/api/sessions", async ({ request }) => {
     const { provider, model, cwd, permissionLevel, workIn, ...rest } = await body(request);
-    const bot = rest.bot;
+    if (rest.mode !== undefined && rest.mode !== "lead") throw new ApiError(400, "Unknown session mode");
+    if (rest.mode === "lead" && rest.bot !== undefined && rest.bot !== "quartermaster")
+      throw new ApiError(400, "A lead uses Quartermaster");
+    const bot = rest.mode === "lead" ? "quartermaster" : rest.bot;
     if (bot !== undefined && !isBot(bot)) throw new ApiError(400, "Unknown bot");
     const fromChat = rest.fromChat;
     if (fromChat !== undefined) {

@@ -1,4 +1,5 @@
-import type { WorkerFacts } from "../../src/workers/list-facts.ts";
+import type { ListEntry } from "./list-entry.ts";
+export type { ListEntry } from "./list-entry.ts";
 import { newestFirst } from "./session-order.ts";
 import { autoCollapseOutput } from "./details.ts";
 import type { SidebarPreferences } from "../../src/serve/sidebar.ts";
@@ -18,38 +19,6 @@ import { update, type UpdateState } from "./update.ts";
 import { endWords } from "./session-words.ts";
 import { visibleSessions, type TrashTarget } from "../../src/workers/trash.ts";
 import type { TreeNode } from "../../src/workers/tree.ts";
-
-/** One session as the core lists it (`ServedListEntry`). `live` is set while this core runs it. */
-export type ListEntry = WorkerFacts & {
-  endedAt?: string;
-  id: string;
-  started?: string;
-  provider?: string;
-  model?: string;
-  cwd?: string;
-  /** The first line of the developer's first message; absent before one is sent. */
-  title?: string;
-  /** The developer's latest message when it differs from the title, and when it was sent. */
-  latest?: string;
-  askedAt?: string;
-  /** When the latest turn was recorded. */
-  workedAt?: string;
-  turns: number;
-  /** Interrupted and held by no process: Continue recovers it (the core's `SessionListEntry.recoverable`). */
-  recoverable?: true;
-  status: "ended" | "interrupted" | "running";
-  statusText: string;
-  endReason?: string;
-  costText: string;
-  from?: string;
-  autoFrom?: string;
-  continued?: number;
-  handoffNotStarted?: boolean;
-  /** A Worker's chief, `delegate` call and job (milestone ten, ticket 07); absent for any other session. */
-  brief?: { chief: string; toolCallId: string; job: number };
-  /** `writing`: its current turn (or its last, until the next starts) changed files (milestone eight, ticket 08). */
-  live?: { status: "running" | "waiting"; busy: boolean; background?: number; waitingFor?: { kind: "permission" } | { kind: "budget" } | { kind: "dialog"; by: string } | { kind: "gate"; workflow: string; stage: string }; writing?: true };
-};
 
 /** A folder's git facts as the core reads them (`FolderGit`): its branch (null when detached), and the main checkout when it is a worktree. */
 export type FolderGit = { branch: string | null; worktreeOf?: string; repo?: string };
@@ -72,6 +41,8 @@ export function gitWords(facts: FolderGit | null | undefined): { branch?: string
 
 /** Every session, newest first. */
 export const listed = signal<ListEntry[]>([]);
+// Keep high-frequency worker hints independent of the sidebar and indexed totals.
+export const workerSteps = signal<ReadonlyMap<string, string>>(new Map());
 const byId = computed(() => new Map(listed.value.map(e => [e.id, e])));
 
 /** Keep manual forks separate. Collapse only confirmed automatic continuations. */
@@ -102,6 +73,7 @@ export const lastActive = (e: ListEntry) => [e.endedAt, e.workedAt, e.askedAt, e
 
 /** Whether the list's stream is connected: until its snapshot arrives, the list is not known. */
 export const listKnown = signal(false);
+export const listDisconnected = signal(false);
 
 /**
  * How many changes each session has had since the page opened. Views that
@@ -142,9 +114,14 @@ function put(entry: ListEntry): void {
 export function applyListEvent(event: any): void {
   batch(() => {
     switch (event.type) {
+      case "worker-step":
+        workerSteps.value = new Map(workerSteps.peek()).set(event.id, event.action);
+        return;
       case "snapshot":
+        workerSteps.value = new Map();
         autoCollapseOutput.value = event.autoCollapseOutput === true;
         listed.value = [...event.sessions].sort(newestFirst);
+        listDisconnected.value = false;
         listKnown.value = true;
         // Anything may have changed while the stream was away.
         for (const entry of event.sessions) bump(entry.id);
@@ -152,6 +129,11 @@ export function applyListEvent(event: any): void {
       case "started":
       case "changed":
       case "ended":
+        if (event.session.status !== "running" && workerSteps.peek().has(event.session.id)) {
+          const next = new Map(workerSteps.peek());
+          next.delete(event.session.id);
+          workerSteps.value = next;
+        }
         return put(event.session);
       case "deleted":
         return dropSession(event.id);
@@ -251,6 +233,7 @@ export function followSessionList(): void {
     .catch(() => {})
     .finally(() => {
       if (stop.signal.aborted) return;
+      listDisconnected.value = true;
       listKnown.value = false;
       retry = setTimeout(followSessionList, 2000);
     });

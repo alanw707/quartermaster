@@ -2,6 +2,7 @@ import type { PromptProvenance } from "./prompt-provenance.ts";
 import { contextPolicy } from "./context/planner.ts";
 import { UsageMeter } from "./cost.ts";
 import { toolDefinitions } from "./tools/index.ts";
+import { pendingReports } from "./runner-steering.ts";
 import { SessionRecord } from "./record.ts";
 import { markRunning } from "./running-mark.ts";
 import { recordedSettings } from "./session-facts.ts";
@@ -36,6 +37,7 @@ export function startRecord(this: RunnerContext, options: SessionOptions, record
     this.ledger.follow(this.record);
     this.messages.push(...recorded.messages);
     this.context.resume(earlier);
+    if (this.bot?.name === "quartermaster") this.workerNotes.push(...pendingReports(earlier, this.toolOutputCap));
     this.meter.carryOn(recorded.turns);
     this.promptChangedAfterTurn = earlier.findLastIndex(e => e.type === "skills_refreshed") > earlier.findLastIndex(e => e.type === "turn_usage");
     const completed = logicalTurns();

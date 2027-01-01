@@ -44,7 +44,9 @@ export function delegateParameters(roles: Record<string, string>, agents: readon
 }
 
 /** The `delegate` tool for the chief `chief()` describes. */
-export function delegateTool(chief: () => Chief, roles: Record<string, string>, agents: readonly AgentProfile[] = [], requireAgent = false): UndescribedTool<ReturnType<typeof delegateParameters>> {
+export function delegateTool(chief: () => Chief, roles: Record<string, string>, agents: readonly AgentProfile[] = [], requireAgent = false,
+  dispatch?: () => ((id: string, job: Promise<ReturnType<typeof jobResult>>) => void) | undefined,
+): UndescribedTool<ReturnType<typeof delegateParameters>> {
   let reserved = 0;
   return {
     name: DELEGATE,
@@ -69,8 +71,8 @@ export function delegateTool(chief: () => Chief, roles: Record<string, string>, 
       }
       reserved += jobs.length;
       const gate = host.gate ?? promptGate();
-      const reports = await Promise.all(
-        ready.map(async (job, i): Promise<JobReport> => {
+      const submit = dispatch?.();
+      const running = ready.map(async (job, i): Promise<JobReport> => {
           const spec = specs[i]!;
           const agent = profiles[i];
           try {
@@ -84,12 +86,24 @@ export function delegateTool(chief: () => Chief, roles: Record<string, string>, 
           } catch (error) {
             return { job: i + 1, provider: spec.provider, model: spec.model, access: job.access, problem: "Worker failed: " + String(error) };
           }
-        }),
-      );
+        });
+      if (submit) {
+        for (const job of running) submit(toolCallId, job.then(report => jobResult([report], running.length)));
+        // Pi ends this tool batch without a speculative model request. The
+        // follow-up hook waits for either a user steer or the first report.
+        return { content: [{ type: "text", text: "Jobs started. Reports arrive automatically." }], details: { pending: true }, terminate: true };
+      }
+      return jobResult(await Promise.all(running));
+    },
+  };
+}
+
+function jobResult(reports: JobReport[], groupSize?: number) {
       return {
-        content: [{ type: "text", text: combineReports(reports) }],
+        content: [{ type: "text" as const, text: combineReports(reports, groupSize) }],
         // What the Combined view (ticket 06) needs to accept or discard a worker's work later: its worktree and start.
         details: {
+          ...(groupSize ? { groupSize } : {}),
           workers: reports.map(({ job, sessionId, provider, model, problem, access, worktree, stopped, cancelled }) => ({
             job,
             ...(sessionId ? { sessionId } : {}),
@@ -104,8 +118,6 @@ export function delegateTool(chief: () => Chief, roles: Record<string, string>, 
           })),
         },
       };
-    },
-  };
 }
 
 export async function prepareJobs(host: Pick<Chief, "model" | "settings" | "agents" | "skillNames" | "promptChars">, jobs: ReturnType<typeof readJobs>, requireAgent: boolean, chiefId?: string) {
