@@ -256,7 +256,13 @@ test("Command center shortcuts preserve the review gates and return from every s
   git("init", "-q", "-b", "main");
   git("config", "user.email", "test@example.com");
   git("config", "user.name", "Test");
-  git("commit", "--allow-empty", "-qm", "base");
+  mkdirSync(join(box.work, ".quartermaster"), { recursive: true });
+  writeFileSync(join(box.work, ".quartermaster", "config.json"), JSON.stringify({
+    checks: [{ name: "note-policy", command: "bun check-note.js" }],
+  }));
+  writeFileSync(join(box.work, "check-note.js"), "if (require('fs').existsSync('note.txt')) process.exit(1);\n");
+  git("add", ".");
+  git("commit", "-qm", "base");
   fake.script(
     { chunks: [], toolUse: { id: "one", name: "delegate", input: { jobs: [
       { agent: "editor", title: "Write a note", brief: "Write the note", access: "write" },
@@ -289,5 +295,16 @@ test("Command center shortcuts preserve the review gates and return from every s
   expect(existsSync(join(box.work, "note.txt"))).toBe(false);
   await job.locator(".accept-preview").getByText("Cancel", { exact: true }).click();
   expect(existsSync(join(box.work, "note.txt"))).toBe(false);
+  if (await job.isVisible()) await page.keyboard.press("Escape");
+  await review.getByText("Accept…").click();
+  await job.getByRole("button", { name: "Accept 1 file", exact: true }).click();
+  const result = page.locator(".cc-thread").getByText(/note-policy failed/);
+  await result.waitFor();
+  expect(await result.textContent()).not.toContain("are running");
+  const lead = box.records().find(events => events[0]?.sessionId === id)!;
+  const accepted = lead.findIndex(e => e.type === "worker_accepted");
+  expect(accepted).toBeGreaterThan(-1);
+  expect(lead.slice(accepted + 1).find(e => e.type === "check_run")).toMatchObject({ name: "note-policy", exitCode: 1 });
+  expect(readFileSync(join(box.work, "note.txt"), "utf8")).toBe("note\n");
   expect(fake.requests).toHaveLength(4);
 }, 60000);

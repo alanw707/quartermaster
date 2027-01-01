@@ -11,7 +11,7 @@ import { useCenterVoice } from "../state/center-voice.ts";
 import { Composer } from "../components/composer.tsx";
 import { EarlierMessages } from "../components/history.tsx";
 import { Markdown } from "../components/markdown.tsx";
-import { centerEntries, commandCenter, statusQuestion, states, type Overview } from "../state/command-center.ts";
+import { centerEntries, commandCenter, statusQuestion, states, type CenterEntry, type Overview } from "../state/command-center.ts";
 import { listed, workerSteps, conversationList, listKnown, listDisconnected, openListed, type ListEntry } from "../state/session-list.ts";
 import { folderLabels } from "../state/session-words.ts";
 import { openSession, openSessions, type LiveSession } from "../state/sessions.ts";
@@ -250,9 +250,9 @@ export function CommandCenter() {
   const core = notice ? "idle" : voice.speech && !thinking ? "listening" : summary.core;
   const [detail, setDetail] = useState<{ id?: string; fromAll?: boolean; intent?: "accept" | "discard" } | undefined>(() =>
     currentRoute.view === "center" && currentRoute.job ? { id: currentRoute.job } : undefined);
-  const open = (entry: ListEntry, intent?: "accept" | "discard") => {
+  const open = (entry: CenterEntry, intent?: "accept" | "discard") => {
     if (!entry.brief && entry.live?.status === "waiting" && entry.cwd) {
-      const owner = records.find(e => (e.id === entry.id || e.id === entry.autoFrom) && e.live?.status === "waiting");
+      const owner = records.find(e => e.id === (entry.decisionOwner ?? entry.id) && e.live?.status === "waiting");
       if (owner) {
         setDetail(undefined);
         setProject(entry.cwd);
