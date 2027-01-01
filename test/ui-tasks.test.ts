@@ -91,6 +91,11 @@ test("the current plan expands above the composer and each completed snapshot re
   expect(await plan.locator(".task:visible").count()).toBe(0);
   await plan.locator("summary").press("Enter");
   expect(await plan.locator(".task:visible").allTextContents()).toEqual(["done Find the widget", "in progress Rename it", "pending Run the tests"]);
+  const motion = () => plan.locator(".task-status").evaluateAll(dots => dots.map(dot => dot.ownerDocument.defaultView!.getComputedStyle(dot).animationName));
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  expect(await motion()).toEqual(["none", "qm-pulse", "none"]);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  expect(await motion()).toEqual(["none", "none", "none"]);
   expect(await page.locator(".prompt").count()).toBe(0);
   expect(await plan.evaluate(el => el.getBoundingClientRect().bottom <= el.ownerDocument.querySelector("#composer")!.getBoundingClientRect().top)).toBe(true);
 

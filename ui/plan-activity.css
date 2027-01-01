@@ -52,6 +52,9 @@
 .pinned-plan .pending .task-status::before { content: none; }
 .pinned-plan .done .task-status { color: var(--muted); }
 .pinned-plan .task-status { flex-basis: .5rem; text-align: center; }
+@media (prefers-reduced-motion: no-preference) {
+  .pinned-plan[open] .in_progress .task-status { animation: qm-pulse 1.6s ease-in-out infinite; }
+}
 .activity-lane > .activity-card {
   display: grid;
   grid-template-columns: minmax(0,1fr) auto;
