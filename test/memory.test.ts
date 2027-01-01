@@ -32,7 +32,7 @@ let env: Record<string, string>;
 beforeEach(async () => {
   fake = startFakeProvider();
   box = sandbox();
-  env = { QM_ANTHROPIC_BASE_URL: fake.url };
+  env = { QM_ANTHROPIC_BASE_URL: fake.url, TZ: Intl.DateTimeFormat().resolvedOptions().timeZone };
   await box.run(["login", "anthropic"], KEY + "\n");
 });
 
@@ -65,9 +65,7 @@ const ref = (layer: "user" | "project", id: string) => {
   return { id, path, hash: sha256(readFileSync(path)), ...(marks.length > 0 ? { marks } : {}) };
 };
 /**
- * The marks a fixture memory is listed and recalled with (milestone thirteen): the fixtures are
- * unapproved, and those created over 30 days before today may be stale, so they are worked out as
- * the session works them out, today.
+ * Share the test runner's time zone with qm: the 30-day cutoff uses local dates.
  */
 function marksFor(layer: "user" | "project", id: string): string[] {
   const read = readMemoryFile(join(layer === "user" ? userDir() : projectDir(), `${id}.md`), layer);

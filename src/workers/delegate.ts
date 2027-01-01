@@ -21,16 +21,17 @@ export const WORKER_PLACEHOLDERS = ["brief", "access"] as const;
 /** Parameter descriptions stay in code (ADR-0012); the tool's own description is `prompts/tools/delegate.md`. */
 export function delegateParameters(roles: Record<string, string>, agents: readonly AgentProfile[] = [], requireAgent = false) {
   const choices = agentChoices(agents).text;
-  const skills = Type.Optional(Type.Array(Type.String(), { description: "Share listed skills." }));
+  const skills = Type.Optional(Type.Array(Type.String()));
+  const review = Type.Optional(Type.String({ description: "Review writer's ID (read-only)." }));
   const names = Object.keys(roles);
   const model = names.length ? 'Role (' + names.join(', ') + ') or provider/model; default yours.' : 'provider/model; default yours.';
   return Type.Object({
     jobs: Type.Array(
       Type.Object({
-        brief: Type.String({ description: "Self-contained brief." }),
+        brief: Type.String(choices ? {} : { description: "Self-contained brief." }),
         // Typed as always optional; left out of the schema when there is nobody to name.
         ...((choices ? { agent: Type.Optional(Type.String({ description: requireAgent ? `Required for bot sessions. ${choices}` : choices })) } : {}) as { agent: ReturnType<typeof Type.Optional<ReturnType<typeof Type.String>>> }),
-        ...((choices ? { skills, review: Type.Optional(Type.String({ description: "Finished writing worker ID to review, read-only." })) } : {}) as { skills: typeof skills; review: ReturnType<typeof Type.Optional<ReturnType<typeof Type.String>>> }),
+        ...((choices ? { skills, review } : {}) as { skills: typeof skills; review: typeof review }),
         model: Type.Optional(Type.String({ description: model })),
         access: Type.Optional(Type.Union([Type.Literal("read"), Type.Literal("write")], { description: choices ? "Default the agent's, else read." : "Default read." })),
         files: Type.Optional(Type.Array(Type.String(), { description: "Writes: this repo only." })),
