@@ -1,5 +1,7 @@
 # 21: Spoken replies
 
+GitHub: #296
+
 **Release:** 0.6.0, [the command center](../command-center.md)
 
 **What to build:** turn on a voice and hear what matters without looking.

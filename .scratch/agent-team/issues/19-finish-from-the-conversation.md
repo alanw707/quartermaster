@@ -1,5 +1,7 @@
 # 19: Accept, correct or stop from the conversation
 
+GitHub: #294
+
 **Release:** 0.6.0, [the command center](../command-center.md)
 
 **What to build:** finish a job without leaving the conversation.

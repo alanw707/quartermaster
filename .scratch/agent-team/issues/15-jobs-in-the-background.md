@@ -1,5 +1,7 @@
 # 15: A lead whose jobs run in the background
 
+GitHub: #290
+
 **Release:** 0.6.0, [the command center](../command-center.md)
 
 **What to build:** you can keep talking while jobs run, and hear about each one as it ends.

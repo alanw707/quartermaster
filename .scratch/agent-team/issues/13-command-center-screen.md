@@ -1,5 +1,7 @@
 # 13: The command center, over what already runs
 
+GitHub: #288
+
 **Release:** 0.6.0, [the command center](../command-center.md)
 
 **What to build:** a screen that shows every running, waiting, stuck and finished job from the records and events that exist today, and lets you talk in one conversation.

@@ -1,5 +1,7 @@
 # 18: Open a job, then every step
 
+GitHub: #293
+
 **Release:** 0.6.0, [the command center](../command-center.md)
 
 **What to build:** two clicks from a job's name to every command it ran.

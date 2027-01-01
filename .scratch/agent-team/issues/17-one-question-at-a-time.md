@@ -1,5 +1,7 @@
 # 17: One question at a time
 
+GitHub: #292
+
 **Release:** 0.6.0, [the command center](../command-center.md)
 
 **What to build:** everything that waits for you comes through the conversation, in order, and nothing else interrupts.

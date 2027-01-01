@@ -1,5 +1,7 @@
 # 14: The core
 
+GitHub: #289
+
 **Release:** 0.6.0, [the command center](../command-center.md)
 
 **What to build:** the globe from the prototype, showing the real state and light enough for any computer.

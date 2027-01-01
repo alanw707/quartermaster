@@ -1,5 +1,7 @@
 # 20: Proof and docs for 0.6.0
 
+GitHub: #295
+
 **Release:** 0.6.0, [the command center](../command-center.md)
 
 **What to build:** evidence that the command center works, is cheap enough and is worth being the start screen.
