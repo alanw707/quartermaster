@@ -158,7 +158,7 @@ test("the plan and command share a compact surface, with recent output one click
       command: "while (-not (Test-Path 'finish.txt')) { 'progress'; Start-Sleep -Milliseconds 500 }", timeout: 1,
     } } },
     { chunks: [], toolUse: { id: "poll", name: "job", input: { id: 1, wait: 120 } } },
-    { chunks: ["Finished."] },
+    { chunks: ["Finished."], holdLast: true },
   );
   await openLive("yolo");
   await composer().fill("run checks");
@@ -198,5 +198,19 @@ test("the plan and command share a compact surface, with recent output one click
   await page.keyboard.press("Escape");
   await Bun.write(`${box.work}/finish.txt`, "done");
   await activity.waitFor({ state: "detached" });
+  const processing = page.getByText("Processing results…", { exact: true });
+  await processing.waitFor();
+  for (const width of [320, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const colorScheme of ["dark", "light"] as const) {
+      await page.emulateMedia({ colorScheme });
+      expect(await processing.evaluate(el => {
+        const view = el.ownerDocument.defaultView!;
+        return el.parentElement!.offsetHeight / parseFloat(view.getComputedStyle(el.ownerDocument.documentElement).fontSize);
+      })).toBeLessThanOrEqual(2.1);
+      if (process.env.QM_REVIEW_SHOT) await page.locator(".live-foot").screenshot({ path: `${process.env.QM_REVIEW_SHOT}/footer-${width}-${colorScheme}.png` });
+    }
+  }
   expect(await composer().inputValue()).toBe("keep my draft");
+  fake.release();
 }, 45_000);

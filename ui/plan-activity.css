@@ -27,6 +27,16 @@
   border-block-start-color: var(--line);
 }
 .pinned-plan + .activity-lane > .activity-card { width: 100%; border: none; border-radius: 0; }
+.live-foot .activity-lane:has(> .team-status:not(.notice)) {
+  block-size: auto;
+  min-block-size: 2rem;
+  margin-block-end: 0;
+}
+.activity-lane > .team-status:not(.notice) {
+  place-self: center start;
+  padding-inline: var(--s-3);
+  color: var(--muted);
+}
 .team-strip, .activity-actions button {
   border: 0;
   background: transparent;
