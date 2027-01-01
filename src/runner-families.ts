@@ -17,6 +17,7 @@ export function prepareFamilies(this: RunnerContext, options: SessionOptions, { 
   // `delegate` (milestone ten): a chief's resident tool, last in the tool set but for `stage_done`. Never a worker's: one level.
   this.workerProfiles = agents?.agents ?? [];
   this.workerPromptChars = () => this.systemPrompt.length + JSON.stringify(toolDefinitions(this.tools)).length;
+  if (options.liveLead) this.reservations = options.liveLead.reservations;
   const delegate = on.delegate && (!this.bot || agents?.agents.length || recorded)
     ? [
         delegateTool(() => ({
@@ -49,11 +50,11 @@ export function prepareFamilies(this: RunnerContext, options: SessionOptions, { 
             if (this.leadJobs + count > 4) throw Error("Ask the user before starting more than four jobs from one message.");
             this.leadJobs += count;
           },
-          gate: this.sharedGate,
+          gate: this.options.promptGate ?? this.sharedGate,
           ...(this.admission.budget ? { budget: this.admission.budget } : {}),
         }), settings.models.roles, agents?.agents, !!this.bot,
           () => this.bot?.name === "quartermaster" && this.current
-            ? (id, job) => this.trackGroup(id, job) : undefined),
+            ? (id, job) => this.trackGroup(id, job) : undefined, this.reservations),
       ]
     : [];
   // A desktop chief's `delegate` lets a steer through while its workers run: they go on in the background.

@@ -143,7 +143,22 @@ export async function run(this: RunnerContext, prompts: { text: string; fields: 
       getSteeringMessages: async () => (controller.signal.aborted ? [] : this.takeSteering()),
       getFollowUpMessages: () => this.nextMessages(controller.signal),
     });
-    newMessages = await this.responses.within(() => runAgentLoop(messages, context, loopConfig(), emit, controller.signal, stream));
+    const relay = this.options.liveLead;
+    if (relay) {
+      this.leadJobs = relay.reserved;
+      this.inheritedJobs = relay.jobs.length;
+      this.workerNotes.push(...relay.take());
+      controller.signal.addEventListener("abort", relay.stop, { once: true });
+      for (const job of relay.jobs) {
+        const mirror = job.then(() => { this.workerNotes.push(...relay.take()); }).finally(() => {
+          this.groups.delete(mirror);
+          if (!--this.inheritedJobs) controller.signal.removeEventListener("abort", relay.stop);
+        });
+        this.groups.add(mirror);
+      }
+      messages.push(...await this.nextMessages(controller.signal));
+    }
+    if (!controller.signal.aborted) newMessages = await this.responses.within(() => runAgentLoop(messages, context, loopConfig(), emit, controller.signal, stream));
     // A rate limit or overload that outlasted the retries goes on with a listed fallback (ADR-0026), recorded as
     // `model_changed { reason: { kind: "fallback" } }` before the next request. The failed reply stays in the record;
     // Pi never sends a failed reply (transform-messages), so the loop goes on from the message before it.
@@ -180,12 +195,14 @@ export async function run(this: RunnerContext, prompts: { text: string; fields: 
     }
     // A stopped or failed chief cannot leave a worker writing into an ended session.
     if (this.groups.size) {
+      if (this.inheritedJobs) this.options.liveLead?.stop();
       for (const worker of this.workers.list()) this.workers.cancel(worker.workerId);
       await Promise.all(this.groups);
     }
     if (this.bot?.name !== "quartermaster") this.workerNotes.length = 0;
   } finally {
     // Whatever is still queued goes back to the client: after Ctrl+C, or a turn that failed.
+    delete this.options.liveLead;
     left = this.closeTurn();
   }
   const { ok, changedFiles } = this.recorder;

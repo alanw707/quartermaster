@@ -3,6 +3,59 @@ import { chromium } from "playwright-core";
 import { startFakeProvider } from "./fake-provider.ts";
 import { sandbox, serve, type Served } from "./harness.ts";
 
+test("Command center keeps the draft and earlier conversation during a live handoff", async () => {
+  const browser = await chromium.launch({ channel: "msedge" });
+  const box = sandbox(), fake = startFakeProvider(60);
+  let core: Served | undefined;
+  try {
+    await box.run(["login", "anthropic"], "sk-ant-test-0000-not-a-real-key\n");
+    for (const args of [["init", "-q", "-b", "main"], ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "base"]])
+      expect(Bun.spawnSync(["git", "-C", box.work, ...args]).exitCode).toBe(0);
+    fake.script(
+      { chunks: [], toolUse: { id: "pass", name: "delegate", input: { jobs: [{ agent: "editor", access: "write", brief: "Check status" }] } } },
+      { chunks: ["Checking"], holdLast: true, toolUse: { id: "write", name: "write", input: { path: "status.txt", content: "done" } } },
+      { chunks: ["I can respond now."] },
+      { chunks: ["Finished checking."] },
+      { chunks: ["Status received."] },
+    );
+    core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
+    const page = await browser.newPage();
+    page.setDefaultTimeout(9000);
+    await page.goto(core.open);
+    await page.getByRole("button", { name: "App menu" }).click();
+    await page.getByRole("link", { name: "Command center" }).press("Enter");
+    await core.api("/api/sessions", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ provider: "anthropic", model: "claude-sonnet-4-5", permissionLevel: "ask", cwd: box.work, mode: "lead" }) });
+    await page.getByRole("button", { name: "Continue conversation" }).click();
+    const field = page.locator(".cc #field-message");
+    await field.fill("Look up status");
+    await field.press("Enter");
+    const transfer = page.getByRole("button", { name: "Hand off now" });
+    await transfer.waitFor();
+    await field.fill("Can you respond now?");
+    await transfer.click();
+    await page.locator(".cc-thread .conversation-history").getByText("Look up status").waitFor();
+    expect(await field.inputValue()).toBe("Can you respond now?");
+    expect(fake.requests).toHaveLength(2);
+    await field.press("Enter");
+    await page.locator(".cc-thread").getByText("I can respond now.").waitFor();
+    await field.fill("Keep this draft");
+    fake.release();
+    const prompt = page.locator(".cc .item.prompt");
+    await prompt.getByRole("button", { name: "Deny" }).click();
+    await prompt.waitFor({ state: "detached" });
+    expect(await field.inputValue()).toBe("Keep this draft");
+    await page.locator(".cc-thread").getByText("Status received.").waitFor();
+    expect(fake.requests).toHaveLength(5);
+  } finally {
+    fake.release();
+    await browser.close();
+    await core?.stop();
+    await fake.stop();
+    box.cleanup();
+  }
+}, 30000);
+
 test("Command center follows real sessions, preserves drafts and Focus, and watches without inference", async () => {
   const browser = await chromium.launch({ channel: "msedge" });
   const box = sandbox();

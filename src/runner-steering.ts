@@ -65,7 +65,9 @@ export function takeSteering(this: RunnerContext) {
 
 export async function nextMessages(this: RunnerContext, signal: AbortSignal) {
   while (!signal.aborted && this.groups.size && (this.holdForHandoff || !this.workerNotes.length) && !this.queue.items.some(m => m.kind === "steer")) {
-    await this.waitOrSteer(Promise.race(this.groups));
+    this.awaitingReports = true;
+    try { await this.waitOrSteer(Promise.race(this.groups)); }
+    finally { this.awaitingReports = false; }
   }
   if (signal.aborted) return [];
   if (this.bot?.name === "quartermaster" && this.workerNotes.length && this.groups.size &&

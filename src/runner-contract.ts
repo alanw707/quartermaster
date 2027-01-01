@@ -89,6 +89,7 @@ export interface Session {
   };
   readonly permissionLevel: PermissionLevel;
   readonly access: Access | undefined;
+  transferLead(): import("./session-options.ts").LeadTransfer | undefined;
   holdLeadReports(): boolean;
   heldLeadReports(): readonly string[] | undefined;
   steerNow(): void;

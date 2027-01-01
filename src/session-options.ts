@@ -106,13 +106,27 @@ export type SessionOptions = {
    * Without it a session with any budget set starts its own, and asks the developer itself.
    */
   budget?: TreeBudget;
+  /** In-process lead transfer only. Never populated from request JSON. */
+  liveLead?: LeadTransfer;
 };
 
 /** A session's `started_from`: a Handoff it starts from (ADR-0002), or a brief a chief gave it (a Worker; ADR-0023). */
 export type StartedFrom = HandoffStart | BriefStart;
 
+/** Temporary link between two leads while the original workers finish. */
+export type LeadTransfer = {
+  active: () => boolean;
+  jobs: Promise<void>[];
+  take: () => string[];
+  stop: () => void;
+  release: (committed: boolean) => void;
+  gate: NonNullable<SessionOptions["promptGate"]>;
+  budget?: TreeBudget;
+  reserved: number;
+  reservations: { count: number };
+};
+
 /** The Handoff a session starts from, and the auto-continue count it carries (ticket 06). */
-/** `workflow`: the workflow state the Handoff carries (milestone thirteen, ticket 05), recorded in `started_from`. */
 export type HandoffStart = { kind?: undefined; sessionId: string; text: string; autoContinueCount?: number; workflow?: CarriedWorkflow; desktopRun?: Progress };
 
 /**

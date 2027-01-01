@@ -107,7 +107,7 @@ function continuable(path: string, isRunning?: (sessionId: string) => boolean, r
   if (holder !== undefined) {
     throw new CannotContinue("running", `session ${id} has not ended: it is running, here or in another qm (process ${holder}), so it cannot be continued`);
   }
-  if (end?.reason === "handoff") {
+  if (end?.reason === "handoff" || events.some(e => e.type === "handoff" && e.liveSuccessor)) {
     // For the message only: who goes on from here, as this process knows it.
     const started = startedFromHandoffOf(id, true) ?? null;
     throw new CannotContinue(

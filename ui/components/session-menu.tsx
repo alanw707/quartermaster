@@ -35,6 +35,8 @@ export function SessionMenu({ session }: { session: LiveSession }) {
       }}>
         {session.running && (
           <div class="session-actions">
+            {transfer && <button type="button" title="Continue in fresh context while jobs keep running"
+              onClick={() => { close(); void session.handOff(true); }}>Hand off now</button>}
             {session.start?.chatOnly ? <button type="button" onClick={() => go({ view: "new", fromChat: s.id })}>Start project work</button> : <button
               type="button"
               disabled={session.busy.value && !transfer}

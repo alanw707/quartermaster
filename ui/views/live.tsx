@@ -3,6 +3,7 @@
  * (held by the open session in state/sessions.ts), with the composer to send
  * a message, interrupt the running turn, hand off or end the session.
  */
+import { InheritedDecision } from "../components/worker-decision.tsx";
 import { EarlierMessages } from "../components/history.tsx";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { useComputed, useSignal, type Signal } from "@preact/signals";
@@ -86,6 +87,7 @@ export function Live({ session }: { session: LiveSession }) {
         )}
         {session.running && <PinnedPlan session={session} />}
         <div class="activity-lane" role="region" aria-label="Live activity"><ActivityCard key={session.id} session={session} /></div>
+        {session.running && session.session.autoFrom && <InheritedDecision session={session} />}
         {session.running && <Composer session={session} />}
         {!session.running && !continuedIn && <ContinueOffer id={session.id} endReason={session.endReason} />}
         {/* A session started in a worktree: its removal, or what is left in it (ticket 07). */}

@@ -81,6 +81,18 @@ test("a hard budget refuses to count past a damaged line, and is blocked by an u
   rmSync(other);
 });
 
+test("a live handoff preserves both leads and their workers in the same tree after restart", () => {
+  const original = "20261203-000000-chief1", next = "20261203-000001-chief2";
+  const write = (id: string, body: string) => writeFileSync(join(sessions, id + ".jsonl"), body + request(1));
+  write(original, start(original));
+  write(next, line({ type: "session_start", sessionId: next }) + line({ type: "started_from", sessionId: original, liveLead: true }));
+  write("20261203-000002-work01", start("20261203-000002-work01", original));
+  write("20261203-000003-work02", start("20261203-000003-work02", next));
+  write("20261203-000004-apart0", line({ type: "session_start", sessionId: "20261203-000004-apart0" }) +
+    line({ type: "started_from", sessionId: next }));
+  for (const id of [original, next]) expect(spent(TreeBudget.for(id, tree)!, id)).toBe(4);
+});
+
 test("a tree's ended workers are found by their link to their chief and counted, workers of workers too; other records are not", () => {
   const chief = "20261202-000000-chief0";
   writeFileSync(join(sessions, `${chief}.jsonl`), start(chief) + request(1));

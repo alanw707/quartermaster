@@ -43,6 +43,26 @@ export type Session = PublicSession;
 class SessionEngine extends RunnerFields implements RunnerContext {
   // Keep the existing permission gate and cancellation owner until writes
   // settle. Only the successor should spend tokens interpreting the results.
+  transferLead() {
+    // Reserve the idle boundary through the asynchronous connection and
+    // successor claim. A failed start releases the original lead unchanged.
+    if (this.current?.signal.aborted || !this.awaitingReports || this.queue.items.length || this.inheritedJobs ||
+        this.admission.gates.size || !this.holdLeadReports()) return;
+    const jobs = [...this.groups];
+    const lock = Promise.withResolvers<void>();
+    this.groups.add(lock.promise);
+    return {
+      active: () => !!this.current && !this.current.signal.aborted && this.groups.has(lock.promise),
+      jobs, reserved: this.leadJobs, reservations: this.reservations, gate: this.options.promptGate ?? this.sharedGate, budget: this.admission.budget,
+      take: () => this.workerNotes.splice(0),
+      stop: () => { for (const worker of this.workers.list()) this.workers.cancel(worker.workerId); },
+      release: (committed: boolean) => {
+        if (!committed) this.holdForHandoff = false;
+        this.groups.delete(lock.promise);
+        lock.resolve();
+      },
+    };
+  }
   holdLeadReports() {
     if (this.bot?.name !== "quartermaster" || !this.current || !this.groups.size || this.holdForHandoff) return false;
     this.holdForHandoff = true;

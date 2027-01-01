@@ -110,14 +110,14 @@ test("a lead sleeps without inference, can answer a steer, and receives each ind
   } finally { await fake.stop(); box.cleanup(); }
 }, 30000);
 
-test("after a crash between worker and lead appends the saved report is delivered exactly once", async () => {
+for (const transfer of [false, true]) test("after a crash before " + (transfer ? "successor" : "lead") + " delivery the saved report is delivered exactly once", async () => {
   const box = sandbox();
   const fake = startFakeProvider();
   try {
     await box.run(["login", "anthropic"], "sk-ant-test-0000-not-a-real-key\n");
     fake.script(
       { chunks: [], toolUse: { id: "scan", name: "delegate", input: { jobs: [{ agent: "explorer", brief: "Look up" }] } } },
-      { chunks: ["Signal orange"] }, { chunks: ["Not yet saved"] }, { chunks: ["Recovered"] }, { chunks: ["Continuing"] },
+      { chunks: ["Signal orange"], holdLast: transfer }, { chunks: ["Not yet saved"] }, { chunks: ["Recovered"] }, { chunks: ["Continuing"] },
     );
     const env = { QM_ANTHROPIC_BASE_URL: fake.url };
     let core = await serve(box, env);
@@ -127,14 +127,27 @@ test("after a crash between worker and lead appends the saved report is delivere
       const response = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "ask", mode: "lead" });
       id = (await response.json() as { id: string }).id;
       await post(`/api/sessions/${id}/messages`, { text: "Delegate" });
+      if (transfer) {
+        await eventually("waiting for worker", () => fake.requests.length === 2);
+        const next = await post(`/api/sessions/${id}/handoff/live`, {});
+        if (!next.ok) throw Error(await next.text());
+        id = (await next.json() as { id: string }).id;
+        fake.release();
+      }
       await eventually("chief complete", () => box.records().find(r => r[0]?.sessionId === id)?.some(e => e.type === "turn_usage"));
     } finally { await core.stop(); }
     const record = () => box.records().find(r => r[0]?.sessionId === id)!;
-    const before = record();
+    const before = transfer ? box.records().find(r => r.some(e => e.liveSuccessor === id))! : record();
+    if (transfer) {
+      const target = record();
+      const sent = target.findIndex(e => e.type === "user_message" && e.by === "worker reports");
+      expect(sent).toBeGreaterThan(0);
+      writeFileSync(join(box.home, "sessions", id + ".jsonl"), target.slice(0, sent).map(e => JSON.stringify(e)).join("\n") + "\n");
+    }
     const index = before.findIndex(e => e.type === "desktop_workers");
     expect(before.slice(0, index).some(e => e.type === "lead_dispatch")).toBe(true);
     // Keep the exact prefix that survived, with the worker's independent record intact.
-    writeFileSync(join(box.home, "sessions", id + ".jsonl"), before.slice(0, index).map(e => JSON.stringify(e)).join("\n") + "\n");
+    writeFileSync(join(box.home, "sessions", String(before[0]!.sessionId) + ".jsonl"), before.slice(0, index).map(e => JSON.stringify(e)).join("\n") + "\n");
     for (let n=0; n<2; n++) {
       core = await serve(box, env);
       try {
@@ -143,7 +156,7 @@ test("after a crash between worker and lead appends the saved report is delivere
         const turns = record().filter(e => e.type === "turn_usage").length;
         expect((await post(`/api/sessions/${id}/messages`, { text: "Continue please" })).ok).toBe(true);
         await eventually("continued", () => record().filter(e => e.type === "turn_usage").length > turns);
-        expect(record().filter(e => e.type === "desktop_workers")).toHaveLength(1);
+        expect(record().filter(e => e.type === "desktop_workers")).toHaveLength(transfer ? 0 : 1);
         expect(record().filter(e => e.type === "user_message" && e.by === "worker reports")).toHaveLength(1);
         expect(JSON.stringify(fake.requests.at(-1)).match(/Signal orange/g)).toHaveLength(1);
       } finally { await core.stop(); }
@@ -151,7 +164,10 @@ test("after a crash between worker and lead appends the saved report is delivere
   } finally { await fake.stop(); box.cleanup(); }
 }, 45000);
 
-test("a lead handoff holds outstanding reports for the next session without polling or replaying the old conversation", async () => {
+for (const live of ["stop", "transfer", ""] as const) test(live === "stop"
+  ? "stopping the new lead stops inherited jobs without another request" : live
+  ? "a live handoff accepts steering before the worker finishes and relays its report once"
+  : "a lead handoff holds outstanding reports for the next session without polling or replaying the old conversation", async () => {
   const box = sandbox(), fake = startFakeProvider(60);
   try {
     await box.run(["login", "anthropic"], "sk-ant-test-0000-not-a-real-key\n");
@@ -160,6 +176,7 @@ test("a lead handoff holds outstanding reports for the next session without poll
         { agent: "explorer", brief: "Find status" },
       ] } } },
       { chunks: ["Azure evidence"], holdLast: true },
+      ...(live ? [{ chunks: ["Answering now"] }] : []),
       { chunks: ["Received the result."] },
     );
     const core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
@@ -171,6 +188,35 @@ test("a lead handoff holds outstanding reports for the next session without poll
       const record = () => box.records().find(r => r[0]?.sessionId === id)!;
       expect((await post(base + "/messages", { text: "Look up status" })).ok).toBe(true);
       await eventually("active worker", () => fake.requests.length === 2);
+      if (live) {
+        const next = await post(base + "/handoff/live", {});
+        if (!next.ok) throw Error(await next.text());
+        const { id: successor } = await next.json() as { id: string };
+        const target = () => box.records().find(r => r[0]?.sessionId === successor)!;
+        expect(successor).not.toBe(id);
+        expect(fake.requests).toHaveLength(2);
+        expect((await post(base + "/handoff/live", {})).status).toBe(409);
+        if (live === "stop") {
+          expect((await post("/api/sessions/" + successor + "/interrupt", {})).ok).toBe(true);
+          await eventually("inherited worker stopped", () => record().some(e => e.type === "session_end"));
+          expect(target().some(e => e.type === "interrupt")).toBe(true);
+          expect(fake.requests).toHaveLength(2);
+          return;
+        }
+        expect((await post("/api/sessions/" + successor + "/queue", { kind: "steer", text: "Explain now" })).ok).toBe(true);
+        await eventually("steered before completion", () => fake.requests.length === 3);
+        expect(JSON.stringify(fake.requests[2])).toContain("Explain now");
+        expect(JSON.stringify(fake.requests[2])).not.toContain("Azure evidence");
+        expect((fake.requests[2]!.json as { messages: unknown[] }).messages.length).toBeLessThanOrEqual(2);
+        fake.release();
+        await eventually("successor received report", () => target().some(e => e.type === "turn_usage"));
+        expect(fake.requests).toHaveLength(4);
+        expect(JSON.stringify(fake.requests[3]).match(/Azure evidence/g)).toHaveLength(1);
+        expect(target().filter(e => e.by === "worker reports")).toHaveLength(1);
+        expect(record().some(e => e.by === "worker reports")).toBe(false);
+        expect(record().some(e => e.liveSuccessor === successor)).toBe(true);
+        return;
+      }
       expect((await post(base + "/handoff", {})).status).toBe(202);
       expect((await post(base + "/handoff", {})).status).toBe(409);
       expect(record().some(e => e.type === "handoff")).toBe(false);

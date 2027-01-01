@@ -10,7 +10,7 @@ GitHub: #295
 
 **Covers stories:** all
 
-**Status:** candidate in PR #297. Keep the current start screen. Independent screen-reader feedback and the maintainer score remain open.
+**Status:** released in PR #297. The npm-installed 0.6.0 package passed the native GPU-disabled smoke test with 0.009% of one CPU core and eight initial requests, with none added while idle. Keep the current start screen. Independent screen-reader feedback and the maintainer score remain open.
 
 With six workers running, three native WebView2 trials over the same 80-line message gave median typing times of 83.5 ms in Command center and 86.6 ms in Sessions. Scrolling over 61 frames took 430.6 ms in both. These include automation overhead and measure one computer. Use QM_COMPARE=1 with scripts/bench-command-center.ts. The 0.5.66 host was verified against the release manifest before pairing with the candidate sidecar.
 
@@ -20,7 +20,7 @@ With six workers running, three native WebView2 trials over the same 80-line mes
 - [ ] Pass line: no fewer checks passed, and no more than 25% extra tokens on single jobs. Over that, it ships but is not the start screen.
 - [ ] Crowded data from the spec, by keyboard, with a screen reader, at 200% zoom and at 320 px, by a reviewer who didn't build it.
 - [x] Typing and scrolling speed are no worse than today with six jobs running.
-- [ ] Tried on an installed build, on a computer without a graphics card or in safe rendering mode.
+- [x] Tried on an installed build, on a computer without a graphics card or in safe rendering mode.
 - [x] The guide opens with the command center. Screenshots use made-up data.
 - [ ] The maintainer scores it. At 8 or more it becomes the start screen for new installs, and others are offered it once.
 

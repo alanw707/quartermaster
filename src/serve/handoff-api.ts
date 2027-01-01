@@ -65,6 +65,17 @@ export function addHandoffRoutes(router: Router, sessions: LiveSessions): void {
     return json({ handoff: "drafting" }, 202);
   });
 
+  router.post("/api/sessions/:id/handoff/live", async ({ params }) => {
+    const source = runningSession(sessions, params.id!);
+    try {
+      const next = await refusedAs400(() => reachProvider(() => source.transferJobs(sessions)));
+      return json({ id: next.id }, 201);
+    } catch (error) {
+      if (error instanceof TurnRunning || error instanceof HandoffAlreadyStarted) throw new ApiError(409, error.message);
+      throw error;
+    }
+  });
+
   router.post("/api/sessions/:id/handoff/rules", ({ params }) => {
     const live = runningSession(sessions, params.id!);
     try {
