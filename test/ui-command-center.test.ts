@@ -58,6 +58,20 @@ test("Command center follows real sessions, preserves drafts and Focus, and watc
     await page.locator(".cc-total", { hasText: "120" }).waitFor();
     await page.locator(".cc-feed").getByText("Done", { exact: true }).waitFor();
     expect(fake.requests.length).toBe(1);
+    const command = "Write-Output 'Show the actual command in full'";
+    fake.script({ chunks: [], toolUse: { id: "ask", name: "shell", input: { command, summary: "Short summary" } } },
+      { chunks: ["Permission declined."] });
+    await page.getByRole("button", { name: "Continue conversation" }).click();
+    await field.fill("Print a message");
+    await field.press("Enter");
+    const prompt = page.locator(".cc .item.prompt");
+    await prompt.waitFor();
+    expect(await prompt.textContent()).toContain(command);
+    await field.fill("Keep this while I decide");
+    await prompt.getByRole("button", { name: "Deny" }).click();
+    await page.locator(".cc-thread").getByText("Permission declined.").waitFor();
+    expect(await field.inputValue()).toBe("Keep this while I decide");
+    expect(await prompt.count()).toBe(0);
     expect(errors).toEqual([]);
   } finally {
     await browser.close();

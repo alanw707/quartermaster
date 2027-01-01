@@ -210,6 +210,18 @@ test("the Combined view shows both workers' diffs, verdicts and costs with their
   ]);
   expect(chief.filter((e) => e.type === "file_changed" && e.by === "worker").map((e) => e.path)).toEqual(["a.txt", "app.txt", "b.txt"]);
   expect(chief.findIndex((e) => e.type === "check_run" && !e.baseline)).toBeGreaterThan(chief.findIndex((e) => e.type === "worker_accepted"));
+  // Only the first accepted worker is in this plan. A later user edit survives confirmation.
+  const workerId = chief.find(e => e.type === "worker_accepted" && e.job === 1)!.workerId;
+  const undo = await post(`/api/sessions/${id}/restore/plan`, { workerId });
+  expect(undo.status).toBe(200);
+  const undoPlan = await undo.json() as { planToken: string; files: { path: string }[] };
+  expect(undoPlan.files.map(f => f.path).sort()).toEqual(["a.txt", "app.txt"]);
+  writeFileSync(join(box.work, "a.txt"), "new user edit\n");
+  const restored = await post(`/api/sessions/${id}/restore`, { planToken: undoPlan.planToken });
+  expect(restored.status).toBe(200);
+  expect(readFileSync(join(box.work, "a.txt"), "utf8")).toBe("new user edit\n");
+  expect(readFileSync(join(box.work, "app.txt"), "utf8")).toBe(BASE);
+  expect(existsSync(join(box.work, "b.txt"))).toBe(true);
 }, 90_000);
 
 test("reload while a worker runs retains its sibling report and the selected group through completion", async () => {

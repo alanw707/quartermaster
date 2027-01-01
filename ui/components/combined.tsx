@@ -116,7 +116,10 @@ function ChiefVerdict({ id, loads }: { id: string; loads: number }) {
   );
 }
 
-function CombinedCall({ id, callId, progress }: { id: string; callId: string; progress?: string }) {
+export function CombinedCall({ id, callId, progress, only, summary }: {
+  id: string; callId: string; progress?: string; only?: string;
+  summary?: (worker: CombinedWorker) => import("preact").ComponentChildren;
+}) {
   const [view, setView] = useState<CombinedView>();
   const [loads, setLoads] = useState(0);
   const [problem, setProblem] = useState<string>();
@@ -177,7 +180,7 @@ function CombinedCall({ id, callId, progress }: { id: string; callId: string; pr
     }
   };
   if (!view) return problem ? <p class="error" role="alert">{problem}</p> : null;
-  if (view.pending) return <>
+  if (view.pending && !only) return <>
     <p class="muted">Changes can be reviewed when the group finishes.</p>
     {view.assignments?.map(a => <section class="combined-worker" key={a.job}>
       <div class="combined-worker-head"><h3>{assignmentLabel(a.brief, a.job)}</h3>
@@ -204,7 +207,8 @@ function CombinedCall({ id, callId, progress }: { id: string; callId: string; pr
     );
   return (
     <>
-      <p class="combined-summary" role="status">{reviewSummary(view)}</p>
+      {!only && <p class="combined-summary" role="status">{reviewSummary(view)}</p>}
+      {only && view.pending && <p>Other jobs are still running. Review their changes for conflicts before accepting.</p>}
       <ChiefVerdict id={id} loads={loads} />
       {told && (
         <p class="combined-told" role="status">
@@ -226,8 +230,11 @@ function CombinedCall({ id, callId, progress }: { id: string; callId: string; pr
       ))}
       {!view.workers.length && !view.unstarted?.length && <p class="muted">{view.problem ?? "No worker reports. Check the delegate result for details."}</p>}
       {view.conflicts.length > 0 && <Conflicts conflicts={view.conflicts} workers={view.workers} />}
-      {view.workers.map((worker) => (
-        <WorkerSection key={worker.workerId + (worker.revision ?? "")} pending={pending} worker={worker} accept={() => void accept(worker)} discard={() => void discard(worker)} />
+      {view.workers.filter(worker => !only || worker.workerId === only).map((worker) => (
+        <div key={worker.workerId + (worker.revision ?? "")}>
+          {summary?.(worker)}
+          <WorkerSection pending={pending || view.pending} worker={worker} accept={() => void accept(worker)} discard={() => void discard(worker)} />
+        </div>
       ))}
     </>
   );

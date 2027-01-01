@@ -166,7 +166,7 @@ function ChangedFileView({ file, restore }: { file: ChangedFile; restore?: () =>
   );
 }
 
-function RestorePreview({ id, plan, cancel, done }: { id: string; plan: PlanView; cancel: () => void; done: () => void }) {
+export function RestorePreview({ id, plan, cancel, done }: { id: string; plan: PlanView; cancel: () => void; done: (result: import("../state/changes.ts").RestoreDone) => void }) {
   const [problem, setProblem] = useState<string>();
   const [writing, setWriting] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -194,9 +194,9 @@ function RestorePreview({ id, plan, cancel, done }: { id: string; plan: PlanView
     setWriting(true);
     setProblem(undefined);
     try {
-      await post(path(id, "restore"), { planToken: plan.planToken, partialFiles });
+      const result = await post(path(id, "restore"), { planToken: plan.planToken, partialFiles });
       if (heading.current?.parentElement?.contains(document.activeElement)) document.getElementById("analysis-view")?.focus();
-      done();
+      done(result as import("../state/changes.ts").RestoreDone);
     } catch (error) {
       setProblem(messageOf(error));
       submitting.current = false;

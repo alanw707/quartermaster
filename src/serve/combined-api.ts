@@ -50,6 +50,7 @@ export type CombinedWorker = {
   note?: string;
   verdict?: VerdictView;
   cost: string;
+  tokens?: number;
   /** Its last accept's counts, if it was accepted. */
   accepted?: ReturnType<typeof acceptedCounts>;
   discarded?: boolean;
@@ -162,11 +163,14 @@ export async function combinedView(events: readonly SessionEvent[], toolCallId: 
     const id = w.sessionId;
     let workerEvents: SessionEvent[] = [];
     let cost = "";
+    let tokens: number | undefined;
     try {
       // Off the event loop for a large record, and without its request bodies: only its report and cost are read.
       const worker = await openRecord(id, undefined, "history");
       workerEvents = worker.events;
-      cost = costReport(worker.summary).total.costText;
+      const total = costReport(worker.summary).total;
+      cost = total.costText;
+      tokens = total.tokens.input + total.tokens.cacheRead + total.tokens.cacheWrite + total.tokens.output;
     } catch {
       cost = "unknown: its record cannot be read";
     }
@@ -187,7 +191,7 @@ export async function combinedView(events: readonly SessionEvent[], toolCallId: 
       ...(w.worktree ? { worktree: { ...w.worktree, exists } } : {}),
       files: [],
       ...(workerEvents.length > 0 ? { verdict: verdictView(workerEvents) } : {}),
-      cost,
+      cost, tokens,
       ...(accepts.length > 0 ? { accepted: acceptedCounts((accepts.at(-1)!.files as RestoredFile[] | undefined) ?? []) } : {}),
       ...(discarded ? { discarded: true } : {}),
     };
@@ -312,8 +316,14 @@ export function addCombinedRoutes(router: Router, live: LiveSessions): void {
     const progress = live.get(params.id!)?.workerProgress;
     if (progress?.size) {
       const briefs = assignmentBriefs(record.events);
-      for (const call of calls) progress.delete(call.toolCallId);
+      const existing = new Map(calls.map(call => [call.toolCallId, call]));
       for (const [toolCallId, group] of progress) {
+        const partial = existing.get(toolCallId);
+        if (partial) {
+          partial.progress = [...group.values()].map(row => row.job + row.type).join(",");
+          partial.workers = briefs.get(toolCallId)?.length ?? partial.workers;
+          continue;
+        }
         const jobs = briefs.get(toolCallId);
         const rows = [...group.values()];
         const title = jobs?.find(Boolean)?.replace(/\s+/g, " ").slice(0, 88);
@@ -335,6 +345,8 @@ export function addCombinedRoutes(router: Router, live: LiveSessions): void {
         const job = i + 1;
         const row = group.get(job);
         const brief = briefs[i];
+        const finished = view.workers.find(w => w.job === job);
+        if (finished) return { job, brief, state: finished.state, report: finished.report };
         if (!row || row.type === "worker_started") return { job, brief, state: row ? "running" : "waiting" };
         let report: string | undefined;
         try {

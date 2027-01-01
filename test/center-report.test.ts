@@ -96,8 +96,24 @@ test("a worker reports progress while its chief has no open tab", async () => {
     const writing = page.locator(".cc-job small", { hasText: "Writing" });
     await writing.waitFor({ timeout: 10000 });
     expect(await page.locator("#composer").count()).toBe(0);
+    await writing.click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: "Stop this job" }).waitFor();
     fake.release();
     await writing.waitFor({ state: "hidden" });
+    await dialog.getByText("Not checked", { exact: true }).waitFor({ timeout: 8000 });
+    await dialog.getByText("Checking done", { exact: true }).first().waitFor();
+    expect(await dialog.getByText("See every step", { exact: false }).isVisible()).toBe(true);
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    await page.getByRole("button", { name: "All work" }).click();
+    await dialog.getByRole("searchbox").fill("no such job");
+    await dialog.getByText("No matching work").waitFor();
+    await dialog.getByRole("searchbox").fill("Check the notes");
+    await dialog.locator(".cc-result").first().click();
+    await dialog.getByText("Not checked", { exact: true }).waitFor({ timeout: 8000 });
+    await dialog.getByText("← Back").click();
+    await dialog.getByRole("searchbox").waitFor();
   } finally {
     fake.release();
     await browser.close();

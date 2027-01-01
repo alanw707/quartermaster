@@ -1,6 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api } from "../api.ts";
 import { count, money, messageOf } from "../format.ts";
+import { CenterJob } from "../components/center-job.tsx";
+import { PermissionPrompt } from "../components/permission-prompt.tsx";
+import { BudgetPrompt } from "../components/budget-prompt.tsx";
+import { WorkflowGate } from "../components/workflow-gate.tsx";
+import { DialogModal } from "../components/dialog.tsx";
 import { CenterCore } from "../components/center-core.tsx";
 import { useCenterVoice } from "../state/center-voice.ts";
 import { Composer } from "../components/composer.tsx";
@@ -20,6 +25,9 @@ let picked = "";
 function Conversation({ session }: { session: LiveSession }) {
   const log = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
+  const question = session.entries.value.find(entry => (entry.kind === "prompt" || entry.kind === "budget") && entry.waiting.value);
+  const gate = session.gate.value;
+  const dialog = session.dialogs.value[0];
   const messages = session.entries.value.flatMap((entry, i) => {
     if (entry.kind === "reply") return [<Markdown key={i} text={entry.text.value} streaming={entry.streaming.value} />];
     if (entry.kind !== "exchange") return [];
@@ -39,9 +47,13 @@ function Conversation({ session }: { session: LiveSession }) {
     </div>
     {session.connectionNotice.value && <p role="alert">{session.connectionNotice.value}</p>}
     {session.problem.value && <p role="alert">{session.problem.value}</p>}
-    {session.asking.value || session.budgetWaiting.value
-      ? <button onClick={() => go({ view: "live", id: session.id })}>Answer in session</button>
-      : <Composer session={session} />}
+    {question?.kind === "prompt" ? <PermissionPrompt prompt={question.prompt} waiting={question.waiting.value}
+      answer={(answer, prefix) => session.answer(question.prompt.toolCallId, answer, prefix)} /> :
+      question?.kind === "budget" ? <BudgetPrompt question={question.question} waiting={question.waiting.value}
+        answer={answer => session.answerBudget(answer)} /> :
+      gate ? <WorkflowGate gate={gate} busy={session.busy.value} answer={decision => session.answerGate(gate.stage, decision)} /> :
+      dialog && <DialogModal key={dialog.dialogId} dialog={dialog} answer={answer => session.answerDialog(dialog.dialogId, answer)} />}
+    <Composer session={session} />
   </>;
 }
 
@@ -135,11 +147,23 @@ export function CommandCenter() {
   const voice = useCenterVoice(jobs, !notice);
   const [highlight, setHighlight] = useState("");
   const core = notice ? "idle" : voice.speech && !thinking ? "listening" : summary.core;
-  const open = (entry: ListEntry) => openListed(entry);
+  const [detail, setDetail] = useState<{ id?: string; fromAll?: boolean }>();
+  const open = (entry: ListEntry) => {
+    if (entry.brief) setDetail({ id: entry.id, fromAll: detail?.id === undefined && !!detail });
+    else if (entry.live && entry.cwd) {
+      setDetail(undefined);
+      setProject(entry.cwd);
+      select(new Map(selected).set(entry.cwd, entry.id));
+      setOpenError("");
+      void openSession(entry.id).catch(e => setOpenError(messageOf(e)));
+    } else openListed(entry);
+  };
   const start = () => go({ view: "new", folder, center: true });
   const attention = jobs.filter(j => ["waiting", "stuck", "stopped"].includes(j.state));
   return <section class="cc" data-focus={focus} aria-label="Command center">
     <style>{css}</style>
+    {detail && <CenterJob key={detail.id || "all"} all={entries} entry={entries.find(e => e.id === detail.id)}
+      close={() => setDetail(detail.fromAll ? {} : undefined)} choose={open} />}
     {reportOpen && <AgentReport close={() => setReportOpen(false)} />}
     <header class="cc-top">
       <h2>Command center</h2>
@@ -154,7 +178,7 @@ export function CommandCenter() {
     </header>
     <div class="cc-layout">
       {!focus && <aside class="cc-agents" aria-label="Agents">
-        <h3>Agents <span>{jobs.length}</span></h3>
+        <h3>Agents · {jobs.length} <button class="cc-report-link" onClick={() => setDetail({})}>All work</button></h3>
         <div class="cc-jobs">
           {!jobs.length && !notice && <p>No jobs today</p>}
           {jobs.map(({ entry, title, state, step, project }) =>
@@ -171,14 +195,14 @@ export function CommandCenter() {
       </aside>}
       <div class="cc-middle">
         <div class="cc-core" data-state={core}>
-          <CenterCore count={jobs.length} state={core} lit={jobs.findIndex(j => j.entry.id === highlight)} covered={reportOpen} />
+          <CenterCore count={jobs.length} state={core} lit={jobs.findIndex(j => j.entry.id === highlight)} covered={reportOpen || !!detail || !!session?.dialogs.value.length} />
           <strong>Quartermaster</strong>
           <span role="status">{notice || summary.sentence}</span>
           {voice.speech && <small>{voice.speech}</small>}
         </div>
         {openError && <p role="alert">{openError}</p>}
         {error && <p role="alert">{error} <button onClick={() => setRetry(n => n + 1)}>Retry</button></p>}
-        {focus && attention.length > 0 && <div class="cc-attention">{attention.map(j =>
+        {attention.length > 0 && <div class="cc-attention">{attention.map(j =>
           <button key={j.entry.id} onClick={() => open(j.entry)}>{states[j.state][1]} · {j.title}</button>)}</div>}
         {known && session?.running ? <Conversation key={session.id} session={session} /> :
           known && <div class="cc-begin">
