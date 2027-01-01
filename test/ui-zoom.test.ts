@@ -25,6 +25,7 @@ async function open(desktop: boolean): Promise<Page> {
   page.setDefaultTimeout(8000);
   if (desktop) await page.addInitScript(`window.asked = []; window.__TAURI_INTERNALS__ = { invoke: async (command, args) => { if (command.endsWith("set_webview_zoom")) window.asked.push(args.value); } };`);
   await page.goto(core.open);
+  if (desktop) await page.locator(".cc-top").getByRole("button", { name: "Sessions" }).click();
   await page.locator("#sidebar").waitFor();
   return page;
 }

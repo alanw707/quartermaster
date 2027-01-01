@@ -227,6 +227,8 @@ export class LiveSession {
     body: SessionDetail,
   ) {
     this.facts = signal(body.session);
+    // The HTTP snapshot can render before stream_opened. Route input correctly in that gap.
+    this.busy.value = !!body.session.live?.busy || body.pendingHandoff?.state === "drafting";
     this.start = body.start;
     this.refreshing.value = body.pendingHandoff?.state === "drafting" && !!body.pendingHandoff.automatic;
     const visible = visibleExchange(body.exchange, !!body.session.autoFrom, this.refreshing.peek());
@@ -685,7 +687,7 @@ export class LiveSession {
    * What Enter (or Send) does with the draft: a slash command the core offers
    * is run; `/word` naming none is refused and kept in the composer; anything
    * else is sent as a message. While a turn runs a message is queued for it
-   * (ticket 05): a steer, or with `followUp` (Ctrl+Enter) a follow-up; a
+   * (ticket 05): a steer, or with `followUp` a follow-up; a
    * command waits unless it may run meanwhile (`/end`). With no turn running,
    * `followUp` changes nothing: the message is sent.
    */
@@ -850,6 +852,15 @@ export class LiveSession {
         resolve();
       });
     });
+  }
+
+  async steerQueued(id: string): Promise<void> {
+    try {
+      await post(`${this.base}/queue/${encodeURIComponent(id)}/steer`, {});
+      this.sent.value++;
+    } catch (error) {
+      this.say(error);
+    }
   }
 
   /** Change a queued message's text (`PUT .../queue/:id`). A message taken meanwhile is told as a problem. */

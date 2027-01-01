@@ -8,7 +8,7 @@ const fake = startFakeProvider(120);
 let native: Awaited<ReturnType<typeof desktopWindow>> | undefined;
 try {
   await box.run(["login", "anthropic"], "sk-ant-test-0000-not-a-real-key\n");
-  native = await desktopWindow(box, fake.url, true, { QM_SUGGESTIONS: "0" });
+  native = await desktopWindow(box, fake.url, true, { QM_SUGGESTIONS: "0" }, false, undefined, "center");
   const { page, graphics, api } = native;
   page.setDefaultTimeout(10000);
   const post = async (path: string, body: unknown) => {
@@ -54,11 +54,11 @@ try {
     });
     await eventually("three held workers", () => fake.requests.length === (i + 1) * 4, { timeout: 18000 });
   }
-  const menu = page.getByRole("button", { name: "App menu" });
-  await menu.click();
-  await page.getByRole("link", { name: "Command center" }).click();
-  await page.locator(".cc-job").nth(7).waitFor();
-  await page.getByRole("button", { name: "Continue conversation" }).click();
+  await page.getByRole("region", { name: "Command center" }).waitFor();
+  await page.locator('.cc-globe[data-lights="8"]').waitFor();
+  const focus = page.getByRole("button", { name: "Focus", exact: true });
+  if (await focus.getAttribute("aria-pressed") === "false") await focus.click();
+  if (await page.locator(".cc-agents").count()) throw Error("Unexpected activity panel");
   const field = page.locator(".cc #field-message");
   await field.waitFor();
   await page.waitForTimeout(1500);

@@ -69,7 +69,7 @@ test("sending a steer jumps to latest once, then scrolling up still pauses follo
   await readBack();
   await composer.fill("Change direction");
   const queued = page.waitForResponse(r => r.url().endsWith(`/sessions/${id}/queue`));
-  await composer.press("Enter");
+  await composer.press("Control+Enter");
   expect((await queued).ok()).toBe(true);
   await jump.waitFor({ state: "hidden", timeout: 5000 });
   expect(await bottomGap()).toBeLessThanOrEqual(2);

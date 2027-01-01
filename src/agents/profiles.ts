@@ -161,6 +161,11 @@ function selection(kind: "tools" | "skills", changes?: string[], base?: string[]
   for (const change of changes) {
     const name = change.slice(1);
     if (name === "all" || name === "none") throw new Error("invalid " + kind + " change");
+    // Read-only web access needs an explicit opt-in even on an open tool set.
+    if (excluded && kind === "tools" && name === "web_search") {
+      if (change[0] === "+") result.add(name);
+      else result.delete(name);
+    }
     const key = excluded ? "-" + name : name;
     if ((change[0] === "+") !== excluded) result.add(key);
     else result.delete(key);

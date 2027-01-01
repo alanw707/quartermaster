@@ -18,6 +18,7 @@
  * `views/` (loading its data with `useLoad`), and add it to `app.tsx`.
  */
 import { render } from "preact";
+import { tauri } from "./state/folder-picker.ts";
 import { takeToken } from "./api.ts";
 import { App } from "./app.tsx";
 import { currentSessionId, go } from "./state/route.ts";
@@ -33,7 +34,7 @@ render(<App />, document.getElementById("app")!);
 if (takeToken()) {
   startZoom();
   startTelling();
-  go({ view: "sessions" });
+  go({ view: tauri() ? "center" : "sessions" });
   // The sidebar's list, kept live for as long as the page is open.
   followSessionList();
   window.addEventListener("keydown", event => {

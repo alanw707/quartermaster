@@ -34,7 +34,7 @@ function projectPath(href:string, id:string) {
   return path.replace(/^\.?\//,"");
 }
 
-export function chatLink(event:MouseEvent) {
+export function chatLink(event:MouseEvent, panel?: { id:string; open:()=>void }) {
   if (event.defaultPrevented) return;
   const target = (event.target as Element).closest("a,button.open-external");
   if (!target) return;
@@ -53,11 +53,12 @@ export function chatLink(event:MouseEvent) {
   // A Markdown file in Browser resolves relative links against its own directory.
   if (target.closest(".file-preview")) return;
   event.preventDefault();
-  const id = currentSessionId.peek() ?? "";
+  const id = panel?.id ?? currentSessionId.peek() ?? "";
   try {
     const dest = isWeb(href) ? website(href) : projectPath(href,id);
     if (!isWeb(href) && isWeb(dest)) throw Error("Invalid project path.");
     positions.set(id,dest);
+    if (panel) return panel.open();
     previewRevision.value++;
     drawerTab.value = "browser";
     drawerOpen.value = true;

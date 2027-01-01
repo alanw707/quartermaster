@@ -265,10 +265,10 @@ test("Command center shortcuts preserve the review gates and return from every s
   git("commit", "-qm", "base");
   fake.script(
     { chunks: [], toolUse: { id: "one", name: "delegate", input: { jobs: [
-      { agent: "editor", title: "Write a note", brief: "Write the note", access: "write" },
+      { agent: "editor", title: "Write a note", brief: "Write the note", steps: ["Write the note"], access: "write" },
     ] } } },
-    { chunks: [], toolUse: { id: "write", name: "write", input: { path: "note.txt", content: "note\n" } } },
-    { chunks: ["Draft ready."] }, { chunks: ["Check the note."] },
+    { chunks: [], toolUse: { id: "write", name: "write", input: { path: "note.txt", content: "note\n", step: 1 } } },
+    { chunks: ["Draft ready.\n## Not checked\nManual review"], holdLast: true }, { chunks: ["Check the note."] },
   );
   core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
   await page.goto(core.open);
@@ -278,13 +278,42 @@ test("Command center shortcuts preserve the review gates and return from every s
   await page.getByRole("button", { name: "App menu" }).click();
   await page.getByRole("link", { name: "Command center" }).click();
   await page.getByRole("button", { name: "Continue conversation" }).click();
+  await page.getByRole("button", { name: "All work" }).click();
+  const work = page.locator(".cc-work");
+  const search = work.getByRole("searchbox");
+  await search.fill("Write a note");
+  const match = work.locator(".cc-result").filter({ hasText: "Write a note" }).first();
+  await match.click();
+  await work.getByText("note.txt · +1 -0", { exact: true }).waitFor();
+  await work.getByText("What changed").waitFor();
+  await page.keyboard.press("Escape");
+  await search.waitFor();
+  expect(await search.inputValue()).toBe("Write a note");
+  expect(await work.locator(".cc-result:focus").count()).toBe(1);
+  await match.click();
+  await work.getByRole("button", { name: "Stop this job" }).waitFor();
+  await work.getByText("← Back").click();
+  await search.waitFor();
+  expect(await search.inputValue()).toBe("Write a note");
+  await page.keyboard.press("Escape");
+  fake.release();
   await page.locator(".cc-thread").getByText("Check the note.").waitFor();
   const review = page.locator(".cc-decision");
-  await review.getByText("Look first").click();
+  await review.getByText("View changes").click();
+  const workspace = page.locator("#workspace");
+  const diff = workspace.locator(".combined-file[data-path='note.txt']");
+  await diff.locator("summary").click();
+  await diff.locator(".diff").waitFor();
+  expect(existsSync(join(box.work, "note.txt"))).toBe(false);
+  await workspace.getByRole("button", { name:"Close workspace" }).click();
+  await review.getByText("Job details").click();
   const job = page.locator(".cc-work");
   await job.getByText("See every step", { exact: false }).click();
   await page.getByRole("button", { name: "Back to job", exact: false }).click();
   await job.getByText("What changed").waitFor();
+  const missing = await job.locator(".cc-evidence h3", { hasText: "Not checked" }).locator("+ p").textContent();
+  expect(missing).toContain("Manual review");
+  expect(missing).not.toContain("### Changes");
   await page.keyboard.press("Escape");
   await review.getByText("Discard…").click();
   await job.locator(".discard-confirm").waitFor();

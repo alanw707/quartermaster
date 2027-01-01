@@ -13,7 +13,7 @@ import { WorkerProgress } from "./progress.ts";
 import { worktreeDiff } from "./evidence.ts";
 import { setupFailureText } from "../worktree-setup.ts";
 import type { BriefStart } from "../session-options.ts";
-import { accessText, briefText, reportText, type JobReport, type ReadyJob } from "./jobs.ts";
+import { accessText, briefText, jobSummary, reportText, type JobReport, type ReadyJob } from "./jobs.ts";
 import { type Chief, type WorkerSession, promptGate } from "./delegate-types.ts";
 import { toolDiscovery } from "../agents/tool-policy.ts";
 
@@ -54,7 +54,7 @@ export async function runJob(host: Chief, run: JobRun): Promise<JobReport> {
   if (run.signal?.aborted) return { ...base, problem: "The chief's turn was interrupted before this worker started." };
   const sessionId = newSessionId();
   let step: string | undefined;
-  let activity = { brief: job.brief.slice(0, 240), started: Date.now(), action: "Starting", steps: 0, reply: "", output: "" };
+  let activity: import("./running.ts").WorkerActivity = { brief: job.brief.slice(0, 240), started: Date.now(), action: "Starting", steps: 0, reply: "", output: "" };
   let pending: ReturnType<typeof setTimeout> | undefined;
   const publish = () => {
     pending = undefined;
@@ -153,7 +153,8 @@ export async function runJob(host: Chief, run: JobRun): Promise<JobReport> {
           progress({ action: step ?? (actionWords[name] ?? name) + (subject ? " · " + String(subject).split("\n")[0]!.slice(0, 140) : ""), steps: activity.steps + 1, output: "" });
         }
         if (event.type === "tool_output") progress({ output: event.text.slice(-500) }, true);
-        if (event.type === "tool_result") progress({ action: event.isError ? "Reviewing an error" : step ?? "Reviewing results", output: event.text.slice(-320) });
+        if (event.type === "tool_result") progress({ completedSteps: (activity.completedSteps ?? 0) + 1, action: event.isError ? "Reviewing an error" : step ?? "Reviewing results", output: event.text.slice(-320) });
+        if (event.type === "check_run") progress({ action: "Checking " + event.name });
         if (event.type === "permission_asked") progress({ action: "Waiting for approval" });
         if (event.type === "failure") failure = event.text.replace(/^qm: /, "");
         // A budget's stop (milestone twelve, ticket 03) ended its turn at a request boundary: it reports what it had.
@@ -165,6 +166,8 @@ export async function runJob(host: Chief, run: JobRun): Promise<JobReport> {
         if (event.type === "permission_decided" && asked.delete(event.toolCallId)) host.emit({ ...event, worker: label });
         // Limits (ticket 04), judged after each response: the turn stops at its next boundary.
         if (event.type === "usage_progress") {
+          activity = { ...activity, tokens: tokensUsed(event.turn) };
+          host.workers.update(sessionId, activity);
           if (job.tokenLimit !== undefined && tokensUsed(event.turn) >= job.tokenLimit) stopAt("tokens");
           const { tokens, limit } = event.context;
           if (share !== null && limit && tokens / limit >= share) stopAt("context");
@@ -253,18 +256,19 @@ export async function runJob(host: Chief, run: JobRun): Promise<JobReport> {
       ...(checks !== undefined ? { checks } : {}),
       ...(setup !== undefined ? { setup } : {}),
       ...(stop && !cancelled && !interrupted ? { stopped: stop } : {}),
-      ...(cancelled ? { cancelled: true } : {}),
+      ...(cancelled || interrupted ? { cancelled: true } : {}),
     };
     worker.record.append("worker_report", {
       toolCallId: run.toolCallId,
       job: number,
       text: reportText(report),
+      summary: jobSummary(report.reply ?? report.problem ?? ""),
       ...(run.review ? { review: { workerId: run.review.workerId, revision: run.review.revision } } : {}),
       ...(checks !== undefined ? { checks } : {}),
       changedFiles: diff?.match(/^diff --git /gm)?.length ?? 0,
       ...(!cancelled && !interrupted && !stop && problem ? { failed: true } : {}),
       ...(report.stopped ? { stopped: report.stopped } : {}),
-      ...(cancelled ? { cancelled: true } : {}),
+      ...(cancelled || interrupted ? { cancelled: true } : {}),
       ...kept,
     });
     progress({ action: "Finishing" });
@@ -281,7 +285,7 @@ export async function runJob(host: Chief, run: JobRun): Promise<JobReport> {
   } catch (error) {
     report.problem = [report.problem, "Worker cleanup failed: " + String(error)].filter(Boolean).join(" ");
   }
-  const outcome = cancelled ? "cancelled" : report.stopped ? "stopped" : report.problem ? "failed" : "reported";
+  const outcome = report.cancelled ? "cancelled" : report.stopped ? "stopped" : report.problem ? "failed" : "reported";
   host.emit({ type: "worker_ended", toolCallId: run.toolCallId, job: number, workerId: sessionId, outcome, ...(report.stopped ? { stopped: report.stopped } : {}) });
   return report;
 }

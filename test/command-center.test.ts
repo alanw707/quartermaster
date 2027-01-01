@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { centerEntries, commandCenter, statusQuestion } from "../ui/state/command-center.ts";
+import { needsReview, workerOwner, centerEntries, commandCenter, statusQuestion } from "../ui/state/command-center.ts";
 import type { ListEntry } from "../ui/state/list-entry.ts";
 
 test("local lookups match only complete Command center questions", () => {
@@ -41,6 +41,20 @@ test("opening a waiting conversation targets the same decision across repeated h
   expect(owner({ ...middle, brief: worker.brief }, first)).toBeUndefined();
 });
 
+test("two waiting owners remain independently actionable in one conversation", () => {
+  const first = { ...ask, cwd: "/work", title: "Original", reviewedWorkers: [worker.id] };
+  const middle = { ...ask, id: "middle", cwd: first.cwd, autoFrom: first.id };
+  const latest = { ...active, cwd: first.cwd, autoFrom: middle.id };
+  const saved = { ...worker, brief: { ...worker.brief, chief: first.id } };
+  const records = [first, middle, latest, saved];
+  const owners = new Map(records.map(row => [row.id, row]));
+  const summary = commandCenter(centerEntries([latest, worker], records), 0, empty);
+  expect(summary.sentence).toContain("2 need you");
+  expect(summary.jobs.filter(j => j.state === "waiting").map(j => j.entry.decisionOwner).sort()).toEqual([first.id, middle.id]);
+  expect(workerOwner(worker, owners)).toBe(first);
+  expect(needsReview(worker, owners)).toBe(false);
+});
+
 test("activity survives a refresh without duplicating the last finished turn", () => {
   const transitions = { a: [{ time: 10, event: "Done" }, { time: 20, event: "Working" }, { time: 30, event: "Done" }] };
   const result = commandCenter([{ ...base, started: new Date(1).toISOString() }], 0, { ...empty, transitions });
@@ -60,6 +74,15 @@ test("core order always counts decisions", () => {
   expect(state.sentence).toContain("1 needs you");
   expect(state.models.get("fast")).toBe(1);
 });
+test("only active sessions and subagents orbit, independent of history and waiting decisions", () => {
+  const running = {...worker, status: "running" as const, live: active.live};
+  const view = commandCenter([failed, ask, active, running, {...base, id:"old", status:"interrupted"}], 0, empty);
+  expect(view.orbit).toEqual(["a", "worker"]);
+  expect([view.sessions, view.agents]).toEqual([1, 1]);
+  expect(view.sentence).not.toContain("stopped");
+  expect(commandCenter([base, worker], 0, empty).orbit).toEqual([]);
+});
+
 test("unaccepted changes stay visible across days and stopped workers never appear running", () => {
   expect(commandCenter([base, worker], Infinity, empty).jobs[0]?.state).toBe("waiting");
   expect(commandCenter([{ ...base, reviewedWorkers: ["worker"] }, worker], Infinity, empty).jobs).toEqual([]);

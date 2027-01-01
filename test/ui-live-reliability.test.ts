@@ -14,7 +14,12 @@ async function fixture(check: (page: Page, open: () => Promise<void>) => Promise
     page.setDefaultTimeout(8000);
     let loaded = false;
     await check(page, async () => {
-      if (!loaded) { await page.goto(core!.open); loaded = true; }
+      if (!loaded) {
+        await page.goto(core!.open);
+        if (await page.evaluate("!!window.__TAURI_INTERNALS__"))
+          await page.locator(".cc-top").getByRole("button", { name: "Sessions" }).click();
+        loaded = true;
+      }
 
       const response = await core!.api("/api/sessions", { method: "POST", headers: { "content-type": "application/json" },
         body: JSON.stringify({ provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "ask" }) });

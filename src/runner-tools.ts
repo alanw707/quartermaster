@@ -24,7 +24,7 @@ export function installTools(this: RunnerContext, options: SessionOptions, recor
   let describe = (name: string): string => name;
   const residentMake = (tool: UndescribedTool<any>, { definition }: ToolMake) =>
     definition ? withDefinition(tool as AgentTool<any>, definition) : describeTools([tool], describe)[0]!;
-  const residents = (code = families.code, browser = families.browser, web = families.web, delegate = families.delegate): ToolSpec[] => [
+  const residents = (code = families.code, browser = families.browser, web = families.web, delegate = [...families.delegate, ...families.coordination]): ToolSpec[] => [
     ...familySpecs("code", code, residentMake),
     ...familySpecs("browser", browser, residentMake),
     ...familySpecs("web", web, residentMake),
@@ -74,7 +74,7 @@ export function installTools(this: RunnerContext, options: SessionOptions, recor
     const render = (baseline: boolean) => {
       const { available, found, loading } = baseline && project.ordinary ? project.ordinary() : project;
       const { code, browser, web, extensionTools } = baseline && project.ordinary ? families.ordinary : families;
-      const delegate = baseline ? families.delegate.map(tool => ({ ...tool, parameters: delegateParameters(settings.models.roles) })) : families.delegate;
+      const delegate = [...(baseline ? families.delegate.map(tool => ({ ...tool, parameters: delegateParameters(settings.models.roles) })) : families.delegate), ...families.coordination];
       // Which tools sit behind the lookup (ADR-0014), by `tools.core` and `tools.lookup`.
       const evidence = this.previewRules.includes("evidence");
       const placement = evidencePlacement(available, extensionTools, settings.tools, lateNames, evidence);

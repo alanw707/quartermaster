@@ -77,8 +77,8 @@ export async function previewAssignments(session: Session, plan: Plan): Promise<
     }
     const jobs = readJobs({ jobs: step.jobs });
     for (const job of jobs) job.brief = [plan.request, plan.criteria, job.brief].filter(Boolean).join("\n\n");
-    const { ready, specs } = await prepareJobs({ model, settings: session.settings, agents: session.workerProfiles, promptChars }, jobs, !!session.bot);
-    result.push(ready.map(({ access }, index) => ({ access, model: specText(specs[index]!) })));
+    const ready = await prepareJobs({ model, settings: session.settings, agents: session.workerProfiles, promptChars }, jobs, !!session.bot);
+    result.push(ready.map(({ job, spec }) => ({ access: job.access, model: specText(spec) })));
   }
   return result;
 }

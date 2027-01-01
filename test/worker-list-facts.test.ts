@@ -1,8 +1,19 @@
 import { expect, test } from "bun:test";
 import type { SessionEvent } from "../src/record.ts";
-import { workerFact, workerFacts } from "../src/workers/list-facts.ts";
+import { reviewDecision, workerOutcome, workerFact, workerFacts } from "../src/workers/list-facts.ts";
 
 const event = (type: string, fields: Record<string, unknown>): SessionEvent => ({ type, seq: 1, time: "", ...fields });
+
+test("raw and indexed decisions keep conflicting changes open", () => {
+  for (const results of [["conflict"], ["applied", "conflict"], ["skipped"], []]) {
+    const decision = event("worker_accepted", { workerId: "x", files: results.map(result => ({ result })) });
+    expect(reviewDecision(decision)).toBeUndefined();
+    expect(reviewDecision(workerFact(decision)!)).toBeUndefined();
+  }
+  expect(workerOutcome(event("worker_report", {}), "interrupt")).toBe("stopped");
+  expect(workerOutcome(event("worker_report", { cancelled: true }))).toBe("stopped");
+  expect(workerOutcome(event("worker_report", { failed: true }))).toBe("failed");
+});
 
 test("the list counts only reviewed workers and does not index report or file content", () => {
   const decisions = [

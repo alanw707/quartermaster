@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { MessageQueue } from "../src/queue.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { startFakeProvider, type FakeProvider } from "./fake-provider.ts";
@@ -75,6 +76,21 @@ async function stream(id: string) {
 const recordOf = (id: string) => readFileSync(join(box.home, "sessions", `${id}.jsonl`), "utf8").trim().split("\n").map((line) => JSON.parse(line));
 const asked = (e: any) => e.type === "permission_asked";
 const ended = (e: any) => e.type === "turn_ended";
+
+test("promotion preserves edits, screenshots and other messages, and cannot deliver twice", () => {
+  const queue = new MessageQueue();
+  queue.openForTurn();
+  const later = queue.add("later", "followUp");
+  const now = queue.add("now", "followUp", undefined, [{ type: "image", mimeType: "image/png", data: "abcd" }]);
+  const extension = queue.add("extension", "followUp", "example");
+  expect(queue.edit(now.id, "updated")).toBe(true);
+  expect(queue.promote(extension.id)).toBe(false);
+  expect(queue.promote(now.id)).toBe(true);
+  expect(queue.promote(now.id)).toBe(false);
+  expect(queue.take(["steer"])).toEqual([{ ...now, text: "updated", kind: "steer" }]);
+  expect(queue.promote(now.id)).toBe(false);
+  expect(queue.close()).toEqual([later, extension]);
+});
 
 test("queued messages can be added, edited and removed while a tool call waits, and are delivered after its result", async () => {
   fake.script(

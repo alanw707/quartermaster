@@ -135,6 +135,7 @@ test("Settings keeps the loaded folder and the typed path when a folder cannot b
     (globalThis as any).__TAURI_INTERNALS__ = { invoke: async () => folder };
   }, other);
   await page.goto(core.open);
+  await page.locator(".cc-top").getByRole("button", { name: "Sessions" }).click();
   await openSettingsPage(page, "Settings");
   const field = page.getByLabel("Project folder", { exact: true });
   const status = page.locator(".settings-folder [role=status]");
@@ -210,6 +211,7 @@ test("the folder typed, picked or chosen from Recent agrees with where the sessi
   }, plain);
   const drive = await slowFolderChecks(page);
   await page.goto(core.open);
+  await page.locator(".cc-top").getByRole("button", { name: "Sessions" }).click();
   setPermissionLevel(box, "allow-edits");
   await page.getByRole("link", { name: "New session" }).click();
   await page.getByLabel("Provider").selectOption("anthropic");

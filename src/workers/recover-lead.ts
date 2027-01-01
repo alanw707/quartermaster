@@ -1,3 +1,4 @@
+import { workerOutcome } from "./list-facts.ts";
 import { join } from "node:path";
 import { sessionsDir } from "../paths.ts";
 import { readContinuationRecord, type SessionEvent, type SessionRecord } from "../record.ts";
@@ -56,10 +57,13 @@ function missingReports(earlier: readonly SessionEvent[], chief: string, envelop
       e.chief === chief && e.toolCallId === toolCallId && e.job === job.job)) continue;
     const report = events.find(e => e.type === "worker_report" && e.toolCallId === toolCallId && e.job === job.job);
     const groupSize = sizes.get(toolCallId)!;
+    const end = events.at(-1);
+    const outcome = workerOutcome(report, end?.type === "session_end" ? end.reason : undefined);
     const worker = { sessionId: workerId, job: job.job, provider, model, access, worktree,
-      ok: !!report && !report.failed, cancelled: !report || !!report.cancelled, stopped: report?.stopped,
+      ok: outcome === "finished", cancelled: !report || (outcome === "stopped" && !report.stopped), stopped: report?.stopped,
       ...(!report ? { problem: "Stopped before a report was saved. Inspect any saved changes before continuing." } : {}) };
-    const text = reportHeading({ sessionId: workerId, job: job.job, provider, model, access }, groupSize) + "\n\n" +
+    const prefix = outcome === "stopped" && !report?.cancelled && !report?.stopped ? "Interrupted. This report may be incomplete.\n" : "";
+    const text = reportHeading({ sessionId: workerId, job: job.job, provider, model, access }, groupSize) + "\n\n" + prefix +
       (typeof report?.text === "string" ? report.text : worker.problem ?? "No report text.");
     recovered.push(envelope({
       toolCallId, toolName: "delegate", content: [{ type: "text", text }], details: { groupSize, workers: [worker] },

@@ -39,6 +39,7 @@ export type SessionOptions = {
    */
   startedFrom?: StartedFrom;
   /** A chief's: each worker its `delegate` starts, once its record holds its start (milestone ten, ticket 07). */
+  coordinate?: import("./coordinate.ts").Coordinate;
   onWorker?: (worker: { sessionId: string; record: string }) => void;
   /**
    * The settings for this session's folder, when the client has loaded them

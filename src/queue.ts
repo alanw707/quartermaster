@@ -70,6 +70,15 @@ export class MessageQueue {
     return { ...item };
   }
 
+  /** Promote in place so delivery, removal and a second click cannot duplicate a message. */
+  promote(id: string): boolean {
+    const item = this.pending.find(each => each.id === id && each.kind === "followUp" && each.by === undefined);
+    if (!item || !this.taking) return false;
+    item.kind = "steer";
+    this.tell();
+    return true;
+  }
+
   /** Change a waiting message's text. False when no message waits with this id (unknown, or taken already). */
   edit(id: string, text: string): boolean {
     const item = this.pending.find((each) => each.id === id);

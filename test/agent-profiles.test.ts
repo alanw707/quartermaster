@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { agentToolPolicy } from "../src/agents/tool-policy.ts";
 import { agentChoices, loadAgents, resolveAgents, type AgentFile, type AgentLayer } from "../src/agents/profiles.ts";
 import { setCredential } from "../src/credentials.ts";
 import type { RunnerEvent } from "../src/events.ts";
@@ -20,6 +21,22 @@ import { checkRecords } from "./harness.ts";
 const file = (name: string, layer: AgentLayer, header: string, body = `${layer} ${name} instructions`): AgentFile =>
   ({ name, layer, source: `${layer}/${name}.md`, text: `---\n${header}\n---\n${body}\n` });
 const only = (files: AgentFile[], name: string) => resolveAgents(files).agents.find((agent) => agent.name === name)!;
+
+test("read-only search needs explicit opt-in even on unrestricted or inherited profiles", () => {
+  const files = [
+    file("plain", "user", "description: ordinary\ntools: all"),
+    file("search", "user", "description: explicit\ntools: +web_search"),
+    file("child", "user", "extends: search\ntools: -shell"),
+    file("removed", "user", "extends: child\ntools: -web_search"),
+    file("restored", "user", "extends: removed\ntools: +web_search"),
+  ];
+  for (const name of ["plain", "search", "child", "removed", "restored"]) {
+    const tools = only(files, name).tools;
+    const expected = !["plain", "removed"].includes(name);
+    expect(agentToolPolicy(tools, true).permits("web_search")).toBe(expected);
+    expect(!!tools?.includes("web_search")).toBe(expected);
+  }
+});
 
 test("the highest place with a name wins, and a replaced built-in is marked", () => {
   const files = [file("x", "builtin", "description: a"), file("x", "extension", "description: b"), file("x", "user", "description: c")];

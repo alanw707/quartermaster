@@ -40,6 +40,12 @@ export function addQueueRoutes(router: Router, sessions: LiveSessions): void {
     }
   });
 
+  router.post("/api/sessions/:id/queue/:itemId/steer", ({ params }) => {
+    const live = runningSession(sessions, params.id!);
+    if (!live.steerQueued(params.itemId!)) throw new ApiError(409, "This message is no longer available to steer.");
+    return json({ id: params.itemId });
+  });
+
   router.put("/api/sessions/:id/queue/:itemId", async ({ request, params }) => {
     const live = runningSession(sessions, params.id!);
     const text = queueText((await body(request)).text);

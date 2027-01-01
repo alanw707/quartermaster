@@ -10,7 +10,7 @@ test("core pauses offscreen, honors reduced motion and survives lost graphics; s
   let core: Served | undefined;
   try {
     await box.run(["login", "anthropic"], "sk-ant-test-0000-not-a-real-key\n");
-    fake.script({ chunks: ["PRIVATE /foo/bar.ts"] });
+    fake.script({ chunks: ["PRIVATE /foo/bar.ts", " done"], holdLast: true });
     core = await serve(box, { QM_ANTHROPIC_BASE_URL: fake.url });
     const page = await browser.newPage();
     page.setDefaultTimeout(7000);
@@ -84,11 +84,15 @@ test("core pauses offscreen, honors reduced motion and survives lost graphics; s
       body: JSON.stringify({ provider: "anthropic", model: "claude-sonnet-4-5", permissionLevel: "ask", cwd: box.work }) });
     expect(response.status).toBe(201);
     await page.getByRole("button", { name: "Continue conversation" }).click();
-    await page.waitForFunction(() => (globalThis as any).lights === 1);
+    await page.waitForFunction(() => (globalThis as any).lights === 0);
     const field = page.locator(".cc #field-message");
     await field.fill("Read the file");
     await field.press("Enter");
+    await page.waitForFunction(() => (globalThis as any).lights === 1);
+    await page.locator(".cc-thread").getByText("PRIVATE /foo/bar.ts").waitFor();
+    fake.release();
     await page.getByText("A job finished.").waitFor();
+    await page.waitForFunction(() => (globalThis as any).lights === 0);
     expect(await page.evaluate(() => (globalThis as any).said)).toEqual([["A job finished.", true]]);
     await field.press("x");
     expect(await page.evaluate(() => (globalThis as any).stopped)).toBe(true);
@@ -108,6 +112,7 @@ test("core pauses offscreen, honors reduced motion and survives lost graphics; s
     expect(await field.inputValue()).toBe("x");
     expect(fake.requests).toHaveLength(1);
   } finally {
+    fake.release();
     await browser.close();
     await core?.stop();
     await fake.stop();

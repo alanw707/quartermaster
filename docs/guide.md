@@ -4,7 +4,9 @@
 
 ## Command center
 
-Open **App menu → Command center** to see work across projects. Choose a project, then continue its conversation or start a new one. Select **Quartermaster** for a lead that answers questions and assigns work to specialists. An existing ordinary session keeps its original tools.
+The desktop opens in **Command center**. Start a conversation and choose a home folder. Quartermaster can assign work to specialists and ask permission to contact your other sessions. Use **Focus** to hide the work panel and **Sessions** to return to individual conversations.
+
+Open **Workspace** to preview files or inspect changes by job. Links in chat open beside the conversation. Standalone HTML previews are static. For interactive prototypes, enter the local server address in Preview.
 
 ![Command center showing two example projects and six workers](images/command-center.png)
 
@@ -137,7 +139,7 @@ Keep unrelated Handoff tasks on the list as pending with the prefix `[external] 
 
 In an idle project session, send **goal: Fix the failing tests and show the results** or **/goal** followed by your objective. The composer previews the model and limits before you start. An explicit goal uses the configured `models.roles.goal` role (respecting the model pin) or the current session model. The default goal budget is 20,000,000 tokens. Existing spending limits, permissions and checks still apply. Use **Run → Goal** to plan it first, with your own limits and criteria. Screenshot captions never start a goal.
 
-During a desktop turn, press **Enter** to steer the chief. If a reply is streaming, this starts a replacement request and can consume additional quota. Workers keep running and report back in the conversation. Use **Queue** (Ctrl+Enter) to wait for the turn to finish.
+During a desktop turn, **Enter** queues a message for when the turn finishes. You can edit it, remove it, or choose **Steer now** to redirect the current reply. To steer directly, use **Steer** or **Ctrl+Enter** (Command+Enter on Mac). Steering a streaming reply starts a replacement request and can consume additional quota. Workers keep running and report back in the conversation.
 
 For a paused or blocked run, open **Progress → Adjust limits** and resume with higher request or time limits. These are totals; existing usage, progress, and permissions stay with the run.
 

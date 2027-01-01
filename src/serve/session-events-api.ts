@@ -209,7 +209,7 @@ export function addSessionEventRoutes(router: Router, sessions: LiveSessions, up
         const stopSessions = stop;
         // Workers (milestone ten, ticket 07): one started is listed running; one ended is told as its record now reads.
         // A chief need not have a tab open. Forward only changes to the
-        // short action, never the streamed text, arguments or output.
+        // short action or a completed tool, never the streamed text, arguments or output.
         const observing = new Map<string, () => void>();
         const actions = new Map<string, string>();
         function observe(chief: string) {
@@ -222,8 +222,9 @@ export function addSessionEventRoutes(router: Router, sessions: LiveSessions, up
               observing.delete(chief);
             } else if (event.type === "worker_activity" && sessions.workerRunning(event.workerId)) {
               const action = event.activity.action.split(" · ", 1)[0]!;
-              if (actions.get(event.workerId) !== action) {
-                actions.set(event.workerId, action);
+              const revision = (event.activity.completedSteps ?? 0) + " " + action;
+              if (actions.get(event.workerId) !== revision) {
+                actions.set(event.workerId, revision);
                 send({ type: "worker-step", id: event.workerId, action });
               }
             }

@@ -3,6 +3,7 @@ import { toolDefinitions } from "./tools/index.ts";
 import type { SessionOptions } from "./session-options.ts";
 import { pinsOnly } from "./prompts.ts";
 import { BUILTIN_SOURCE } from "./lookup.ts";
+import { coordinateTool } from "./coordinate.ts";
 import { delegateTool } from "./workers/delegate.ts";
 import { CodeTools } from "./code/tools.ts";
 import { typescriptAdapter } from "./code/typescript.ts";
@@ -57,6 +58,8 @@ export function prepareFamilies(this: RunnerContext, options: SessionOptions, { 
             ? (id, job) => this.trackGroup(id, job) : undefined, this.reservations),
       ]
     : [];
+  const coordination = this.bot?.name === "quartermaster" && (recorded || (options.coordinate && on.delegate))
+    ? [coordinateTool(options.coordinate)] : [];
   // A desktop chief's `delegate` lets a steer through while its workers run: they go on in the background.
   const steerableDelegate = options.onWorker && this.bot?.name !== "quartermaster"
     ? (tool: AgentTool<any>): AgentTool<any> => ({
@@ -116,5 +119,5 @@ export function prepareFamilies(this: RunnerContext, options: SessionOptions, { 
     },
   };
   const lateNames = late.sources.map((source) => source.name);
-  return { ordinary, code, browser, web, delegate, steerableDelegate, stageTools, extensionTools, sourced, late, lateNames, memoryStart };
+  return { ordinary, code, browser, web, coordination, delegate, steerableDelegate, stageTools, extensionTools, sourced, late, lateNames, memoryStart };
 }

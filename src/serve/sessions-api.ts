@@ -1,3 +1,4 @@
+import { workerOutcome } from "../workers/list-facts.ts";
 import { indexedSession, recordPaths } from "../session-history.ts";
 import { groupCosts, respondedTo, type Cost, type Tokens } from "../cost.ts";
 import { selectionRevision } from "./storage-evidence.ts";
@@ -53,13 +54,14 @@ export function addSessionRoutes(router: Router, live?: LiveSessions): void {
       try {
         const { index, summary } = indexedSession(path);
         if (index.unreadableLines) partial = true;
+        if (summary.brief && workerOutcome(index.facts.findLast(e => e.type === "worker_report"), summary.endReason) === "stopped")
+          stopped.push(summary.id);
         const worker = summary.brief && live?.get(summary.brief.chief)?.workers.find(w => w.workerId === summary.id);
         if (worker?.activity?.action) actions[summary.id] = worker.activity.action;
         const history: { time: number; event: string }[] = [];
         let previous = 0, cursor = 0, failed = false;
         for (const event of index.facts) {
           if (event.type === "assistant_message") failed = event.failed === true;
-          if (event.type === "worker_report" && event.stopped) stopped.push(summary.id);
           if (event.type !== "turn_usage" || !(Date.parse(event.time) >= since)) continue;
           const time = Date.parse(event.time);
           // A new turn starts at its first request. Retries and tool calls
@@ -257,11 +259,11 @@ export function startFacts(events: readonly SessionEvent[]): StartFacts {
  * session (its record has no end yet), with `live`, where it stands
  * (`LiveStatus`: running or waiting for permission, and whether a turn runs).
  */
-export type ServedListEntry = SessionListEntry & { live?: LiveStatus; external?: true };
+export type ServedListEntry = SessionListEntry & { lead?: true; live?: LiveStatus; external?: true };
 
 export function withStatus(entry: SessionListEntry, live: LiveSessions | undefined): ServedListEntry {
   const running = live?.get(entry.id);
-  if (running) return { ...entry, status: "running", statusText: "running", live: liveStatus(running) };
+  if (running) return { ...entry, ...(running.lead ? { lead: true as const } : {}), status: "running", statusText: "running", live: liveStatus(running) };
   // A worker of a chief this core runs, while its `delegate` call runs (milestone ten, ticket 07).
   if (live?.workerRunning(entry.id)) return { ...entry, status: "running", statusText: "running", live: { status: "running", busy: true } };
   if (entry.status === "interrupted" && !entry.recoverable) return { ...entry, external: true };

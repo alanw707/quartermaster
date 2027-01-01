@@ -6,8 +6,8 @@ import { sandbox, serve, type Sandbox, type Served } from "./harness.ts";
 /**
  * Steering and follow-ups in the app (milestone five, ticket 05), driven in
  * the installed Edge through Playwright against the real `qm serve` with the
- * fake provider: while a turn runs, Enter queues a steer and Ctrl+Enter a
- * follow-up; each waits as a chip above the composer, to edit or remove; Stop
+ * fake provider: while a turn runs, Enter queues a follow-up and Ctrl+Enter steers.
+ * Queued messages can be edited, promoted or removed. Stop
  * hands the queue back to the composer.
  *
  * `bun run test:ui` runs these with the other page tests.
@@ -93,11 +93,14 @@ test("Steer interrupts an unfinished reply immediately and Queue stays editable"
   await enter("start");
   await page.locator("#live").getByText("First").waitFor();
   await enter("look in lib");
+  await chipsRead(["look in lib"]);
+  expect(fake.requests).toHaveLength(1);
+  await chips().getByRole("button", { name: "Steer now" }).click();
   await page.locator("#live").getByText("Steered", { exact: true }).waitFor({ timeout: 4500 });
   expect(fake.requests).toHaveLength(2);
   expect(await composer().inputValue()).toBe("");
-  await enter("then write tests", "Control+Enter");
-  await enter("drop this", "Control+Enter");
+  await enter("then write tests");
+  await enter("drop this");
   await chipsRead(["then write tests", "drop this"]);
   expect(await chips().locator(".kind").allTextContents()).toEqual(["queued", "queued"]);
   await chips().getByRole("button", { name: "drop this", exact: true }).click();
@@ -129,8 +132,8 @@ test("Stop hands the queued messages back to the composer, after what is written
 
   await enter("start");
   await page.locator("#live").getByText("Working").waitFor();
-  await enter("first steer", "Control+Enter");
-  await enter("a follow-up", "Control+Enter");
+  await enter("first steer");
+  await enter("a follow-up");
   await chipsRead(["first steer", "a follow-up"]);
   await composer().click();
   await page.keyboard.type("half written");
@@ -170,7 +173,7 @@ for (const accepted of [true, false]) {
     });
     const ack = page.waitForResponse(r => r.url().endsWith("/queue"));
     try {
-      await enter("first message", "Control+Enter");
+      await enter("first message");
       await pending.promise;
       await composer().click();
       await page.keyboard.type("next draft");
@@ -202,10 +205,10 @@ test("Queue waits but Steer reaches the model while the original shell is still 
   await openLive("yolo");
   await enter("watch it");
   await page.locator("#live .tool pre").filter({ hasText: "watching" }).first().waitFor({ timeout: 6000 });
-  await enter("afterwards", "Control+Enter");
+  await enter("afterwards");
   await chipsRead(["afterwards"]);
   expect(fake.requests).toHaveLength(1);
-  await enter("change course");
+  await enter("change course", "Control+Enter");
   await page.locator(".team-strip").waitFor({ timeout: 10_000 });
   await page.locator("#live").getByText("Now the queued task.").waitFor({ timeout: 10_000 });
   expect(lastUserText(1)).toContain("change course");
@@ -230,7 +233,7 @@ test("the chief responds before a delegated worker finishes and receives its rep
   const id = await openLive();
   await enter("start review");
   await page.locator(".team-strip").getByText(/Writing/).filter({ visible: true }).waitFor({ timeout: 6000 });
-  await enter("prioritize search");
+  await enter("prioritize search", "Control+Enter");
   await page.locator("#live").getByText("I changed direction.").waitFor({ timeout: 4500 });
   expect(lastUserText(2)).toContain("prioritize search");
   const activity = page.getByRole("button", { name: /^Activity · 1 active/ });
@@ -255,10 +258,10 @@ test("repeated steering keeps workers alive until Stop and returns queued text",
   await openLive();
   await enter("review");
   await page.locator(".team-strip").getByText(/Writing/).filter({ visible: true }).waitFor({ timeout: 6000 });
-  await enter("wait for approval", "Control+Enter");
-  await enter("focus on search");
+  await enter("wait for approval");
+  await enter("focus on search", "Control+Enter");
   await page.locator("#live").getByText("First redirect.").waitFor({ timeout: 5000 });
-  await enter("focus on accessibility");
+  await enter("focus on accessibility", "Control+Enter");
   await page.locator("#live").getByText("Second redirect.").waitFor({ timeout: 5000 });
   await chipsRead(["wait for approval"]);
   await page.getByRole("button", { name: "Interrupt" }).click();
@@ -420,7 +423,7 @@ test("disconnect during a steered reply restores the draft without repeating del
   await openLive();
   await enter("start");
   await page.locator("#live").getByText("First").waitFor();
-  await enter("look in lib");
+  await enter("look in lib", "Control+Enter");
   await page.locator("#live").getByText("Steered", { exact: true }).waitFor();
   await composer().fill("next draft");
   await page.evaluate("window.pauseReconnect = new Promise(resolve => window.resumeStream = resolve); window.dropLiveStream()");
@@ -557,7 +560,7 @@ test("progress written before a steer stays visible, in order, while the redirec
   const live = page.locator("#live");
   await live.getByText("Watching checks.").waitFor();
   await page.locator(".activity-card").filter({ hasText: /Waiting for command #1/ }).waitFor({ timeout: 5000 });
-  await enter("focus on lint first");
+  await enter("focus on lint first", "Control+Enter");
   await live.getByText("Redirected").waitFor({ timeout: 5000 });
   // Visible: on screen in the chat, not only in the record or folded inside a closed Worked.
   const shown = async () => Promise.all(["Starting checks.", "Watching checks.", "Redirected"].map(text => live.getByText(text).first().isVisible()));
@@ -566,7 +569,7 @@ test("progress written before a steer stays visible, in order, while the redirec
     .map(text => root.textContent!.indexOf(text)));
   expect(order.every((at, i) => at >= 0 && (i === 0 || at > order[i - 1]!))).toBe(true);
   // A second steer keeps all of it readable too.
-  await enter("and the docs");
+  await enter("and the docs", "Control+Enter");
   await live.getByText("Again").waitFor({ timeout: 5000 });
   expect(await Promise.all(["Starting checks.", "Watching checks.", "Redirected"].map(text => live.getByText(text).first().isVisible()))).toEqual([true, true, true]);
   // Once the redirected work finishes, the interrupted turns fold as any finished turn does.

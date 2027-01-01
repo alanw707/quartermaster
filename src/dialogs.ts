@@ -53,7 +53,7 @@ export class DialogAlreadyAnswered extends Error {}
 export class AnswerDoesNotFit extends Error {}
 
 /** An open dialog, and how to give the extension its answer. */
-type Open = { asked: AskedDialog; resolve: (answer: DialogAnswer) => void };
+type Open = { privatePreview: boolean; asked: AskedDialog; resolve: (answer: DialogAnswer) => void };
 
 /**
  * A session's dialogs: those open, by id, and those closed, so a second answer is told so.
@@ -103,7 +103,12 @@ export class Dialogs {
     return this.host;
   }
 
-  private ask(by: string, dialog: Question): Promise<DialogAnswer> {
+  /** A cross-session preview belongs only to the pending decision, never the event log. */
+  confirmTransfer(title: string, message: string) {
+    return this.ask("Quartermaster", { kind: "confirm", title, message }, true);
+  }
+
+  private ask(by: string, dialog: Question, privatePreview = false): Promise<DialogAnswer> {
     let host: DialogHost;
     try {
       host = this.started(by);
@@ -113,7 +118,7 @@ export class Dialogs {
     if (this.ended) return Promise.resolve(undefined);
     const asked = { dialogId: `d${this.next++}`, by, ...dialog } as AskedDialog;
     return new Promise((resolve) => {
-      this.open.set(asked.dialogId, { asked, resolve });
+      this.open.set(asked.dialogId, { asked, resolve, privatePreview });
       host.emit({ type: "dialog_asked", ...asked });
     });
   }
@@ -145,7 +150,7 @@ export class Dialogs {
     const { asked } = open;
     this.open.delete(asked.dialogId);
     this.closed.add(asked.dialogId);
-    const answered = { ...asked, ...outcome } as AnsweredDialog;
+    const answered = { ...asked, ...(open.privatePreview ? { message: undefined } : {}), ...outcome } as AnsweredDialog;
     this.host!.record(answered);
     this.host!.emit({ type: "dialog_answered", ...answered });
     open.resolve(outcome.answer);

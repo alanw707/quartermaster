@@ -57,17 +57,18 @@ export function setCollapsed(value: boolean) {
   collapsed.value = value;
   save("qm.nav.hidden", Number(value));
 }
-function widths() {
+function widths(center = false) {
   const width = viewport.value;
   const leftMax = Math.max(224, Math.min(560, width - (drawerOpen.value ? 720 : 400)));
-  const nav = collapsed.value ? 0 : Math.max(224, Math.min(leftMax, left.value));
+  const nav = center || collapsed.value ? 0 : Math.max(224, Math.min(leftMax, left.value));
   const rightMax = Math.max(320, width - nav - 400);
   const tools = Math.min(rightMax, Math.max(320, right.value || Math.min(640, Math.round(width * .4))));
   return {nav, leftMax, tools, rightMax};
 }
-export function Splitter({side}: {side: "left" | "right"}) {
+export const centerWidth = () => widths(true).tools;
+export function Splitter({side, center = false}: {side: "left" | "right"; center?: boolean}) {
   const isLeft = side === "left";
-  const {nav, leftMax, tools, rightMax} = widths();
+  const {nav, leftMax, tools, rightMax} = widths(center);
   const width = isLeft ? nav : tools;
   const min = isLeft ? 224 : 320, max = isLeft ? leftMax : rightMax;
   const start = useRef(0);
@@ -76,7 +77,7 @@ export function Splitter({side}: {side: "left" | "right"}) {
     (isLeft ? left : right).value = next;
     save(isLeft ? "qm.nav.width" : "qm.tools.width", next);
   };
-  const panel = isLeft ? "sidebar" : "drawer";
+  const panel = center ? "workspace" : isLeft ? "sidebar" : "drawer";
   const reset = () => resize(isLeft ? 290 : 0);
   return <div role="separator" aria-orientation="vertical" aria-controls={panel}
     aria-label={isLeft ? "Resize sessions" : "Resize tools"} aria-valuenow={width} aria-valuemin={min} aria-valuemax={max}

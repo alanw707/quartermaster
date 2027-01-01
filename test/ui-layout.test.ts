@@ -497,6 +497,7 @@ test("the new-session form preselects the settings' provider and model, lists re
     };
   }, other);
   await page.goto(core.open);
+  await page.locator(".cc-top").getByRole("button", { name: "Sessions" }).click();
 
   await page.getByRole("link", { name: "New session" }).click();
   await page.getByLabel("Project folder", { exact: true }).waitFor();
@@ -1214,12 +1215,24 @@ test("steering during automatic handoff reaches the resumed chief without exposi
   await page.getByText("Continuing your conversation…").waitFor({ timeout: 5000 });
   expect(await page.locator("#live").innerText()).not.toContain("Internal draft");
   await page.locator(`#tabs [data-session="${a}"] .close`).click();
+  // Reopen from the HTTP snapshot first. The event stream can arrive after a keypress.
+  const resume = Promise.withResolvers<void>();
+  await page.route("**/sessions/" + a + "/events", async route => {
+    await resume.promise;
+    await route.continue();
+  }, { times: 1 });
   await item(a).getByRole("link").click();
   await page.getByText("Continuing your conversation…").waitFor({ timeout: 5000 });
   expect(await page.locator("#live").innerText()).not.toContain("Internal draft");
   expect(await page.locator("#live").innerText()).not.toContain("Handoff requested by Quartermaster");
-  await input.fill("Use local fixtures");
-  await input.press("Enter");
+  const sent = page.waitForRequest(r => r.method() === "POST" && r.url().includes("/sessions/" + a + "/"));
+  try {
+    await input.fill("Use local fixtures");
+    await input.press("Control+Enter");
+    expect(new URL((await sent).url()).pathname).toBe("/api/sessions/" + a + "/queue");
+  } finally {
+    resume.resolve();
+  }
   await page.locator("#queue .chip").waitFor({ timeout: 10_000 });
   fake.release();
   await page.locator("#live").getByText("New direction taken.").waitFor({ timeout: 6000 });

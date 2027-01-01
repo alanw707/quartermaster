@@ -4,7 +4,7 @@ import { ComposerGrip, composerLines } from "./panes.tsx";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { TargetedKeyboardEvent } from "preact";
 import { commandIn, commandChoices, completingAt, fileChoices, type Choice, type Completing } from "../state/composer.ts";
-import { displayedEffort } from "../state/model-menu.ts";
+import { displayedEffort, modelName, shortTokens, levelName } from "../state/model-menu.ts";
 import type { LiveSession, QueuedMessage } from "../state/sessions.ts";
 import { shellReady } from "../state/shell-ready.ts";
 import { Field, ProblemLine } from "./common.tsx";
@@ -27,6 +27,11 @@ const onLastLine = (text: string, caret: number) => !text.slice(caret).includes(
 export function Composer({ session, local }: { session: LiveSession; local?: (text: string) => (() => void) | undefined }) {
   const busy = session.busy.value;
   const choice = session.modelChoice.value;
+  const [optionsFor, setOptionsFor] = useState<string>();
+  const compact = !!local && !!choice;
+  const expanded = optionsFor === session.id;
+  const limit = choice?.contextLimit?.tokens;
+  const summary = choice && [modelName(choice.provider, choice.model), levelName(displayedEffort(choice)), limit && shortTokens(limit) + " context"].filter(Boolean).join(" · ");
   const asking = session.asking.value;
   const request = session.budgetWaiting.value ? "budget" : "permission";
   const draft = session.draft.value;
@@ -161,8 +166,8 @@ export function Composer({ session, local }: { session: LiveSession; local?: (te
 
   const answerLocally = !images.length && !answering && !attaching && !session.pick.value && !session.run.value
     ? local?.(draft) : undefined;
-  const submitOrReview = (followUp = false) => {
-    if (answerLocally && !followUp && draft === session.draft.peek()) {
+  const submitOrReview = (modified = false) => {
+    if (answerLocally && !modified && draft === session.draft.peek()) {
       close();
       session.dropSuggestion();
       session.draft.value = "";
@@ -171,7 +176,7 @@ export function Composer({ session, local }: { session: LiveSession; local?: (te
       return;
     }
     if (session.asking.peek()) reviewRequest();
-    else void session.submit(followUp);
+    else void session.submit(busy ? !modified : modified);
   };
 
   const picked = session.pick.value;
@@ -232,7 +237,7 @@ export function Composer({ session, local }: { session: LiveSession; local?: (te
       submitOrReview();
       return;
     }
-    // Ctrl+Enter (⌘+Enter on a Mac): a follow-up while a turn runs, else a send.
+    // Ctrl+Enter (⌘+Enter on a Mac): steer during a turn, otherwise send without resuming a goal.
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey) {
       event.preventDefault();
       close();
@@ -330,7 +335,7 @@ export function Composer({ session, local }: { session: LiveSession; local?: (te
             style={{ "--composer-lines": composerLines.value }}
             cols={80}
             value={draft}
-            placeholder={session.budgetWaiting.value ? "Budget paused · Enter to review" : asking ? "Permission requested · Enter to review" : picked ? pickHint(picked) : busy ? "Steer now · Ctrl+Enter to queue" : session.suggestion.value ? `${session.suggestion.value} · Tab` : session.start?.chatOnly ? "Message · Chat only" : "Message · @ file · / command"}
+            placeholder={session.budgetWaiting.value ? "Budget paused · Enter to review" : asking ? "Permission requested · Enter to review" : picked ? pickHint(picked) : busy ? "Queue · Ctrl+Enter to steer" : session.suggestion.value ? `${session.suggestion.value} · Tab` : session.start?.chatOnly ? "Message · Chat only" : "Message · @ file · / command"}
             aria-autocomplete="list"
             aria-describedby="composer-hints"
             aria-controls={menu ? "completions" : undefined}
@@ -353,14 +358,22 @@ export function Composer({ session, local }: { session: LiveSession; local?: (te
             onBlur={close}
           />
         </Field>
-        {/* While a turn runs, what is written steers it (Enter) or waits for the next turn (Ctrl+Enter). Hand off and End session are the session's, in its header. */}
+        {/* While a turn runs, what is written waits for the next turn (Enter) or steers it (Ctrl+Enter). Hand off and End session are the session's, in its header. */}
         <div class="composer-row">
           {/* The model, thinking level and context window the next message goes with (ADR-0018), and how full the context is. */}
-          <span class="controls" aria-busy={session.switching.value}>
+          {compact && <button class="cc-options" type="button" aria-expanded={expanded}
+            title={summary} aria-label={"Model settings · " + summary}
+            onClick={() => setOptionsFor(expanded ? undefined : session.id)}>
+            Model <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none">
+              <path d="M3 10l5-5 5 5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>}
+          {(!compact || expanded) && <span class="controls" aria-busy={session.switching.value}>
             <ModelMenu session={session} />
             <ThinkingControl session={session} />
             <ContextControl session={session} />
-          </span>
+            {compact && limit && (busy || choice.contextWindows.length < 2) && <small>{shortTokens(limit)} context</small>}
+          </span>}
           {/* The keys, for a screen reader; the placeholder says the short of it. */}
           <span class="hints" id="composer-hints">
             {asking ? (
@@ -369,7 +382,7 @@ export function Composer({ session, local }: { session: LiveSession; local?: (te
               </>
             ) : busy ? (
               <>
-                <kbd>Enter</kbd> steers this turn · <kbd>Ctrl</kbd>+<kbd>Enter</kbd> queues for later
+                <kbd>Enter</kbd> queues for later · <kbd>Ctrl</kbd>+<kbd>Enter</kbd> steers this turn
               </>
             ) : (
               <>
@@ -399,8 +412,11 @@ export function Composer({ session, local }: { session: LiveSession; local?: (te
               </button>
             )}
             {busy && !asking && !goal && (
-              <button type="button" disabled={session.submitting.value} aria-keyshortcuts="Control+Enter" title="Send after the current turn finishes (Ctrl+Enter)" onClick={() => submitOrReview(true)}>
-                Queue
+              <button type="button" disabled={session.submitting.value} aria-keyshortcuts="Control+Enter Meta+Enter" title="Redirect the current reply now (Ctrl+Enter). Running commands and workers continue." onClick={event => {
+                if (event.detail > 0 && performance.now() - stoppedAt.current < 500) return;
+                submitOrReview(true);
+              }}>
+                Steer
               </button>
             )}
             {answerLocally ? (
@@ -411,10 +427,10 @@ export function Composer({ session, local }: { session: LiveSession; local?: (te
                 reviewRequest();
               }}>Review request</button>
             ) : (
-              <button key="submit" type="submit" aria-keyshortcuts="Enter" aria-busy={session.submitting.value} disabled={session.switching.value || attaching} title={session.switching.value ? "Waiting for the model change" : session.submitting.value ? "Waiting for confirmation" : busy ? "Redirect the current reply now. Running commands and workers continue in the background." : undefined} onClick={event => {
+              <button key="submit" type="submit" aria-keyshortcuts="Enter" aria-busy={session.submitting.value} disabled={session.switching.value || attaching} title={session.switching.value ? "Waiting for the model change" : session.submitting.value ? "Waiting for confirmation" : busy ? "Send after the current turn finishes (Enter)" : undefined} onClick={event => {
                 // A second pointer click at Stop must not send a draft as the controls move.
                 if (event.detail > 0 && performance.now() - stoppedAt.current < 500) event.preventDefault();
-              }} aria-describedby={goal ? "goal-preview" : undefined}>{goal ? "Start goal" : busy ? "Steer" : answering ? "Answer & resume" : "Send"}</button>
+              }} aria-describedby={goal ? "goal-preview" : undefined}>{goal ? "Start goal" : busy ? "Queue" : answering ? "Answer & resume" : "Send"}</button>
             )}
           </span>
         </div>
@@ -474,6 +490,9 @@ function QueueChip({ session, item }: { session: LiveSession; item: QueuedMessag
           onBlur={save}
         />
       )}{" "}
+      {item.kind === "followUp" && item.by === undefined && editing === undefined && !session.asking.value &&
+        <button type="button" class="chip-steer" disabled={session.stopping.value}
+          onClick={() => void session.steerQueued(item.id)}>Steer now</button>}
       <button type="button" class="chip-remove" aria-label={`Remove queued ${noun}: ${item.text}`} onClick={() => void session.removeQueued(item.id)}>
         ×
       </button>

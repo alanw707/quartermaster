@@ -60,8 +60,10 @@ export class CannotContinue extends Error {
 
 /** What a client gives to continue a session. */
 export type ContinueOptions = {
+  onHistory?: (events: readonly SessionEvent[]) => void;
   /** Hears the continued session's events, as `SessionOptions.onEvent`. */
   onEvent: RunnerEventListener;
+  coordinate?: SessionOptions["coordinate"];
   onWorker?: SessionOptions["onWorker"];
   readAnswer?: import("./session-phase.ts").ReadAnswer;
   /** Runs a turn an extension starts, as `SessionOptions.startTurn`. */
@@ -161,11 +163,13 @@ export async function continueSession(session: string, options: ContinueOptions)
   // afresh only if it changed since the read above.
   return withContinueClaim(id, () => {
     const { events: current, recovering } = continuable(path, options.isRunning, read);
+    options.onHistory?.(current);
     try {
       return new Session({
         connection,
         cwd: String(start.cwd),
         onEvent: options.onEvent,
+        coordinate: options.coordinate,
         ...(options.onWorker ? { onWorker: options.onWorker } : {}),
         ...(options.readAnswer ? { readAnswer: options.readAnswer } : {}),
         ...(options.startTurn ? { startTurn: options.startTurn } : {}),

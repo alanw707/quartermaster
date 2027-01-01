@@ -91,9 +91,9 @@ export function DialogModal({ dialog, answer }: { dialog: AskedDialog; answer: (
         }
       }}
     >
-      <div class="who">{`From the ${dialog.by} extension`}</div>
+      <div class="who">{dialog.by === "Quartermaster" ? "Quartermaster" : `From the ${dialog.by} extension`}</div>
       <h3 id={titleId}>{dialog.title}</h3>
-      {dialog.message && <p>{dialog.message}</p>}
+      {dialog.message && <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{dialog.message}</p>}
       {dialog.kind === "confirm" && (
         <p class="answer">
           <button type="button" onClick={() => void send(true)}>

@@ -22,7 +22,21 @@ export type Overview = {
 
 /** A handoff collapses the old lead into the new one. The original
  * owner still records reviews and may be waiting for worker permission. */
-export type CenterEntry = ListEntry & { decisionOwner?: string };
+export type CenterEntry = ListEntry & {
+  decisionOwner?: string;
+  otherDecisions?: ListEntry[];
+  conversationId?: string;
+};
+
+export function workerOwner(entry: ListEntry, records: ReadonlyMap<string, ListEntry>) {
+  const chief = (records.get(entry.id) ?? entry).brief?.chief;
+  return chief ? records.get(chief) : undefined;
+}
+
+export function needsReview(entry: ListEntry, records: ReadonlyMap<string, ListEntry>) {
+  return !!(entry.brief && entry.status !== "running" && entry.changedFiles &&
+    !workerOwner(entry, records)?.reviewedWorkers?.includes(entry.id));
+}
 export function centerEntries(visible: ListEntry[], records: ListEntry[]): CenterEntry[] {
   const byId = new Map(records.map(e => [e.id, e]));
   return visible.map(entry => {
@@ -31,6 +45,7 @@ export function centerEntries(visible: ListEntry[], records: ListEntry[]): Cente
     const seen = new Set([entry.id]);
     let live = entry.live;
     let decisionOwner: string | undefined;
+    const otherDecisions: ListEntry[] = [];
     let previous = entry.autoFrom;
     while (previous && !seen.has(previous)) {
       seen.add(previous);
@@ -39,23 +54,24 @@ export function centerEntries(visible: ListEntry[], records: ListEntry[]): Cente
       if (earlier.live?.status === "waiting" && live?.status !== "waiting") {
         live = earlier.live;
         decisionOwner = earlier.id;
-      }
+      } else if (earlier.live?.status === "waiting") otherDecisions.push(earlier);
       for (const id of earlier.reviewedWorkers ?? []) reviewed.add(id);
       previous = earlier.autoFrom ?? "";
     }
-    return { ...entry, live, decisionOwner, reviewedWorkers: [...reviewed] };
+    return { ...entry, live, decisionOwner, otherDecisions, reviewedWorkers: [...reviewed] };
   });
 }
 
-export function commandCenter(entries: ListEntry[], since: number, activity: Overview, thinking = false, typing = false) {
+export function commandCenter(entries: CenterEntry[], since: number, activity: Overview, thinking = false, typing = false) {
   const byId = new Map(entries.map(e => [e.id, e]));
   const stopped = new Set(activity.stopped);
   const models = new Map<string, number>();
-  const jobs: { entry: ListEntry; state: JobState; title: string; step: string; updated: number; project?: string }[] = [];
+  const jobs: { entry: CenterEntry; state: JobState; title: string; step: string; updated: number; project?: string }[] = [];
   const feed: { time: number; title: string; event: string; entry: ListEntry }[] = [];
-  for (const entry of entries) {
-    const chief = entry.brief && byId.get(entry.brief.chief);
-    const pending = !!(entry.brief && entry.changedFiles && !chief?.reviewedWorkers?.includes(entry.id));
+  for (const entry of entries.flatMap(row => [row, ...(row.otherDecisions ?? []).map(owner =>
+    ({ ...owner, conversationId: row.id, decisionOwner: owner.id }))])) {
+    const chief = workerOwner(entry, byId);
+    const pending = needsReview(entry, byId);
     const elsewhere = entry.external && !stopped.has(entry.id);
     const active = elsewhere || entry.status === "running" && (!entry.live || entry.live.busy || entry.live.background);
     const interrupted = stopped.has(entry.id) || entry.status === "interrupted" ||
@@ -84,16 +100,19 @@ export function commandCenter(entries: ListEntry[], since: number, activity: Ove
     if (updated >= since && state !== "idle" && state !== "working")
       feed.push({ time: updated, title, event: states[state][1], entry });
   }
-  const order = Object.keys(states);
+  const order: JobState[] = ["waiting", "working", "stuck", "stopped", "done", "idle"];
   jobs.sort((a,b) => order.indexOf(a.state) - order.indexOf(b.state) || b.updated - a.updated);
   const count = (state: JobState) => jobs.filter(job => job.state === state).length;
   const waiting = count("waiting"), stuck = count("stuck"), working = count("working");
   const core = thinking ? "thinking" : typing ? "listening" : waiting ? "waiting" : stuck ? "stuck"
     : working ? "working" : count("done") ? "done" : "idle";
-  const sentence = [thinking ? "Thinking" : typing ? "Listening" : "",
+  const active = jobs.filter(j => j.state === "working");
+  const sessions = active.filter(j => !j.entry.brief);
+  const agents = active.filter(j => j.entry.brief);
+  const sentence = [thinking ? "Thinking" : typing ? "Listening" : working ? "Working" : "",
     waiting ? waiting + (waiting === 1 ? " needs you" : " need you") : "",
-    stuck ? stuck + " stuck" : "", working ? working + " working" : "",
-    count("stopped") ? count("stopped") + " stopped" : "", count("done") ? count("done") + " done" : ""]
+    stuck ? stuck + " stuck" : ""]
     .filter(Boolean).join(" · ") || "Ready when you are";
-  return { jobs, models, core, sentence, feed: feed.sort((a,b) => b.time - a.time).slice(0, 30) };
+  return { jobs, models, core, sentence, sessions: sessions.length, agents: agents.length,
+    orbit: [...sessions, ...agents].map(j => j.entry.id), feed: feed.sort((a,b) => b.time - a.time).slice(0, 30) };
 }

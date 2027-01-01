@@ -164,10 +164,10 @@ test("Enter sends and Shift+Enter makes a new line; while a turn runs the compos
   // A steer must reach the next request before the held stream is released.
   expect(await composer().isEditable()).toBe(true);
   await page.keyboard.type("next");
-  // While a turn runs the submit button steers it (the UI polish pass); there is no Send.
+  // Queue is the default while a turn runs. Ctrl+Enter steers.
   await page.getByRole("button", { name: "Steer", exact: true }).waitFor();
   expect(await page.getByRole("button", { name: "Send", exact: true }).count()).toBe(0);
-  await page.keyboard.press("Enter");
+  await page.keyboard.press("Control+Enter");
   await page.locator("#live").getByText("Second reply.").waitFor({ timeout: 5000 });
   await cleared();
   expect(fake.requests).toHaveLength(2);

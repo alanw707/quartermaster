@@ -1,3 +1,4 @@
+import { DEFAULT_APPEARANCE } from "../src/appearance.ts";
 import { expect, test } from "bun:test";
 import { mkdirSync, writeFileSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -37,8 +38,28 @@ test("daily totals span projects, include cached tokens and load the agent repor
     await page.goto(core.open);
     await page.getByRole("button", { name: "App menu" }).click();
     await page.getByRole("link", { name: "Command center" }).click();
-    await page.locator(".cc-total", { hasText: "60" }).waitFor();
+    await page.locator('.cc-usage[title^="60 tokens"]').waitFor();
     expect(reports).toBe(0);
+    const theme = async (mode: "light" | "dark", accent: string) => {
+      await page.evaluate(look => {
+        const bus = new (globalThis as any).BroadcastChannel("qm-appearance");
+        bus.postMessage(look);
+        bus.close();
+      }, {...DEFAULT_APPEARANCE, mode, accent, design:"watch"});
+      await page.locator("html[data-mode=" + mode + "][data-design=watch][data-accent]").waitFor();
+      return page.locator(".cc").evaluate(el => {
+        const style = (globalThis as any).getComputedStyle;
+        return [style(el).backgroundColor, style(el.ownerDocument.body).backgroundColor,
+          style(el.querySelector(".cc-globe canvas")).borderTopColor, style(el.querySelector(".cc-top h2")).color];
+      });
+    };
+    const day = await theme("light", "#863867");
+    const night = await theme("dark", "#227744");
+    expect(day[0]).toEqual(day[1]);
+    expect(night[0]).toEqual(night[1]);
+    expect(day[0]).not.toBe(night[0]);
+    expect(day[2]).not.toBe(night[2]);
+    expect(day[3]).not.toBe(night[3]);
     const totals = await (await core.api("/api/command-center")).json() as { costs: { unit: string; amount: number }[]; unpriced: number };
     expect(totals.unpriced).toBe(1);
     expect(totals.costs.map(c => [c.unit, c.amount]).sort()).toEqual([["USD", 2], ["credits", 2]]);
@@ -50,9 +71,13 @@ test("daily totals span projects, include cached tokens and load the agent repor
     expect(reports).toBe(1);
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
-    const picker = page.getByRole("combobox", { name: "Conversation project" });
-    await picker.selectOption({ label: "two" });
-    expect(await picker.inputValue()).toBe(join(box.work, "two"));
+    const activity = page.getByRole("button", {name:"Focus", exact:true});
+    expect(await activity.getAttribute("aria-pressed")).toBe("false");
+    const earlier = page.getByRole("button", {name:/Show earlier jobs/});
+    await earlier.waitFor();
+    expect(await page.locator(".cc-job").filter({hasText:"two"}).count()).toBe(0);
+    await earlier.click();
+    await page.locator(".cc-job").filter({hasText:"two"}).first().waitFor();
     await page.locator(".cc-job").filter({ hasText: "one" }).first().waitFor();
 
     // Reconnect through the application's refresh handler, without a new page.
@@ -65,8 +90,9 @@ test("daily totals span projects, include cached tokens and load the agent repor
     await page.getByText("Could not refresh activity", { exact: true }).waitFor();
     await page.getByRole("button", { name: "Retry", exact: true }).click();
     await page.getByText("Could not refresh activity", { exact: true }).waitFor({ state: "hidden" });
-    await page.locator(".cc-total", { hasText: "60" }).waitFor();
-    expect(await picker.inputValue()).toBe(join(box.work, "two"));
+    await page.locator('.cc-usage[title^="60 tokens"]').waitFor();
+    expect(await activity.getAttribute("aria-pressed")).toBe("false");
+    await page.locator(".cc-job").filter({hasText:"two"}).first().waitFor();
   } finally {
     await browser.close();
     await core?.stop();
@@ -96,6 +122,7 @@ test("a worker reports progress while its chief has no open tab", async () => {
     const start = await post("/api/sessions", { provider: "anthropic", model: "claude-sonnet-4-5", cwd: box.work, permissionLevel: "yolo" });
     expect(start.status).toBe(201);
     const { id } = await start.json() as { id: string };
+    await page.getByRole("complementary", {name:"Activity"}).waitFor();
     await page.locator(".cc-job").first().waitFor();
     expect((await post(`/api/sessions/${id}/messages`, { text: "delegate" })).status).toBe(202);
     const writing = page.locator(".cc-job small", { hasText: "Writing" });
@@ -155,6 +182,7 @@ test("Command center notices a conversation in another process without refreshin
     const response = await writer.api("/api/sessions", { method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ provider: "anthropic", model: "claude-sonnet-4-5", permissionLevel: "ask", cwd: box.work }) });
     expect(response.status).toBe(201);
+    await page.getByRole("complementary", {name:"Activity"}).waitFor();
     const card = page.locator(".cc-job");
     await card.getByText("Running in another process").waitFor();
     await writer.stop();

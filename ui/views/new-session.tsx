@@ -170,7 +170,7 @@ export function NewSessionView() {
           onInput={e => { firstMessage.value = e.currentTarget.value; shellReady(form.cwd.peek().trim()); }}
           onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }} />}
         {!project?.story && <SavedDraft id="home" draft={firstMessage} />}
-        <StartFields form={form} workIn />
+        <StartFields form={form} workIn lead={project?.center} />
         {connect && <button type="button" onClick={() => { go({ view: "providers", provider: form.provider.value, returnTo: { ...project, view: "new", folder: form.cwd.peek().trim() || undefined } }); }}>Connect {connect}</button>}
         <p class="start-row">
           <button type="submit" aria-busy={starting.value} disabled={starting.value || !!waiting} aria-describedby={waiting ? "start-missing" : undefined}>
