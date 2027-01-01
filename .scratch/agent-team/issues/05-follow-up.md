@@ -2,6 +2,8 @@
 
 GitHub: #271
 
+**Release:** 0.7.0
+
 **What to build:** the chief gives a finished worker more to do, such as fixing what a review found, instead of starting a new one.
 
 **Blocked by:** 01

@@ -8,7 +8,7 @@ GitHub: #274
 
 **Covers stories:** 11
 
-**Status:** ready-for-agent
+**Status:** released in 0.5.63 (`b2f95d3` on `main`). Before closing the issue, check the boxes below against `main`; whatever is missing gets a small ticket of its own.
 
 **Top**
 - [ ] Search and New session are two icons beside the name, with labels for screen readers, and tooltips that show any shortcut. The collapse control stays.

@@ -2,6 +2,8 @@
 
 GitHub: #269
 
+**Release:** 0.6.0
+
 **What to build:** a job runs on a model that suits its agent, from those the developer's accounts offer, and the record says why.
 
 **Blocked by:** 01

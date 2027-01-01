@@ -1,6 +1,8 @@
-# Spec: Right agent, right model, no leftovers (0.6.0)
+# Spec: Agents (0.6.0 and 0.7.0)
 
-First release of the [agent team plan](plan.md). Written against `main` at 0.5.61 (0b85159).
+The agents behind [the command center](command-center.md), part of the [agent team plan](plan.md). Written against `main` at 0.5.61 (0b85159).
+
+Split on 2026-12-31: tickets 01, 02, 03 and 12 are in 0.6.0 with the command center. 04 to 07 and 09 to 11 are in 0.7.0.
 
 Labels: ready-for-agent
 
@@ -15,7 +17,7 @@ Every worker is a copy of its chief: same persona, same tools, and the chief's m
 - **A model that suits the job.** A profile asks for a strength. Quartermaster picks the model from what your accounts offer and records why.
 - **Review, fix, accept.** A reviewer can read another worker's unaccepted changes and check results, and the author can then be sent back to fix them.
 - **Proof that it pays.** The Agents page and `qm agents` show what each agent cost, how its work turned out, and an honest estimate of what it saved.
-- **Tidying up.** The left panel is redesigned to be calmer, and workers move out of it into their session. Safe worktrees are removed, and old workers move to Trash. Unaccepted work is never removed.
+- **Tidying up.** Safe worktrees are removed, and old workers move to Trash. Unaccepted work is never removed.
 
 ## The built-in agents
 
@@ -186,33 +188,34 @@ The first place that has the name wins. This is the order prompt files already u
 - Clean-up tests use real Git repositories and assert what is still on disk. Each rule that keeps a worktree has its own test.
 - Project limits go beside `test/settings-project-trust.test.ts`.
 - UI tests use realistic data: many finished workers, long names, several running at once.
-- **Is it better?** Ticket 11 compares a single session, today's workers and 0.6.0 on the same tasks. The pass line is set beforehand: no fewer tasks passing their checks than today's workers, at least 30% cheaper, and no unaccepted work lost. If a built-in agent doesn't earn its place there, it ships turned off.
+- **Is it better?** Ticket 11 compares a single session, workers without agents and workers with them on the same tasks. The pass line is set beforehand: no fewer tasks passing their checks than today's workers, at least 30% cheaper, and no unaccepted work lost. If a built-in agent doesn't earn its place there, it ships turned off.
 - After each ticket: `bun run typecheck` and `bun run test:affected`. Built CSS stays under 175,000 bytes.
 
 ## Out of Scope
 
-- Team mode, waking the lead, the task board and messages between agents: 0.7.0.
-- Retrying a failed job automatically on a stronger model: 0.7.0. The chief sees the failure and can name a model.
+- The lead, its conversation and waking it: [the command center](command-center.md).
+- The task board and messages between agents: later in 0.7.0, with their own tickets.
+- Retrying a failed job automatically on a stronger model: later in 0.7.0. The chief sees the failure and can name a model.
 - Writing in several repositories from one session: 0.8.0.
-- Bots with a mission, personality and memory, and the Home screen: 0.9.0.
+- Bots with a mission, personality and memory: 0.9.0.
 - Proposing or making changes to agents from their results: 0.10.0. This release only shows the results.
 - Workers starting workers, and outside command-line agents.
 
 ## Tickets
 
-| # | Ticket | Blocked by |
-| --- | --- | --- |
-| [01](issues/01-one-profile.md) | One profile, start to finish | – |
-| [02](issues/02-specialists-and-tools.md) | The ten specialists, held to their tools | 01 |
-| [03](issues/03-model-by-strength.md) | Model picked by strength | 01 |
-| [04](issues/04-review-a-worker.md) | Review another worker's changes | 02, 03 |
-| [05](issues/05-follow-up.md) | Send a finished worker back | 01 |
-| [06](issues/06-plans-name-agents.md) | Plans name an agent for each job | 01, 03 |
-| [07](issues/07-agents-in-settings.md) | Agents in Settings | 02, 03, 12 |
-| [08](issues/08-calmer-left-panel.md) | A calmer left panel | – |
-| [09](issues/09-worktree-clean-up.md) | Safe worktree clean-up | 04, 05 |
-| [10](issues/10-old-workers-to-trash.md) | Old workers move to Trash | 08, 09 |
-| [11](issues/11-proof-and-docs.md) | Proof and docs | all |
-| [12](issues/12-do-agents-pay.md) | See whether agents pay off | 02, 03 |
+| # | Ticket | Release | Blocked by |
+| --- | --- | --- | --- |
+| [01](issues/01-one-profile.md) | One profile, start to finish | 0.6.0, built | – |
+| [02](issues/02-specialists-and-tools.md) | The ten specialists, held to their tools | 0.6.0 | 01 |
+| [03](issues/03-model-by-strength.md) | Model picked by strength | 0.6.0 | 01 |
+| [04](issues/04-review-a-worker.md) | Review another worker's changes | 0.7.0 | 02, 03 |
+| [05](issues/05-follow-up.md) | Send a finished worker back | 0.7.0 | 01 |
+| [06](issues/06-plans-name-agents.md) | Plans name an agent for each job | 0.7.0 | 01, 03 |
+| [07](issues/07-agents-in-settings.md) | Agents in Settings | 0.7.0 | 02, 03, 12 |
+| [08](issues/08-calmer-left-panel.md) | A calmer left panel | Released in 0.5.63 | – |
+| [09](issues/09-worktree-clean-up.md) | Safe worktree clean-up | 0.7.0 | 04, 05 |
+| [10](issues/10-old-workers-to-trash.md) | Old workers move to Trash | 0.7.0 | 09 |
+| [11](issues/11-proof-and-docs.md) | Proof and docs for 0.7.0 | 0.7.0 | all |
+| [12](issues/12-do-agents-pay.md) | See whether agents pay off | 0.6.0 | 02, 03 |
 
-Ticket 10 is the one to leave for a later release if this one needs to be smaller. 08 already clears the sidebar and 09 frees the disk, while 10 touches cost, budgets and history for little visible gain.
+Ticket 10 is the one to leave for a later release if this one needs to be smaller. The sidebar is already clear and 09 frees the disk, while 10 touches cost, budgets and history for little visible gain.

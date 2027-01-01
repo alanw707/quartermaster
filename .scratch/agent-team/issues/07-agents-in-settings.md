@@ -2,6 +2,8 @@
 
 GitHub: #273
 
+**Release:** 0.7.0
+
 **What to build:** an Agents page where a developer sees every agent and changes them without knowing the file format.
 
 **Blocked by:** 02, 03, 12

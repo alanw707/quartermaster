@@ -2,6 +2,8 @@
 
 GitHub: #272
 
+**Release:** 0.7.0
+
 **What to build:** a Delegate, Goal or Workflow plan says which agent does each job, and the developer sees it before pressing Start.
 
 **Blocked by:** 01, 03

@@ -2,6 +2,8 @@
 
 GitHub: #285
 
+**Release:** 0.6.0
+
 **What to build:** `qm agents` shows, for each agent and over all sessions, what it cost, how its work turned out and what it saved, so a developer can keep the ones that help and turn off the rest.
 
 **Blocked by:** 02, 03
@@ -18,7 +20,8 @@ GitHub: #285
 
 **Reported**
 
-- [ ] One module works the figures out. `qm agents` prints them, with `--json` for all of it, and ticket 07 puts them on the Agents page.
+- [ ] One module works the figures out. `qm agents` prints them, with `--json` for all of it, and ticket 07 puts them on the Agents page in 0.7.0. The command center's Tokens panel links to the command's figures until then.
+- [ ] A lead's own requests are counted separately, so the cost of having one is never hidden in the agents' figures (ticket 20).
 - [ ] The last 30 days by default, or `--days <n>`, or `--all`.
 - [ ] One row per agent and one for workers without an agent: jobs, tokens and cost per job, time, finished or failed. For those that write: accepted, sent back, discarded, and not yet decided.
 - [ ] Measured figures and estimates are in separate columns, and a line under the table says how the estimates are made.

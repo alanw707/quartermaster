@@ -1,0 +1,20 @@
+# 19: Accept, correct or stop from the conversation
+
+**Release:** 0.6.0, [the command center](../command-center.md)
+
+**What to build:** finish a job without leaving the conversation.
+
+**Blocked by:** 17, 18
+
+**Covers stories:** 8, 9
+
+**Status:** ready-for-agent
+
+- [ ] A job with changes ends with a short message and Accept, Look first and Discard. Accept and Discard do what the Workers view does today, with the same checks and conflict handling.
+- [ ] Nothing reaches your folder without your yes.
+- [ ] Finished changes that wait are counted in the sentence, but don't hold up other questions.
+- [ ] Two jobs that changed the same lines say so before you accept either.
+- [ ] After accepting, the checks run on the result, and a failure is told in the conversation.
+- [ ] **Undo** puts the files back through the existing restore, and says so when later edits prevent it.
+- [ ] Writing to a job that is running reaches that job. **Stop** stops only it, and says what happened to its changes.
+- [ ] A correction to a finished job starts a new one with the first one's report. Sending the same agent back is ticket 05.

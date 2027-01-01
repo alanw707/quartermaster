@@ -2,6 +2,8 @@
 
 GitHub: #275
 
+**Release:** 0.7.0
+
 **What to build:** a worker's worktree goes away by itself once nothing in it would be lost.
 
 **Blocked by:** 04, 05

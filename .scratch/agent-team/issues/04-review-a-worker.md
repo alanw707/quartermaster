@@ -2,6 +2,8 @@
 
 GitHub: #270
 
+**Release:** 0.7.0
+
 **What to build:** the chief asks a reviewer to look at a worker's changes before the developer accepts them.
 
 **Blocked by:** 02, 03

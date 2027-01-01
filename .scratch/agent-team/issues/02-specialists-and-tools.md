@@ -2,6 +2,8 @@
 
 GitHub: #268
 
+**Release:** 0.6.0
+
 **What to build:** the built-in agents in the spec's table, each limited to its tools and skills by Quartermaster and not just by its instructions. All of them optional.
 
 **Blocked by:** 01

@@ -2,13 +2,15 @@
 
 GitHub: #276
 
+**Release:** 0.7.0
+
 **What to build:** workers that finished 14 days ago move to Trash, and nothing the developer relies on changes.
 
-**Blocked by:** 08, 09
+**Blocked by:** 09
 
 **Covers stories:** 13
 
-**Status:** ready-for-agent. The one to leave for later if 0.6.0 needs to be smaller.
+**Status:** ready-for-agent. The one to leave for later if 0.7.0 needs to be smaller.
 
 - [ ] A worker moves when more than `workers.trashAfterDays` have passed since it last ended, was opened or was restored, whichever is latest. It isn't open and has no worktree left.
 - [ ] This includes workers that stopped without a report, once nothing is running them.

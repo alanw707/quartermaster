@@ -1,12 +1,14 @@
 # Agent team: plan
 
-2026-12-29, against `main` at 0.5.61 (0b85159). Status: proposal, nothing built.
+2026-12-29, rewritten 2026-12-31 around the command center. Status: one agent profile is built (ticket 01), nothing is released.
 
-The first release now has a [spec](spec.md) and tickets. The [retro](retro-2026-12-29.md) says what the review changed. Where the two differ, the spec is right. After review, sending a finished worker back moved forward to 0.6.0, retrying on a stronger model moved to 0.7.0, reviewers read check results instead of running checks, and clean-up waits until accepted work is committed or 7 days old.
+Two specs: [the command center](command-center.md) for 0.6.0, and [agents](spec.md) for 0.6.0 and 0.7.0. The [retro](retro-2026-12-29.md) says what the review changed. Where the two differ, the spec is right. Reviewers read check results instead of running checks, and clean-up waits until accepted work is committed or 7 days old.
 
 ## The goal
 
-You describe a problem, possibly across several repositories. A lead agent splits it, gives each part to an agent suited to it on a model suited to it, keeps track, gets the result checked, and tidies up after itself.
+**You talk to one Quartermaster, and it gets the work done.** It splits what you ask for, gives each part to an agent suited to it on a model suited to it, keeps track, gets the result checked, and tidies up after itself. You see what matters: done, needs a decision, or went wrong. Every command is still there when you want it.
+
+Later this covers several repositories, and it remembers and watches on its own.
 
 ## Where we are
 
@@ -82,6 +84,17 @@ So the design is **a led team, not a swarm**. Agents can talk, but the lead owns
 
 ## The design
 
+### 0. The command center
+
+The start screen, and the reason for the rest. A dark screen with a wireframe globe, the **core**, a conversation under it, and panels for agents, a live feed, tokens and models. Try the [prototype](command-center-prototype.html); the [spec](command-center.md) has the details.
+
+- **Three levels:** the command center, then a job's summary, then every step. The last is today's session view, so nothing is lost or rebuilt.
+- **One question at a time**, in the conversation. Nothing else interrupts.
+- **Honest:** questions, failures, unaccepted changes and what was *not* checked always reach the top level.
+- **Every panel shows something real.** No decoration posing as information.
+- **Watching costs no tokens.** The screen is drawn from records and events.
+- **Today's app stays**, under Sessions.
+
 ### 1. Agent profiles
 
 A profile is a Markdown file: settings on top, instructions below. Yours live in `~/.quartermaster/agents/`, a project's in `.quartermaster/agents/`, and a file with a built-in's name replaces it.
@@ -136,17 +149,18 @@ A model you pin always wins. The worker's record says which model was picked and
 
 ### 3. The lead
 
-**Team mode**, chosen when a session starts. The lead gets: read and search, the task board, start, message and stop agents, and ask you. It gets no edit, write or shell.
+**The command center's conversation is the lead.** It gets: read and search, start and stop agents, and ask you. It gets no edit, write or shell. The task board and messages to agents come in 0.7.0.
 
 - Broad searching goes to an Explorer, so the lead's own context stays free for the plan.
-- An ordinary session stays as it is and can still delegate. A small fix shouldn't need a team.
+- It answers small questions itself. A small change is one job for a fast agent, not a team.
+- An ordinary session stays as it is and can still delegate.
 - Before splitting work the lead must say why it splits. Step-by-step work goes to one agent.
-- Every change gets checks and a Reviewer before it is offered to you.
+- Every change gets checks before it is offered to you. From 0.7.0 a reviewer reads it too, when the change is worth it.
 
 ### 4. Working together
 
 - **Task board:** each task has an owner, a repository, what it waits for, how it is judged, and its attempts. The lead writes it, agents update their own tasks.
-- **Lead doesn't sit waiting:** it starts agents, ends its turn, and is woken by a report, a question, a blocker or a stall.
+- **Lead doesn't sit waiting** (0.6.0): it starts agents, ends its turn, and is woken by a report or a question. Each job reports as it ends. Stalls are noticed from 0.7.0.
 - **Messages:** an agent can message a teammate or the lead by name, such as "what does the new endpoint return?". Messages arrive between steps, are all recorded, and the lead can see them.
 - **Limits on talk:** an agent can't give another one work, change the plan or approve anything. Each task has a message limit, so two agents can't chat for ever.
 - **Stalls:** the same failure repeating, or no progress for a while, makes the lead step in: one nudge, one retry on a stronger model, then it asks you.
@@ -155,7 +169,7 @@ A model you pin always wins. The worker's record says which model was picked and
 
 | State | Meaning | In the sidebar |
 | --- | --- | --- |
-| Working | Has a task | A dot on its session |
+| Working | Has a task | A dot on its session, and in the command center |
 | Parked | Reported, can take a follow-up. Uses no tokens or running process | Not shown. "3 finished" in the session's Workers view |
 | Retired | No longer needed. Record kept | Hidden, in the team's history |
 | Trash | Old and retired | In Trash, can be restored |
@@ -178,7 +192,7 @@ Record how each profile and model did: checks passed first time, retries, review
 
 ### 8. Bots
 
-Several products now have a "bot": a named teammate that stays, remembers and works on a schedule, and gives the actual jobs to short-lived workers. For us the first one is the lead, Quartermaster. You can add your own beside it.
+Several products now have a "bot": a named teammate that stays, remembers and works on a schedule, and gives the actual jobs to short-lived workers. For us the first one is the lead, Quartermaster, which 0.6.0 brings. This part gives it a memory and lets it act on a schedule, and lets you add bots beside it. They appear in the command center, and you can still talk only to Quartermaster.
 
 **Two kinds of helper, and the words for them:**
 
@@ -245,7 +259,7 @@ Calm and brief. Says what broke, why, and what it would do. No small talk.
 
 - **One conversation with Quartermaster per project**, covering all of its repositories. Behind it are ordinary sessions linked by Handoffs, so records, costs and the Inspector keep working.
 - **Memory** uses the existing memory files, marked with the bot they belong to. You can read, edit and remove each one.
-- **Home** shows Needs you, Working and Done, in that order. See the [mockup](home-mockup.html).
+- **Home is the command center.** A bot's findings arrive in its feed and conversation. The older [mockup](home-mockup.html) is only useful for its pages about bots.
 - **Schedules and triggers**, such as every morning or when a check fails on GitHub. They run while the PC is awake. A missed one runs once when it wakes, not once for each time it missed.
 - **Looking around** is read-only. It suggests work, and starts it only if you gave that bot permission to.
 - **Off until you turn them on:** schedules and looking around, each with its own token budget. They use quota while nobody is watching.
@@ -254,7 +268,7 @@ Calm and brief. Says what broke, why, and what it would do. No small talk.
 **Token rules.** Being token efficient is what Quartermaster is for, so a bot has to earn every request:
 
 - **A bot that isn't working costs nothing.** Its mission, personality and memory are sent only when it runs, and mission and personality together stay under about 200 words.
-- **Home costs nothing.** It is built from the records already on disk. Opening or refreshing it never calls a model.
+- **The command center costs nothing to watch.** It is built from the records already on disk. Opening or refreshing it never calls a model.
 - **Nothing waits on a model.** While agents work, the lead makes no requests. It is woken by a report, a question or a stall, and reports that arrive together are read together.
 - **Check before asking.** A schedule or trigger first runs a plain command, such as asking GitHub whether anything failed. No news means no model request.
 - **"One conversation" is what you see, not what is sent.** Handoffs keep each request small, and older parts are looked up only when needed.
@@ -262,30 +276,11 @@ Calm and brief. Says what broke, why, and what it would do. No small talk.
 - **Small jobs don't get a team.** One agent does them, on a fast model where that is enough. A quick fix can still go in an ordinary session, with no bot involved.
 - **Results are short.** An agent sends its findings and where the evidence is, and the full text stays on disk.
 
-**Not doing:** a cloud computer, avatars, or bots chatting in groups. Reaching a bot from Slack or a phone comes later, with issue #113.
+**Not doing:** a cloud computer, a face for each bot, or bots chatting in groups. The core stands for Quartermaster, and there is one. Reaching a bot from Slack or a phone comes later, with issue #113.
 
-### 9. A calmer left panel
+### 9. The left panel
 
-This ships in 0.6.0, as [ticket 08](issues/08-calmer-left-panel.md).
-
-The panel answers one question: where do I go next? Everything else moves to where it is used. See the [mockup](home-mockup.html), where **Today's panel** switches to the current one.
-
-| Today | Redesign |
-| --- | --- |
-| Four stacked controls before the first session | Search and New session as two icons beside the name, with their shortcuts |
-| Workflows button | Only in the message box's Run menu, where it already is |
-| "Needs you" button | An amber count beside each project |
-| Workers nested under sessions, with tree lines | **No workers in the panel.** They are in the session that started them, and on Home |
-| A dot on every row | A dot only on a session that is working |
-| A time on every row | On hover or keyboard focus |
-| Every session of every project | The three latest of the open project, then "3 more" |
-| Pin, rename and delete icons on hover | One menu |
-| Version at the bottom | In Settings |
-
-- A session shows an amber mark when it, or a worker inside it, waits for you or has failed. Nothing that needs you is ever hidden by folding.
-- Pinned sessions stay, above the projects, and only when there are some.
-- Rows don't move while you point at them.
-- Until Home exists, clicking a project just opens and closes it.
+Done on `main` in 0.5.63 ([ticket 08](issues/08-calmer-left-panel.md)): projects with their three latest sessions, a count of what needs you, and workers only in their session. The command center leaves it as it is, under Sessions.
 
 ## Releases
 
@@ -293,38 +288,47 @@ Each one is useful on its own.
 
 | Release | What you get | Done when |
 | --- | --- | --- |
-| **0.6.0 Right agent, right model, no leftovers** | Profiles, the ten built-in specialists (optional, each with only its tools and skills), figures that show whether they pay, the Agents page, model picking, web search for the Researcher, review and send-back, a calmer left panel without workers, clean-up rules | A mixed job runs with four profiles on at least two models. A limited tool is really refused. No unaccepted work is ever removed |
-| **0.7.0 A lead that leads** | First: Team mode, waking the lead, questions to the lead, stall handling, automatic review. Then: task board and messages between agents | Two agents settle an API question between them. A stalled one is noticed and replaced. The lead changes no file |
-| **0.8.0 Several repositories** | Workspaces, tasks per repository, grouped review | One request changes an API and its client in two repositories, each checked |
-| **0.9.0 Bots** | Quartermaster as a lasting lead, Home, three more ready-made bots, your own bots, memory, schedules, triggers, alerts and pause | After a week of real use, everything that needed you was on Home, nothing started that you hadn't allowed, and scheduled work stayed inside its budget. Opening Home and a check with no news each made zero model requests |
+| **0.6.0 Command center** | One Quartermaster to talk to, the core and its panels, jobs in the background, one question at a time, job summaries, accepting from the conversation. Ten optional specialists, a model that suits each, and figures that show whether they pay | One message starts several jobs. You answer a question while they run and accept a result, without opening a session. Waiting and watching make no model request. Your score is 8 or more |
+| **0.7.0 Better results, less to tidy** | Review by another agent, sending work back, plans that name agents, the Agents page, clean-up of worktrees and old workers. Then a task board, messages between agents, and stalls noticed | A reviewer's finding is fixed by the same agent. No unaccepted work is ever removed. A stalled agent is noticed and replaced |
+| **0.8.0 Several repositories** | One conversation for all projects, workspaces, a repository per task, grouped review | One request changes an API and its client in two repositories, each checked |
+| **0.9.0 It stays and remembers** | Memory, schedules, triggers, alerts and pause. Three more ready-made bots, and your own | After a week of real use nothing started that you hadn't allowed, and scheduled work stayed inside its budget. A check with no news made no model request |
 | **0.10.0 It learns** | Proposals from the results 0.6.0 starts collecting | A proposal shows its numbers and applies only after your yes |
 
-**Before Team mode becomes a default anywhere**, compare it with a single agent on the same tasks: success, cost and time, several runs each. This uses paid model quota, so ask first. If a single agent wins on small work, Team mode stays something you choose.
+**Two points where we stop and look.** After tickets 02, 03 and 15, a small paid test asks whether agents save anything. Before release, your score asks whether the command center is good enough to start with.
+
+**Before the command center becomes the start screen**, compare it with an ordinary session on the same tasks: success, cost and time, several runs each. This uses paid model quota, so ask first. If it costs much more on small work, it stays something you choose.
 
 ## Decisions I made, change any
 
 1. A led team, not a free swarm.
-2. Lead-only is a mode, not every session.
+2. The lead never edits. Ordinary sessions still can.
 3. One level: workers can't start workers.
 4. Other providers are off until you allow them.
 5. Clean-up is on by default, goes to Trash after 14 days, and never touches unaccepted work.
 6. No outside command-line agents (Claude Code, OpenCode) until 0.10.0 is out.
-7. Bots come after several repositories, because Quartermaster's conversation covers all of them.
+7. Memory, schedules and other bots come after several repositories. The lead itself comes first.
 8. Lasting teammates are bots, specialists for one job are agents. A bot never changes code itself.
 9. Only Quartermaster is on at first.
+10. The command center comes first, in 0.6.0. Reviews, the Agents page and clean-up move to 0.7.0.
+11. One conversation per project until 0.8.0, then one for all of them.
+12. The core is an abstract globe drawn with our own small code, not a 3D library or a character.
+13. Today's app stays beside it until a week of real use says otherwise.
 
 ## What this changes in our records
 
 - ADR-0023: a worker may take follow-ups and send messages. One level stays.
 - ADR-0026: roles become profiles. Existing `models.roles` settings keep working.
-- ADR-0006 stays: an agent's tools are fixed when it starts, which is why Team mode is chosen at the start.
+- ADR-0006 stays: an agent's tools are fixed when it starts, which is why the lead's mode is chosen at the start.
 
 ## Biggest risks
 
 - **Cost.** More agents can use far more tokens. Budgets cover the whole team, and the lead must justify splitting.
 - **The strength table goes out of date.** It ships with each release and you can override it.
-- **A busier screen.** You've scored that down before. The team gets one line in the chat, with details in Workers.
-- **Noise.** A lead that checks in too often gets ignored, a problem other products admit to. It speaks up only when something needs you, and everything else waits on Home.
+- **Looks over use.** Glowing panels can turn busy, which you've scored down before. Each must earn its place, Focus hides them all, and your score decides whether it becomes the start screen.
+- **Hiding too much.** If something goes wrong out of sight, trust is gone. What must always show is listed in the spec and tested.
+- **The lead splits badly.** It is tested on 20 real requests before release, and there is an ordinary session to fall back on.
+- **Weak computers.** The core draws less, then stops moving. The page never depends on it.
+- **Noise.** A lead that checks in too often gets ignored, a problem other products admit to. It speaks up only when something needs you, and everything else waits in the feed.
 - **Message loops.** Limited per task and visible to the lead.
 
 ## Sources
