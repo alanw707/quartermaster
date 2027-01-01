@@ -108,7 +108,7 @@ export function attachServices(this: RunnerContext, options: SessionOptions) {
     else {
       const { sessionId, text, autoContinueCount, workflow } = from;
       // The workflow the Handoff carries (ticket 05): this session goes on with its stage, a pending gate still pending.
-      this.record.append("started_from", { sessionId, text, ...(autoContinueCount !== undefined ? { autoContinueCount } : {}), ...(workflow ? { workflow } : {}) });
+      this.record.append("started_from", { sessionId, text, ...(options.liveLead ? { liveLead: true } : {}), ...(autoContinueCount !== undefined ? { autoContinueCount } : {}), ...(workflow ? { workflow } : {}) });
     }
   }
   if (!earlier && this.previousRun) recordRun(this.record, this.previousRun);
@@ -152,7 +152,7 @@ export function attachServices(this: RunnerContext, options: SessionOptions) {
       () => this.admission.beforeAttempt(),
     );
   this.responses = this.watchConnection(connection);
-  this.admission.join(earlier, this.options.budget, this.settings.settings.budgets);
+  this.admission.join(earlier, this.options.budget, this.settings.settings.budgets, !!options.liveLead);
   // Told once everything is in place; a handler may send a message, or start a turn, from here.
   void options.extensions.events.notify("session_start", { continued: earlier !== undefined });
 }

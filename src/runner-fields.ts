@@ -121,8 +121,11 @@ export abstract class RunnerFields {
   readonly sharedGate = promptGate();
   readonly groups = new Set<Promise<void>>();
   readonly workerNotes: string[] = [];
+  reservations = { count: 0 };
   leadJobs = 0;
   holdForHandoff = false;
+  awaitingReports = false;
+  inheritedJobs = 0;
 
   replyController?: AbortController | undefined;
   userStopped = false;

@@ -9,6 +9,7 @@ import type { Connection, ProviderName } from "../gateway.ts";
 import { describeAutoContinueStop, describeTrigger, type HandoffTrigger } from "../handoff-settings.ts";
 import {
   buildHandoffByRules,
+  prepareLiveLeadHandoff,
   requestHandoff,
   startFromHandoff,
   type Handoff,
@@ -867,12 +868,43 @@ export class LiveSession {
     this.track(run().then(() => this.afterTurn()));
   }
 
+  private transferring = false;
+  private transferred = false;
+
+  async transferJobs(sessions: LiveSessions) {
+    const relay = !this.ended && this.running && !this.unsafeToResume && !this.handoff &&
+      !this.studio.state && !this.session.workflowNow && !this.correction && this.session.transferLead();
+    if (!relay) throw new TurnRunning("Hand off when the lead is waiting for jobs and the message queue is empty.");
+    this.transferring = true;
+    try {
+      const preview = prepareLiveLeadHandoff(this.session, relay.jobs.length);
+      const next = await sessions.startFromHandoff(preview.handoff, {
+        liveLead: relay, autoContinueCount: 0,
+        beforeFirstTurn: session => {
+          preview.commit(session.record.sessionId);
+          this.transferred = true;
+        },
+      });
+      this.broadcast({ type: "handoff_started", startedSessionId: next.id, auto: true });
+      return next;
+    } finally {
+      this.transferring = false;
+      relay.release(this.transferred);
+    }
+  }
+
   /**
    * The automatic trigger, between turns only, as `qm run` checks it: while
    * the last turn ended at or past `handoff.contextShare`, draft a Handoff
    * before the next message is taken. A drafting turn clears it.
    */
   private async afterTurn(): Promise<void> {
+    if (this.transferred) {
+      this.session.end("handoff");
+      this.ended = "handoff";
+      this.close("handoff");
+      return;
+    }
     if (!this.ended && !this.unsafeToResume && this.session.heldLeadReports()) {
       const handoff = buildHandoffByRules(this.session);
       this.handedOff(handoff);
@@ -1002,6 +1034,7 @@ export class LiveSession {
    * while no turn of the developer's runs to take it.
    */
   enqueue(text: string, kind: QueueKind, immediate = false, images?: ChatImage | ChatImage[]): QueuedMessage {
+    if (this.transferring || this.transferred) throw new SwitchRefused("The lead is handing off. Send this message in the new session.");
     const list = Array.isArray(images) ? images : images ? [images] : [];
     if (list.length > 0 && !this.session.acceptsChatImages) throw new SwitchRefused(`${this.model} does not support image attachments. Choose a model that accepts images.`);
     if (list.length > 0 && this.queued.some(item => item.images?.length || item.image)) throw new SwitchRefused("Screenshots are already queued. Wait for delivery or remove them first.");

@@ -63,7 +63,7 @@ export class RequestAdmission {
    * a budget is set. The budgets read the session's turns (a continued session's earlier ones too) and the
    * running turn's figures so far, so a long turn is counted before it ends.
    */
-  join(earlier: readonly SessionEvent[] | undefined, shared: TreeBudget | undefined, budgets: Settings["budgets"]): void {
+  join(earlier: readonly SessionEvent[] | undefined, shared: TreeBudget | undefined, budgets: Settings["budgets"], successor = false): void {
     const { record, meter } = this.ctx;
     this.budget = shared ?? TreeBudget.for(record.sessionId, budgets);
     if (!this.budget) return;
@@ -82,7 +82,7 @@ export class RequestAdmission {
       const running = meter.provisional();
       return running ? [...own, { seq: -1, time: new Date().toISOString(), type: "turn_usage", ...running } as SessionEvent] : own;
     });
-    if (!shared) {
+    if (!shared || successor) {
       this.ownsBudget = true;
       this.budget.asker = (state, sessionId, signal) => this.askBudget(state, sessionId, signal);
     }

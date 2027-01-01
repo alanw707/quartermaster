@@ -141,6 +141,18 @@ export async function requestHandoff(session: Session): Promise<HandoffRequest> 
   return { ok: true, handoff: endWithHandoff(session, handoffText, "model") };
 }
 
+export function prepareLiveLeadHandoff(session: Session, count: number) {
+  const events = readEvents(session.record.path);
+  const { handoff, handoffRules } = session.handoffPrompts;
+  const text = ruleBuiltHandoff(events, handoffRules.text) +
+    "\n\nJobs already running: " + count + ". Their reports arrive automatically. Do not repeat these jobs.";
+  const fields = { text, drafted: "rules", instruction: promptRef(handoff), template: promptRef(handoffRules) };
+  return {
+    handoff: handoffOf([...events, { ...fields, type: "handoff", seq: events.length, time: new Date().toISOString() }])!,
+    commit: (liveSuccessor: string) => session.record.append("handoff", { ...fields, liveSuccessor }),
+  };
+}
+
 /**
  * Build a running session's Handoff by fixed rules (`ruleBuiltHandoff`) and
  * end the session with it, as `requestHandoff` does with a drafted one. For a
@@ -294,6 +306,7 @@ function refuseSecondStart(sessionId: string, direct = false): void {
 
 /** What a client gives to start from a Handoff. Each setting left out defaults to the old session's. */
 export type StartFromHandoff = {
+  liveLead?: SessionOptions["liveLead"];
   /** Hears the new session's events, as `SessionOptions.onEvent`. */
   onEvent: RunnerEventListener;
   onWorker?: SessionOptions["onWorker"];
@@ -350,7 +363,10 @@ export async function startFromHandoff(
   // another, can come between this scan and that write.
   const session = await withHandoffClaim(handoff.sessionId, () => {
     refuseSecondStart(handoff.sessionId, true);
+    const transfer = options.liveLead;
+    if (transfer && !transfer.active()) throw new Error("The lead stopped during handoff.");
     return new Session({
+      ...(transfer ? { liveLead: transfer, budget: transfer.budget, promptGate: transfer.gate } : {}),
       connection,
       cwd,
       settings,

@@ -11,6 +11,27 @@ type Started = Extract<RunnerEvent, { type: "worker_started" }>;
  * The chief's own dispatch record owns the worktree location and access.
  * A report is text, never a source of authority for changing a checkout. */
 export function recoverLeadReports(record: SessionRecord, earlier: readonly SessionEvent[]) {
+  return missingReports(earlier, record.sessionId, message => record.append("desktop_workers", { recovered: true, message }));
+}
+
+/** Read-only envelopes for a transferred lead. Never copy checkout authority. */
+export function inheritedReports(record: SessionRecord, earlier: readonly SessionEvent[]): SessionEvent[] {
+  const from = earlier.find(e => e.type === "started_from");
+  if (!from?.liveLead || typeof from.sessionId !== "string" || !/^[\w-]+$/.test(from.sessionId) ||
+      from.sessionId === record.sessionId || runningIn(from.sessionId) !== undefined) return [];
+  let events: SessionEvent[];
+  try { events = readContinuationRecord(join(sessionsDir(), from.sessionId + ".jsonl"), () => {}); }
+  catch { return []; }
+  const start = events[0];
+  if (start?.sessionId !== from.sessionId || start.bot !== "quartermaster" || start.cwd !== earlier[0]?.cwd ||
+      !events.some(e => e.type === "handoff" && e.liveSuccessor === record.sessionId)) return [];
+  const recovered = missingReports(events, from.sessionId, message => ({
+    type: "desktop_workers", seq: -1, time: "", message,
+  }));
+  return [...events.filter(e => e.type === "desktop_workers" || (e.type === "user_message" && e.by === "worker reports")), ...recovered];
+}
+
+function missingReports(earlier: readonly SessionEvent[], chief: string, envelope: (message: unknown) => SessionEvent) {
   const waiting = new Map<string, Started>();
   const sizes = new Map<string, number>();
   for (const event of earlier) {
@@ -32,7 +53,7 @@ export function recoverLeadReports(record: SessionRecord, earlier: readonly Sess
     try { events = readContinuationRecord(join(sessionsDir(), workerId + ".jsonl"), () => {}); }
     catch { continue; }
     if (events[0]?.sessionId !== workerId || !events.some(e => e.type === "started_from" && e.kind === "brief" &&
-      e.chief === record.sessionId && e.toolCallId === toolCallId && e.job === job.job)) continue;
+      e.chief === chief && e.toolCallId === toolCallId && e.job === job.job)) continue;
     const report = events.find(e => e.type === "worker_report" && e.toolCallId === toolCallId && e.job === job.job);
     const groupSize = sizes.get(toolCallId)!;
     const worker = { sessionId: workerId, job: job.job, provider, model, access, worktree,
@@ -40,9 +61,9 @@ export function recoverLeadReports(record: SessionRecord, earlier: readonly Sess
       ...(!report ? { problem: "Stopped before a report was saved. Inspect any saved changes before continuing." } : {}) };
     const text = reportHeading({ sessionId: workerId, job: job.job, provider, model, access }, groupSize) + "\n\n" +
       (typeof report?.text === "string" ? report.text : worker.problem ?? "No report text.");
-    recovered.push(record.append("desktop_workers", { recovered: true, message: {
+    recovered.push(envelope({
       toolCallId, toolName: "delegate", content: [{ type: "text", text }], details: { groupSize, workers: [worker] },
-    } }));
+    }));
   }
   return recovered;
 }

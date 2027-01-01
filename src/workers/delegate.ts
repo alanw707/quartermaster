@@ -48,8 +48,8 @@ export function delegateParameters(roles: Record<string, string>, agents: readon
 /** The `delegate` tool for the chief `chief()` describes. */
 export function delegateTool(chief: () => Chief, roles: Record<string, string>, agents: readonly AgentProfile[] = [], requireAgent = false,
   dispatch?: () => ((id: string, job: Promise<ReturnType<typeof jobResult>>) => void) | undefined,
+  reservations = { count: 0 },
 ): UndescribedTool<ReturnType<typeof delegateParameters>> {
-  let reserved = 0;
   return {
     name: DELEGATE,
     readOnly: true,
@@ -68,11 +68,11 @@ export function delegateTool(chief: () => Chief, roles: Record<string, string>, 
         ? resolvePrompt("WORKER-COMPACT.md", host.cwd) : standard;
       // One prompt at a time from this call's workers: the chief's client has one place to answer (ticket 03).
       // Reserve the whole batch synchronously. Concurrent calls cannot share slots.
-      if (maxPerRun != null && reserved + jobs.length > maxPerRun) {
+      if (maxPerRun != null && reservations.count + jobs.length > maxPerRun) {
         throw new Error("No worker was started. Worker limit for this run reached or exceeded (workers.maxPerRun).");
       }
       host.reserveJobs?.(jobs.length);
-      reserved += jobs.length;
+      reservations.count += jobs.length;
       const gate = host.gate ?? promptGate();
       const submit = dispatch?.();
       const running = ready.map(async (job, i): Promise<JobReport> => {

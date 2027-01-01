@@ -151,7 +151,11 @@ function linkOf(path: string): { brief?: { chief: string } } {
   const start = parse(first);
   const from = parse(second);
   const brief = from?.type === "started_from" && from.kind === "brief" && typeof from.chief === "string" ? { chief: from.chief } : undefined;
-  const link = brief ? { brief } : {};
+  // A live handoff keeps one tree even after both leads and their workers
+  // have left memory. Ordinary handoffs still start independent trees.
+  const transfer = from?.type === "started_from" && from.liveLead === true && typeof from.sessionId === "string"
+    ? { chief: from.sessionId } : undefined;
+  const link = brief || transfer ? { brief: brief ?? transfer } : {};
   // A record with its first two lines whole says all it ever will about its chief.
   if (start && from) links.set(path, link);
   return link;

@@ -17,6 +17,9 @@ test("core pauses offscreen, honors reduced motion and survives lost graphics; s
     await page.addInitScript(() => {
       const w = globalThis as any;
       w.framesDrawn = [];
+      w.grids = [];
+      const raf = w.requestAnimationFrame.bind(w);
+      w.requestAnimationFrame = (cb: (time: number) => void) => raf((time: number) => cb(w.slow ? (w.time += 150) : time));
       w.said = [];
       const original = w.HTMLCanvasElement.prototype.getContext;
       w.HTMLCanvasElement.prototype.getContext = function(this: any, type: string, options: any) {
@@ -26,7 +29,7 @@ test("core pauses offscreen, honors reduced motion and survives lost graphics; s
       } as typeof original;
       const draw = w.WebGLRenderingContext.prototype.drawArrays;
       w.WebGLRenderingContext.prototype.drawArrays = function(this: any, mode: number, start: number, count: number) {
-        if (mode === this.LINES) w.framesDrawn.push(performance.now());
+        if (mode === this.LINES) { w.framesDrawn.push(performance.now()); w.grids.push(count); }
         else w.lights = count;
         draw.call(this, mode, start, count);
       };
@@ -49,6 +52,20 @@ test("core pauses offscreen, honors reduced motion and survives lost graphics; s
     const start = await frames();
     await page.waitForTimeout(500);
     expect(await frames() - start).toBeLessThanOrEqual(16);
+    await page.evaluate(() => {
+      const w = globalThis as any;
+      Object.defineProperty(w.document, "hidden", { configurable: true, value: true });
+      w.document.dispatchEvent(new Event("visibilitychange"));
+    });
+    const hidden = await frames();
+    await page.waitForTimeout(220);
+    expect(await frames()).toBe(hidden);
+    await page.evaluate(() => {
+      const w = globalThis as any;
+      delete w.document.hidden;
+      w.document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await page.waitForFunction(n => (globalThis as any).framesDrawn.length > n, hidden);
     await page.getByRole("button", { name: "Agent usage" }).click();
     await page.getByRole("dialog").waitFor();
     const covered = await frames();
@@ -75,6 +92,17 @@ test("core pauses offscreen, honors reduced motion and survives lost graphics; s
     expect(await page.evaluate(() => (globalThis as any).said)).toEqual([["A job finished.", true]]);
     await field.press("x");
     expect(await page.evaluate(() => (globalThis as any).stopped)).toBe(true);
+    await page.evaluate(() => {
+      const w = globalThis as any;
+      w.time = performance.now();
+      w.slow = true;
+    });
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.waitForFunction(() => (globalThis as any).grids.filter((n: number) => n === 128).length >= 7);
+    expect(await page.evaluate(() => Array.from(new Set((globalThis as any).grids)))).toEqual([2048, 512, 128]);
+    const stopped = await frames();
+    await page.waitForTimeout(250);
+    expect(await frames()).toBe(stopped);
     await canvas.evaluate(c => (c as any).getContext("webgl")!.getExtension("WEBGL_lose_context")!.loseContext());
     await page.locator(".cc-core canvas[data-ready]").waitFor({ state: "detached" });
     expect(await field.inputValue()).toBe("x");

@@ -2,7 +2,6 @@ import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { count, messageOf } from "../format.ts";
 import { go } from "../state/route.ts";
 import { workerSteps, type ListEntry } from "../state/session-list.ts";
-import { openSession } from "../state/sessions.ts";
 import { type CombinedWorker } from "../state/combined.ts";
 import { CombinedCall } from "./combined.tsx";
 import { post } from "../api.ts";
@@ -75,9 +74,7 @@ export function CenterJob({ entry, all, close, choose, conversation, top, intent
     if (!brief || !entry || stopping) return;
     setStopping(true);
     try {
-      const session = await openSession(brief.chief);
-      const error = await session.cancelWorker(entry.id);
-      if (error) setProblem(error);
+      await post(`/api/sessions/${encodeURIComponent(brief.chief)}/workers/${encodeURIComponent(entry.id)}/cancel`, {});
     } catch (e) { setProblem(messageOf(e)); }
     finally { setStopping(false); }
   };

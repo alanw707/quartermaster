@@ -1,3 +1,4 @@
+import { useQuestionOwner, WorkerDecision } from "../components/worker-decision.tsx";
 import { computed } from "@preact/signals";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api } from "../api.ts";
@@ -5,16 +6,13 @@ import { combinedTold } from "../state/combined.ts";
 import { verificationLine } from "../state/verification.ts";
 import { count, money, messageOf } from "../format.ts";
 import { CenterJob } from "../components/center-job.tsx";
-import { PermissionPrompt } from "../components/permission-prompt.tsx";
-import { BudgetPrompt } from "../components/budget-prompt.tsx";
-import { WorkflowGate } from "../components/workflow-gate.tsx";
-import { DialogModal } from "../components/dialog.tsx";
 import { CenterCore } from "../components/center-core.tsx";
 import { useCenterVoice } from "../state/center-voice.ts";
 import { Composer } from "../components/composer.tsx";
+import { EarlierMessages } from "../components/history.tsx";
 import { Markdown } from "../components/markdown.tsx";
 import { commandCenter, states, type Overview } from "../state/command-center.ts";
-import { workerSteps, conversationList, listKnown, listDisconnected, openListed, type ListEntry } from "../state/session-list.ts";
+import { listed, workerSteps, conversationList, listKnown, listDisconnected, openListed, type ListEntry } from "../state/session-list.ts";
 import { folderLabels } from "../state/session-words.ts";
 import { openSession, openSessions, type LiveSession } from "../state/sessions.ts";
 import { go, route } from "../state/route.ts";
@@ -35,11 +33,6 @@ function Conversation({ session, promptOwner = session, open }: { session: LiveS
       follow.current = log.current.scrollHeight - from.threadTop - log.current.clientHeight < 40;
     }
   }, [session.id]);
-  const question = promptOwner.entries.value.find(entry => (entry.kind === "prompt" || entry.kind === "budget") && entry.waiting.value);
-  const gate = promptOwner.gate.value;
-  const dialog = promptOwner.dialogs.value[0];
-  const asker = question?.kind === "prompt" && question.prompt.worker?.id || promptOwner.id;
-  const asking = conversationList.value.find(row => row.id === asker);
   const assigned = useMemo(() => {
     const groups = new Map<string, ListEntry[]>();
     for (const row of conversationList.value) {
@@ -52,8 +45,8 @@ function Conversation({ session, promptOwner = session, open }: { session: LiveS
     for (const rows of groups.values()) rows.sort((a, b) => a.brief!.job - b.brief!.job);
     return groups;
   }, [session.id, conversationList.value]);
-  const chief = conversationList.value.find(e => e.id === session.id);
-  const reviews = [...assigned.values()].flat().filter(row => row.changedFiles && row.status !== "running" && !chief?.reviewedWorkers?.includes(row.id));
+  const owners = useMemo(() => new Map(listed.value.map(row => [row.id, row])), [listed.value]);
+  const reviews = [...assigned.values()].flat().filter(row => row.changedFiles && row.status !== "running" && !owners.get(owners.get(row.id)?.brief?.chief ?? session.id)?.reviewedWorkers?.includes(row.id));
   const lastReview = [...combinedTold.value].filter(([key]) => key.startsWith(session.id + " ")).at(-1)?.[1];
   const verdict = session.verdict.value;
   const messages = session.entries.value.flatMap((entry, i) => {
@@ -75,7 +68,8 @@ function Conversation({ session, promptOwner = session, open }: { session: LiveS
   return <>
     <div class="cc-thread" ref={log} role="region" aria-label="Conversation" tabIndex={0}
       onScroll={e => { const el = e.currentTarget; follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40; }}>
-      {messages.length ? messages : <p>What would you like to work on?</p>}
+      {session.session.autoFrom && <EarlierMessages from={session.session.autoFrom} />}
+      {messages.length ? messages : !session.session.autoFrom && <p>What would you like to work on?</p>}
       {reviews.map(row => <div class="cc-decision" key={row.id} role="group" aria-label={"Changes from " + (row.title || row.route?.name || "worker")}>
         <strong>{row.title || row.route?.name || "Worker"} · {row.changedFiles} {row.changedFiles === 1 ? "file" : "files"} to review</strong>
         <button onClick={() => open(row, "accept")}>Accept…</button>
@@ -86,14 +80,7 @@ function Conversation({ session, promptOwner = session, open }: { session: LiveS
     </div>
     {session.connectionNotice.value && <p role="alert">{session.connectionNotice.value}</p>}
     {session.problem.value && <p role="alert">{session.problem.value}</p>}
-    {promptOwner !== session && promptOwner.problem.value && <p role="alert">{promptOwner.problem.value}</p>}
-    {(question || gate || dialog) && asking?.title && <strong class="cc-question">Decision for {asking.title}</strong>}
-    {question?.kind === "prompt" ? <PermissionPrompt key={promptOwner.id + question.prompt.toolCallId} prompt={question.prompt} waiting={question.waiting.value}
-      answer={(answer, prefix) => promptOwner.answer(question.prompt.toolCallId, answer, prefix)} /> :
-      question?.kind === "budget" ? <BudgetPrompt question={question.question} waiting={question.waiting.value}
-        answer={answer => promptOwner.answerBudget(answer)} /> :
-      gate ? <WorkflowGate gate={gate} busy={promptOwner.busy.value} answer={decision => promptOwner.answerGate(gate.stage, decision)} /> :
-      dialog && <DialogModal key={dialog.dialogId} dialog={dialog} answer={answer => promptOwner.answerDialog(dialog.dialogId, answer)} />}
+    <WorkerDecision session={session} promptOwner={promptOwner} />
     <Composer session={session} />
   </>;
 }
@@ -172,7 +159,9 @@ export function CommandCenter() {
   useEffect(() => { if (folder && (!started || created)) { picked = folder; setProject(folder); } }, [folder, created]);
   const tabs = openSessions.value;
   const [selected, select] = useState(new Map<string, string>());
-  const current = entries.find(e => e.id === (selected.get(folder ?? "") ?? started) && e.cwd === folder && e.live)
+  const selectedId = selected.get(folder ?? "") ?? started;
+  const current = entries.find(e => selectedId && e.autoFrom === selectedId && e.cwd === folder && e.live)
+    ?? entries.find(e => e.id === selectedId && e.cwd === folder && e.live)
     ?? entries.find(e => !e.brief && e.cwd === folder && e.live && tabs.has(e.id))
     ?? entries.find(e => !e.brief && e.cwd === folder && e.live);
   useEffect(() => {
@@ -181,14 +170,10 @@ export function CommandCenter() {
   const session = current && tabs.get(current.id);
   // Keep the draft and conversation anchored while other sessions in this
   // project ask for approval. Subscribe only to the next waiting owner.
-  const queue = entries.filter(e => e.cwd === folder && !e.brief && e.live?.status === "waiting")
+  const queue = listed.value.filter(e => e.cwd === folder && !e.brief && e.live?.status === "waiting")
     .sort((a,b) => (a.askedAt ?? "").localeCompare(b.askedAt ?? "") || a.id.localeCompare(b.id));
   const first = queue.find(e => e.id === current?.id) ?? queue[0];
-  useEffect(() => {
-    if (first && !openSessions.peek().has(first.id))
-      void openSession(first.id).catch(e => setOpenError(messageOf(e)));
-  }, [first?.id]);
-  const promptOwner = first && tabs.get(first.id);
+  const promptOwner = useQuestionOwner(first, setOpenError);
   const thinking = !!session?.busy.value && current?.live?.status !== "waiting" &&
     ![...session.workers.value.values()].some(worker => worker.state === "running");
   // Rerender the dashboard only when the composer crosses empty/non-empty.
@@ -221,7 +206,7 @@ export function CommandCenter() {
   const attention = jobs.filter(j => ["waiting", "stuck", "stopped"].includes(j.state));
   return <section class="cc" data-focus={focus} aria-label="Command center">
     <style>{css}</style>
-    {detail && <CenterJob intent={detail.intent} conversation={session?.id} top={currentRoute.view === "center" && currentRoute.job === detail.id ? currentRoute.jobTop : undefined} key={detail.id || "all"} all={entries} entry={entries.find(e => e.id === detail.id)}
+    {detail && <CenterJob intent={detail.intent} conversation={session?.id} top={currentRoute.view === "center" && currentRoute.job === detail.id ? currentRoute.jobTop : undefined} key={detail.id || "all"} all={entries} entry={listed.value.find(e => e.id === detail.id)}
       close={() => setDetail(detail.fromAll ? {} : undefined)} choose={open} />}
     {reportOpen && <AgentReport close={() => setReportOpen(false)} />}
     <header class="cc-top">
@@ -230,6 +215,8 @@ export function CommandCenter() {
         onChange={e => { setOpenError(""); setProject(e.currentTarget.value); }}>
         {[...projects].map(([path, label]) => <option key={path} value={path}>{label}</option>)}
       </select>}
+      {session?.start?.lead && [...session.workers.value.values()].some(w => w.state === "running") &&
+        <button onClick={() => void session.handOff(true)} title="Use fresh context and keep jobs running">Hand off now</button>}
       <button aria-pressed={voice.enabled} disabled={!voice.available && !voice.enabled}
         title={voice.available ? "Speak short updates on this device" : "No local English voice available"} onClick={voice.toggle}>Voice</button>
       <button aria-pressed={focus} onClick={() => { localStorage.setItem(focusKey, focus ? "0" : "1"); setFocus(!focus); }}>Focus</button>
