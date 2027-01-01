@@ -14,7 +14,7 @@ Open **App menu → Command center** to see work across projects. Choose a proje
 - Open a job to see progress, send a correction or stop just that job. **See every step** opens the detailed session. Use **All work** to find older jobs.
 - Review proposed changes before accepting. Check overlapping files and any failed checks. **Undo job changes** previews what can be restored without overwriting later edits.
 - **Focus** hides the side panels. **Voice** uses a local English voice when available and starts off. **Sessions** returns to your usual workspace.
-- **Tokens today** covers every project. **Agent usage** shows the last 30 days. Run `qm agents` for a local report.
+- **Tokens today** covers every project. **Agent usage** shows the last 30 days. Quartermaster lead requests, tokens and costs appear separately from worker results. Lead usage counts recorded turns in the period, including handoffs. Worker rows cover jobs started in the period. Use `qm agents` for the local report, `--days 7` for a week or `--all` for the whole history.
 
 For small changes an ordinary session can be faster and cheaper. In [24 matched runs](../.scratch/agent-team/astra-command-center.md), both modes passed every file check. The team used 79% more tokens overall. Choose a team when separate work or a second opinion is worth that cost.
 

@@ -1,7 +1,8 @@
 import { comparisons } from "./estimates.ts";
 import { parseArgs } from "node:util";
 import { fail } from "../cli-fail.ts";
-import { formatCost, groupCosts, type Cost } from "../cost.ts";
+import { firstLines } from "../record.ts";
+import { formatCost, groupCosts, sessionTotal, type Cost, type TurnUsage } from "../cost.ts";
 import { indexedSession, recordPaths } from "../sessions.ts";
 
 function empty(agent: string | null) {
@@ -10,13 +11,30 @@ function empty(agent: string | null) {
     unpriced: 0, costs: [] as Cost[] };
 }
 
+// Older v7 indexes predate the lead flag. Read just their start record on
+// demand, without invalidating cached spans or re-indexing large sessions.
+const legacyLeads = new WeakMap<object, boolean>();
+function isLead(path: string, index: ReturnType<typeof indexedSession>["index"]) {
+  const start = index.facts.find(e => e.type === "session_start");
+  if (!start) return false;
+  if (typeof start.lead === "boolean") return start.lead;
+  const known = legacyLeads.get(start);
+  if (known !== undefined) return known;
+  const header = JSON.parse(firstLines(path, 1)[0]!);
+  if (header.type !== "session_start" || header.sessionId !== start.sessionId) throw Error("Session header changed");
+  const lead = header.bot === "quartermaster";
+  legacyLeads.set(start, lead);
+  return lead;
+}
+
 /** Aggregate only compact index facts. A decision can live in a later chief session after handoff. */
 export function agentReport(days: number | null = 30, now = Date.now(), paths = recordPaths()) {
   const since = days === null ? -Infinity : now - days * 86_400_000;
   const decisions = new Map<string, { seqTime: string; kind: "accepted" | "discarded" }>();
   const workers: ReturnType<typeof indexedSession>[] = [];
   const chiefs = new Map<string, ReturnType<typeof indexedSession>>();
-  let skipped = 0;
+  let skipped = 0, leadSessions = 0;
+  const leadTurns: TurnUsage[] = [];
   for (const path of paths) {
     let record;
     try { record = indexedSession(path); }
@@ -31,6 +49,15 @@ export function agentReport(days: number | null = 30, now = Date.now(), paths = 
       continue;
     }
     chiefs.set(summary.id, record);
+    const turns = index.facts.filter(e => e.type === "turn_usage" && (days === null || Date.parse(e.time) >= since));
+    if (turns.length) {
+      try {
+        if (isLead(path, index)) {
+          leadSessions++;
+          for (const turn of turns) if (turn.tokens) leadTurns.push(turn as unknown as TurnUsage);
+        }
+      } catch { skipped++; }
+    }
     for (const event of index.facts) {
       if (typeof event.workerId !== "string") continue;
       const kind = event.type === "worker_discarded" ? "discarded" : event.type === "worker_accepted" && event.applied ? "accepted" : null;
@@ -70,7 +97,12 @@ export function agentReport(days: number | null = 30, now = Date.now(), paths = 
       msPerJob: row.timedJobs ? row.elapsedMs / row.timedJobs : null,
       costPerJob: cost ? { ...cost, amount: cost.amount / row.jobs, alsoIn: cost.alsoIn?.map(x => ({ ...x, amount: x.amount / row.jobs })) } : null };
   });
-  return { days, skipped, rows, method: "Estimates require 10 finished jobs with size data on each side. Tokens: four characters per token at unchanged request counts, including loaded skills and each chief list once. Cost: same usage at chief rates, including cache. Never add the two.", notice: "Agents get different work. These figures show trends, not proof." };
+  const total = sessionTotal(leadTurns);
+  const lead = { sessions: leadSessions, requests: leadTurns.reduce((n, t) => n + (t.requests ?? 0), 0),
+    tokens: total.tokens.input + total.tokens.output + total.tokens.cacheRead + total.tokens.cacheWrite,
+    costs: total.cost ? [total.cost] : total.costs ?? [],
+    unpriced: Object.values(total.unknownTurns ?? {}).reduce((sum, count) => sum + count, 0) };
+  return { days, skipped, rows, lead, method: "Estimates require 10 finished jobs with size data on each side. Tokens: four characters per token at unchanged request counts, including loaded skills and each chief list once. Cost: same usage at chief rates, including cache. Never add the two.", notice: "Agents get different work. These figures show trends, not proof." };
 }
 
 function tokenEstimate(n?: number): string {
@@ -89,6 +121,9 @@ export function agentsCommand(args: string[]) {
   if ((values.all && values.days !== undefined) || !Number.isSafeInteger(days) || days < 1) fail("usage: qm agents [--days <positive integer> | --all] [--json]");
   const report = agentReport(values.all ? null : days);
   if (values.json) return console.log(JSON.stringify(report));
+  const { lead } = report;
+  if (lead.sessions) console.log(["Quartermaster lead", lead.sessions + " sessions", lead.requests + " requests", lead.tokens + " tokens",
+    ...lead.costs.map(c => formatCost(c)), ...(lead.unpriced ? [lead.unpriced + " unpriced turns"] : [])].join("\t"));
   if (!report.rows.length) return console.log("No worker jobs in this period.");
   console.log("Agent\tJobs\tFinished\tFailed\tStopped\tIncomplete\tRefused\tTokens/job\tCost/job\tSeconds/job\tAccepted\tSent back\tDiscarded\tUndecided\tEstimated tokens\tEstimated chief-model difference");
   for (const r of report.rows) console.log([r.agent ?? "Without agent", r.jobs, r.finished, r.failed, r.stopped, r.incomplete, r.refused,

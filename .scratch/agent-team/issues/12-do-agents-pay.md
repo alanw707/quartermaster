@@ -21,14 +21,14 @@ GitHub: #285
 **Reported**
 
 - [ ] One module works the figures out. `qm agents` prints them, with `--json` for all of it, and ticket 07 puts them on the Agents page in 0.7.0. The command center's Tokens panel links to the command's figures until then.
-- [ ] A lead's own requests are counted separately, so the cost of having one is never hidden in the agents' figures (ticket 20).
-- [ ] The last 30 days by default, or `--days <n>`, or `--all`.
+- [x] A lead's own requests are counted separately, so the cost of having one is never hidden in the agents' figures (ticket 20).
+- [x] The last 30 days by default, or `--days <n>`, or `--all`.
 - [ ] One row per agent and one for workers without an agent: jobs, tokens and cost per job, time, finished or failed. For those that write: accepted, sent back, discarded, and not yet decided.
 - [ ] Measured figures and estimates are in separate columns, and a line under the table says how the estimates are made.
 - [ ] Two estimates, never added together, since they overlap: tokens not sent, and the same tokens priced on the chief's model (`src/reprice.ts`). Cached tokens count at the cached price.
 - [ ] What agents add is subtracted: the list in the chief's requests, counted once per chief and not per job, and loaded skills. A loss is shown as "extra", not hidden.
 - [ ] A missing price shows tokens without a cost. Different currencies or units are never summed.
-- [ ] With fewer than 10 finished jobs on either side, no comparison is made and it says so.
+- [x] With fewer than 10 finished jobs on either side, no comparison is made and it says so.
 - [ ] It says once that agents get different work, so the figures show a trend and not proof.
 - [ ] A worker from before this ticket counts as one without an agent, and only in the measured figures.
 - [ ] Right with 300 workers, across a Handoff, and with a worker whose chief was deleted. Reads each record once and through the session index, so a second run is quick.

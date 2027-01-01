@@ -151,7 +151,14 @@ function AgentReport({ close }: { close: () => void }) {
     <header><h2 id="cc-report-title">Agent usage · Last 30 days</h2>
       <button onClick={() => ref.current?.close()}>Close</button></header>
     {error ? <p role="alert">{error}</p> : !report ? <p role="status">Loading agent usage…</p>
-      : !report.rows.length ? <p>No worker jobs in this period.</p> : <>
+      : <>
+      {!!report.lead?.sessions && <section aria-label="Lead usage">
+        <h3>Quartermaster lead</h3>
+        <p>{count(report.lead.requests)} requests · {count(report.lead.tokens)} tokens · Excludes workers</p>
+        {report.lead.costs.map((c, i) => <p key={i}>{c.provider} · {money(c)}</p>)}
+        {!!report.lead.unpriced && <p>{report.lead.unpriced} turns without a price</p>}
+      </section>}
+      {!report.rows.length && <p>No worker jobs in this period.</p>}
       <p>{report.notice}</p>
       {report.rows.map(r => {
         const delta = r.estimates?.chiefModelSavings;

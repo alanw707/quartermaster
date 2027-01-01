@@ -17,7 +17,7 @@ test("daily totals span projects, include cached tokens and load the agent repor
     for (const [i, id] of ["one", "two", "worker", "yesterday"].entries()) {
       const events = [
         { type: "session_start", sessionId: id, cwd: join(box.work, id), provider: "test", model: "a",
-          ...(i === 2 ? { agent: { name: "developer" } } : {}) },
+          ...(i === 2 ? { agent: { name: "developer" } } : i === 0 ? { bot: "quartermaster" } : {}) },
         ...(i === 2 ? [{ type: "started_from", kind: "brief", chief: "one", access: "write", job: 1, toolCallId: "call" }] : []),
         { type: "turn_usage", turn: 1, provider: "test", model: "a", requests: 1, cost: i === 2 ? null : { provider: "test", unit: i ? "credits" : "USD", amount: 2 },
           tokens: { input: 10, output: 3, cacheRead: 5, cacheWrite: 2 } },
@@ -44,6 +44,7 @@ test("daily totals span projects, include cached tokens and load the agent repor
     expect(totals.costs.map(c => [c.unit, c.amount]).sort()).toEqual([["USD", 2], ["credits", 2]]);
     await page.getByRole("button", { name: "Agent usage" }).click();
     const dialog = page.getByRole("dialog");
+    await dialog.getByRole("region", { name: "Lead usage" }).getByText(/20 tokens · Excludes workers/).waitFor();
     await dialog.getByText(/developer.*1 of 1 finished/).waitFor();
     expect(await dialog.innerText()).not.toContain("private report");
     expect(reports).toBe(1);
