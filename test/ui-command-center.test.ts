@@ -32,6 +32,13 @@ test("Command center keeps the draft and earlier conversation during a live hand
     await field.press("Enter");
     const transfer = page.getByRole("button", { name: "Hand off now" });
     await transfer.waitFor();
+    await field.fill("What's running?");
+    await page.getByRole("button", { name: "Show here" }).click();
+    const answer = page.getByRole("region", { name: "Local answer" });
+    await answer.getByText("Running now").waitFor();
+    expect(await answer.getByRole("button").count()).toBeGreaterThan(1);
+    expect(fake.requests.length).toBe(2);
+    await answer.getByRole("button", { name: "Dismiss local answer" }).click();
     await field.fill("Can you respond now?");
     await transfer.click();
     await page.locator(".cc-thread .conversation-history").getByText("Look up status").waitFor();
@@ -86,6 +93,12 @@ test("Command center follows real sessions, preserves drafts and Focus, and watc
     await field.press("Enter");
     await page.locator(".cc-thread").getByText("Build checked.").waitFor();
     await page.locator(".cc-total", { hasText: "120" }).waitFor();
+    await field.fill("How many tokens did I use today?");
+    await field.press("Enter");
+    const answer = page.getByRole("region", { name: "Local answer" });
+    await answer.getByText(/120 tokens from recorded turns/).waitFor();
+    expect(fake.requests.length).toBe(1);
+    await answer.getByRole("button", { name: "Dismiss local answer" }).click();
     await field.fill("Keep my draft");
     for (const width of [1440, 320, 1920]) {
       await page.setViewportSize({ width, height: 880 });
@@ -129,15 +142,40 @@ test("Command center follows real sessions, preserves drafts and Focus, and watc
     const other = await core.api("/api/sessions", { method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ provider: "anthropic", model: "claude-sonnet-4-5", permissionLevel: "ask", cwd: box.work }) });
     const { id } = await other.json() as { id: string };
-    fake.script({ chunks: [], toolUse: { id: "another", name: "shell", input: { command: "echo another", summary: "Another check" } } },
-      { chunks: ["Skipped."] });
+    fake.script({ chunks: [], toolUse: { id: "another", name: "shell", input: { command: "echo another", summary: "Another check" } } });
     await core.api("/api/sessions/" + id + "/messages", { method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ text: "Check another task" }) });
     await prompt.getByText("echo another", { exact: false }).first().waitFor();
     expect(await field.inputValue()).toBe("Keep this while I decide");
+    const third = await core.api("/api/sessions", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ provider: "anthropic", model: "claude-sonnet-4-5", permissionLevel: "ask", cwd: box.work }) });
+    const thirdId = (await third.json() as { id: string }).id;
+    fake.script({ chunks: [], toolUse: { id: "third", name: "shell", input: { command: "echo third", summary: "Third check" } } },
+      { chunks: ["Skipped third."] }, { chunks: ["Skipped second."] });
+    await core.api("/api/sessions/" + thirdId + "/messages", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text: "Third job" }) });
+    await page.locator(".cc-core").getByText(/2 need you/).waitFor();
+    expect(await prompt.count()).toBe(1);
+    await page.locator(".cc-attention").getByRole("button", { name: /Third job/ }).click();
+    await prompt.getByText("echo third", { exact: false }).first().waitFor();
+    expect(await field.inputValue()).toBe("Keep this while I decide");
+    expect(await prompt.count()).toBe(1);
+    await prompt.getByRole("button", { name: "Deny" }).click();
+    await prompt.getByText("echo another", { exact: false }).first().waitFor();
+    await page.locator(".cc-thread").getByText("Third job · Denied").waitFor();
+    expect(await field.inputValue()).toBe("Keep this while I decide");
     await prompt.getByRole("button", { name: "Deny" }).click();
     await prompt.waitFor({ state: "detached" });
     expect(await field.inputValue()).toBe("Keep this while I decide");
+    fake.script({ chunks: [], status: 400, errorMessage: "Example request rejected" });
+    await field.fill("Check my fixtures");
+    await field.press("Enter");
+    const failure = page.locator(".cc-failure").last();
+    await failure.getByText(/Example request rejected/).waitFor();
+    const requests = fake.requests.length;
+    await failure.getByRole("button", { name: "Edit request" }).click();
+    expect(await field.inputValue()).toBe("Check my fixtures");
+    expect(fake.requests.length).toBe(requests);
     expect(errors).toEqual([]);
   } finally {
     await browser.close();

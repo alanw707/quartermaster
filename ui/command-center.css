@@ -41,6 +41,17 @@
 .cc-core span {color:var(--tone);font-variant-numeric:tabular-nums}
 .cc-begin {margin:auto;text-align:center;overflow-wrap:anywhere}
 .cc-attention {max-height:25%;overflow:auto;flex:none}
+.cc-failure {padding-inline-start:14px;border-inline-start:3px solid #ff918f;margin-block:1rem}
+.cc-failure strong {color:#ffaaa6}
+.cc .cc-failure button:disabled {color:var(--quiet);text-decoration:none;cursor:default}
+.cc-failure p {margin:.25rem 0;white-space:pre-wrap}
+.cc-failure button {margin-inline-end:18px}
+.cc-answer {margin-block:1rem;padding-block:.6rem;border-block:1px solid var(--edge)}
+.cc-answer header {display:flex;align-items:baseline;flex-wrap:wrap;gap:.25rem .75rem}
+.cc-answer header small {color:var(--quiet)}
+.cc-answer header button {margin-left:auto}
+.cc-answer p {margin:.25rem 0}
+.cc-answer > button {display:block;text-align:left;white-space:normal;overflow-wrap:anywhere;min-height:36px}
 .cc-thread {flex:1;min-height:120px;overflow:auto;overflow-wrap:anywhere;line-height:1.6}
 .cc-middle > :is(.cc-thread,#composer) {width:100%;max-width:74ch;margin-inline:auto;box-sizing:border-box}
 .cc-user {margin:20px 0 20px auto;max-width:80%;width:fit-content;background:#133552;border-radius:14px 14px 3px 14px;padding:9px 14px;white-space:pre-wrap}

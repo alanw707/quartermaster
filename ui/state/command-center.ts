@@ -5,9 +5,42 @@ export const states = {
   working: ["◌", "Working"], done: ["✓", "Done"], idle: ["○", "Ready"],
 } as const;
 export type JobState = keyof typeof states;
+// Only exact, standalone questions. A filename, extra clause or instruction
+// must still reach the model. No transcript content goes into this matcher.
+export function statusQuestion(text: string) {
+  const q = text.trim().toLowerCase().replace(/[?!.]+$/, "").replace(/’/g, "'").replace(/[ \t]+/g, " ");
+  if (/^(?:what(?:'s| is) running|which (?:jobs|agents) are running|show (?:running|active) jobs)(?: (?:right )?now)?$/.test(q)) return "working";
+  if (/^(?:what(?:'s| is) waiting(?: (?:on|for) me)?|what needs my (?:attention|approval)|show pending approvals)$/.test(q)) return "waiting";
+  if (/^(?:how many tokens (?:have i used|did i use|have we used|did we use)|how much (?:have i spent|did i spend|have we spent|did we spend)|(?:show )?(?:tokens|token usage|spending)) today$/.test(q)) return "usage";
+}
+
 export type Overview = {
+  costs?: import("../../src/cost.ts").Cost[];
+  unpriced?: number;
   transitions?: Record<string, { time: number; event: string }[]>;
   tokens: number; partial: boolean; actions: Record<string, string>; stopped: string[] };
+
+/** A handoff collapses the old lead into the new one. The original
+ * owner still records reviews and may be waiting for worker permission. */
+export function centerEntries(visible: ListEntry[], records: ListEntry[]) {
+  const byId = new Map(records.map(e => [e.id, e]));
+  return visible.map(entry => {
+    if (!entry.autoFrom || entry.brief) return entry;
+    const reviewed = new Set(entry.reviewedWorkers);
+    const seen = new Set([entry.id]);
+    let live = entry.live;
+    let previous = entry.autoFrom;
+    while (previous && !seen.has(previous)) {
+      seen.add(previous);
+      const earlier = byId.get(previous);
+      if (!earlier || earlier.cwd !== entry.cwd || earlier.brief) break;
+      if (earlier.live?.status === "waiting" && live?.status !== "waiting") live = earlier.live;
+      for (const id of earlier.reviewedWorkers ?? []) reviewed.add(id);
+      previous = earlier.autoFrom ?? "";
+    }
+    return { ...entry, live, reviewedWorkers: [...reviewed] };
+  });
+}
 
 export function commandCenter(entries: ListEntry[], since: number, activity: Overview, thinking = false, typing = false) {
   const byId = new Map(entries.map(e => [e.id, e]));

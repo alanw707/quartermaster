@@ -9,11 +9,12 @@ Open **App menu → Command center** to see work across projects. Choose a proje
 ![Command center showing two example projects and six workers](images/command-center.png)
 
 - **Steer** changes direction during a turn. **Queue** waits until the current turn finishes.
+- Ask **What's running?**, **What's waiting on me?** or **How many tokens did I use today?** in Command center. **Show here** uses the dashboard records across projects and leaves running work alone. Daily usage covers recorded turns, including cache reads. Costs stay separate by provider and unit. Attachments and queued instructions go to the model.
 - **Hand off now** starts a fresh session in the same conversation while the lead is waiting for jobs. You can send another message immediately. The new lead gets a summary and the job reports as they arrive. Earlier messages stay visible. Finish any queued messages first. In the session menu, **Hand off after jobs finish** waits and includes all results in the summary.
 - Open a job to see progress, send a correction or stop just that job. **See every step** opens the detailed session. Use **All work** to find older jobs.
 - Review proposed changes before accepting. Check overlapping files and any failed checks. **Undo job changes** previews what can be restored without overwriting later edits.
 - **Focus** hides the side panels. **Voice** uses a local English voice when available and starts off. **Sessions** returns to your usual workspace.
-- **Tokens today** covers every project. **Agent usage** shows the last 30 days. Run `qm agents` for a local report.
+- **Tokens today** covers every project. **Agent usage** shows the last 30 days. Quartermaster lead requests, tokens and costs appear separately from worker results. Lead usage counts recorded turns in the period, including handoffs. Worker rows cover jobs started in the period. Use `qm agents` for the local report, `--days 7` for a week or `--all` for the whole history.
 
 For small changes an ordinary session can be faster and cheaper. In [24 matched runs](../.scratch/agent-team/astra-command-center.md), both modes passed every file check. The team used 79% more tokens overall. Choose a team when separate work or a second opinion is worth that cost.
 

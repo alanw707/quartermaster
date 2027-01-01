@@ -91,7 +91,7 @@ function summaryFact(e: SessionEvent): SessionEvent | undefined {
       const valid = typeof agent === "string" && /^[a-z0-9][a-z0-9-]{0,39}$/.test(agent);
       const route = workerRoute(e.agent);
       const sizes = agentSizes(e.agentSizes);
-      return { ...base, sessionId, provider, model, cwd: e.cwd, ...(valid ? { agentName: agent } : {}), ...(route && { route }), ...(sizes && { agentSizes: sizes }) };
+      return { ...base, sessionId, provider, model, cwd: e.cwd, lead: e.bot === "quartermaster", ...(valid ? { agentName: agent } : {}), ...(route && { route }), ...(sizes && { agentSizes: sizes }) };
     }
     case "permission": return e.decision === "denied" ? base : undefined;
     case "model_changed": return { ...base, provider, model };

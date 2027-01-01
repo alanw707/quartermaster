@@ -76,6 +76,32 @@ test("estimates require ten on each side, charge the chief once, and price cache
   } finally { box.cleanup(); }
 });
 
+test("lead usage spans handoffs and excludes ordinary sessions, workers, and turns outside the period", () => {
+  const box = sandbox();
+  const now = Date.parse("2026-12-15T00:00:00Z");
+  try {
+    const files = ["lead", "next", "plain", "worker"].map(id => {
+      const path = join(box.work, id + ".jsonl");
+      const turn = { type: "turn_usage", provider: "codex", requests: 2,
+        tokens: { input: 9, output: 3, cacheRead: 7, cacheWrite: 1 },
+        cost: id === "next" ? null : { provider: "codex", unit: "USD", amount: 1, notional: true } };
+      const events = [{ type: "session_start", sessionId: id, ...(id !== "plain" ? { bot: "quartermaster" } : {}) },
+        ...(id === "worker" ? [{ type: "started_from", kind: "brief", chief: "lead", access: "read" }] :
+          id === "next" ? [{ type: "started_from", sessionId: "lead", autoContinueCount: 0 }] : []),
+        { ...turn, time: "2026-10-01T00:00:00Z" }, turn];
+      writeFileSync(path, events.map((e, seq) => JSON.stringify({ seq, time: new Date(now - 1000).toISOString(), ...e })).join("\n") + "\n");
+      return path;
+    });
+    const lead = agentReport(30, now, files).lead;
+    expect(lead).toEqual({ sessions: 2, requests: 4, tokens: 40, unpriced: 1,
+      costs: [{ provider: "codex", unit: "USD", amount: 1, notional: true }] });
+    expect(agentReport(null, now, files).lead.tokens).toBe(80);
+    // Simulate a persisted index created before the lead flag was stored.
+    delete indexedSession(files[0]!).index.facts[0]!.lead;
+    expect(agentReport(30, now, files).lead).toEqual(lead);
+  } finally { box.cleanup(); }
+});
+
 test("qm agents supports JSON, a bounded date range and mutually exclusive switches", async () => {
   const box = sandbox();
   try {
