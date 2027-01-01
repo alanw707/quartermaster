@@ -22,7 +22,7 @@ export function patiently<T>(work: () => T): T {
 // The lock names its owner (running-mark.ts), so a recovery can prove that owner gone (#104).
 const LOCK_WAIT_MS = 10_000;
 
-export function withFileLock<T>(path: string, work: () => T): T {
+function acquire(path: string, busy?: Error): string {
   mkdirSync(dirname(path), { recursive: true });
   const lock = `${path}.lock`;
   const deadline = Date.now() + LOCK_WAIT_MS;
@@ -41,10 +41,26 @@ export function withFileLock<T>(path: string, work: () => T): T {
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code ?? "";
       if (code !== "EEXIST" && !BUSY.has(code)) throw error;
+      if (busy) throw busy;
       if (Date.now() > deadline) throw new Error(`could not lock ${path}: ${lock} is held. If no qm is running, remove it.`);
       Bun.sleepSync(5 + Math.floor(Math.random() * 10));
     }
   }
+  return lock;
+}
+
+/** Long operations must not block the event loop waiting for another operation to finish. */
+export async function tryFileLock<T>(path: string, busy: Error, work: () => Promise<T>): Promise<T> {
+  const lock = acquire(path, busy);
+  try {
+    return await work();
+  } finally {
+    patiently(() => rmSync(lock, { force: true }));
+  }
+}
+
+export function withFileLock<T>(path: string, work: () => T): T {
+  const lock = acquire(path);
   try {
     return work();
   } finally {

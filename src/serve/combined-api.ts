@@ -1,7 +1,7 @@
 import { briefText } from "../workers/jobs.ts";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
-import { sha256 } from "../checkpoints/store.ts";
+import { revisionOf, withWorkerClaim, WorkerBusy } from "../workers/review.ts";
 import { sessionStore } from "../checkpoints/session-store.ts";
 import type { RestoredFile } from "../checkpoints/restore.ts";
 import { verdictView, type VerdictView } from "../checks/view.ts";
@@ -218,11 +218,6 @@ function cwdOf(events: readonly SessionEvent[]): string {
   return String(start.cwd);
 }
 
-// workerFiles returns sorted paths. Hash raw bytes so an empty file and a deletion differ.
-function revisionOf(files: WorkerFile[]): string {
-  return sha256(JSON.stringify(files.map(({ path, base, theirs }) => [path, base && sha256(base), theirs && sha256(theirs)])));
-}
-
 type WritingWorker = DetailsWorker & { sessionId: string; worktree: NonNullable<DetailsWorker["worktree"]> };
 
 async function changesOf(worker: WritingWorker): Promise<WorkerFile[]> {
@@ -250,9 +245,14 @@ export function addCombinedRoutes(router: Router, live: LiveSessions): void {
     if (typeof revision !== "string") throw new ApiError(409, "Review the worker’s changes before continuing.");
     changing.add(id);
     try {
-      if (revisionOf(await changesOf(worker)) !== revision) throw new ApiError(409, "The worker’s files changed. Review the latest changes and try again.");
-      if (live.workerRunning(worker.sessionId) || live.get(id)?.busy) throw new ApiError(409, "A turn is running. Try again when it ends.");
-      return await act();
+      return await withWorkerClaim(worker.sessionId, async () => {
+        if (revisionOf(await changesOf(worker)) !== revision) throw new ApiError(409, "The worker’s files changed. Review the latest changes and try again.");
+        if (live.workerRunning(worker.sessionId) || live.get(id)?.busy) throw new ApiError(409, "A turn is running. Try again when it ends.");
+        return act();
+      });
+    } catch (error) {
+      if (error instanceof WorkerBusy) throw new ApiError(409, error.message);
+      throw error;
     } finally {
       changing.delete(id);
     }

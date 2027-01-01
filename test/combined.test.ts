@@ -67,6 +67,22 @@ afterEach(async () => {
   }
 });
 
+test("a worker claim excludes another process across awaits and releases after a failed review", async () => {
+  const { withWorkerClaim } = await import("../src/workers/review.ts");
+  const id = newSessionId();
+  await expect(withWorkerClaim(id, async () => {
+    await Bun.sleep(1);
+    const child = Bun.spawnSync([process.execPath, "-e", `
+      import { withWorkerClaim, WorkerBusy } from './src/workers/review.ts';
+      try { await withWorkerClaim('${id}', async () => {}); process.exit(1); }
+      catch (error) { if (!(error instanceof WorkerBusy)) throw error; }
+    `], { env: { ...process.env } });
+    expect(child.exitCode, child.stderr.toString()).toBe(0);
+    throw new Error("review cancelled");
+  })).rejects.toThrow("review cancelled");
+  expect(await withWorkerClaim(id, async () => true)).toBe(true);
+});
+
 async function chief() {
   const sessionId = newSessionId();
   const settings = loadSettings(work);
