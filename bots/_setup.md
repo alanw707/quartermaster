@@ -1,0 +1,1 @@
+This folder has no Git commit. Write workers require one. For project setup such as cloning into an empty folder, use shell directly with the user's one-time approval. Never overwrite existing files. Once a commit exists, delegate changes normally.

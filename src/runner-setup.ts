@@ -19,6 +19,8 @@ import { gitRepo } from "./checkpoints/git.ts";
 import { SeenFiles } from "./checkpoints/seen.ts";
 import { shellJournal } from "./checkpoints/shell-journal.ts";
 import { scanShellTools, ShellScan } from "./checkpoints/shell-scan.ts";
+import setupNote from "../bots/_setup.md" with { type: "text" };
+import outsideNote from "../bots/_outside.md" with { type: "text" };
 import { BOT_TOOLS, botProfile, botTeam, isBot } from "./bots.ts";
 import { agentToolPolicy, recordedAgentTools } from "./agents/tool-policy.ts";
 import { agentChoices, leftOutNotice, loadAgents } from "./agents/profiles.ts";
@@ -162,15 +164,15 @@ export function prepareProject(this: RunnerContext, options: SessionOptions, { r
   const selectedBot = earlier ? earlier[0]?.bot : brief ? undefined : this.settings.bot;
   if (selectedBot !== undefined) {
     if (!isBot(selectedBot) || brief) throw new Error("Invalid bot session");
-    this.bot = botProfile(selectedBot);
+    this.bot = botProfile(selectedBot, earlier ? earlier[0]?.botRoutes ?? {} : undefined);
   }
   const setupShell = this.bot?.name === "quartermaster" && options.coordinate &&
     (recorded ? recorded.tools.some(tool => tool.name === "shell") || recorded.lookup?.includes("shell") : this.settings.setupShell);
   if (this.bot) this.settings.setupShell = !!setupShell;
   if (setupShell && this.bot && !recorded) {
-    this.bot.persona.text += "\n\nThis folder has no Git commit. Write workers require one. For project setup such as cloning into an empty folder, use shell directly with the user's one-time approval. Never overwrite existing files. Once a commit exists, delegate changes normally.";
+    this.bot.persona.text += "\n\n" + setupNote.trim();
   }
-  if (this.bot?.name === "quartermaster" && options.coordinate && !recorded) this.bot.persona.text += "\nFor an external file or directory, call read or ls with its absolute path to request one-time permission. For edits in another project, suggest Change folder.";
+  if (this.bot?.name === "quartermaster" && options.coordinate && !recorded) this.bot.persona.text += "\n" + outsideNote.trim();
   const names = this.bot ? (setupShell ? [...BOT_TOOLS, "shell"] : BOT_TOOLS) : earlier ? recordedAgentTools(earlier[0]?.agent) : options.agent?.tools;
   const policy = agentToolPolicy(names, brief?.access === "read" && !!(options.agent || earlier?.[0]?.agent));
   this.agentSearch = names?.includes(WEB_SEARCH) ?? false;

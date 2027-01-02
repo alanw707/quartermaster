@@ -120,7 +120,7 @@ export async function checkPermission(this: RunnerContext, toolCallId: string, n
   this.outsideOnce = undefined;
   const op = asOp(asked, askedArgs);
   const path = (op.args as { path?: unknown } | undefined)?.path;
-  const target = this.options.coordinate && !this.options.agent && !this.access && (op.name === "read" || op.name === "ls") &&
+  const target = this.bot?.name === "quartermaster" && this.options.coordinate && !this.options.agent && !this.access && (op.name === "read" || op.name === "ls") &&
     typeof path === "string" && !/^(skill:|[\\/]{2})|[\x00-\x1f]/i.test(path) ? resolve(this.cwd, path) : undefined;
   const outside = target && !inside(this.cwd, target) && !this.skillReadRoots.some(root => inside(root, target)) ? target : undefined;
   const proposal = outside ? { proposal: "" } : asked === "shell" && typeof command === "string" ? { proposal: setupShell ? "" : proposePrefix(command) } : {};

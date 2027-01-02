@@ -1,3 +1,5 @@
+import routingNote from "../bots/_routing.md" with { type: "text" };
+import assignment from "../bots/_assignment.md" with { type: "text" };
 import quartermaster from "../bots/quartermaster.md" with { type: "text" };
 import lookout from "../bots/lookout.md" with { type: "text" };
 import caretaker from "../bots/caretaker.md" with { type: "text" };
@@ -86,12 +88,18 @@ export function isBot(value: unknown): value is BotName {
   return isBuiltin(value) || (validId(value) && library().bots.some(b => b.id === value));
 }
 
-export function botProfile(name: BotName) {
+// Keep persona contents out of the lead record. A changed route must never silently
+// substitute a different role or instructions for the one the conversation offered.
+export function routeDigests(routes: BotCard[]) {
+  return Object.fromEntries(routes.map(card => [card.id, sha256(JSON.stringify(card))]));
+}
+export function botProfile(name: BotName, recordedRoutes?: unknown) {
   const { bots } = library();
   const card = bots.find(b => b.id === name);
   if (!card) throw Error("Unknown bot: " + name);
-  const routes = name === "quartermaster" ? bots.filter(b => b.automatic && b.id !== name) : [];
-  const routing = routes.length ? "\n\nAutomatically delegate matching tasks to the most specific bot-* agent in delegate. Give it a self-contained brief and the least access needed. Report its result here. Use a specialist for other work." : "";
+  const routes = name === "quartermaster" ? bots.filter(b => b.automatic && b.id !== name &&
+    (recordedRoutes === undefined || (recordedRoutes as Record<string,string>)?.[b.id] === sha256(JSON.stringify(b)))) : [];
+  const routing = routes.length ? "\n\n" + routingNote.trim() : "";
   return { name, agents: card.agents, routes, persona: { name: `bots/${name}.md`, text: card.persona + routing,
     source: card.modified ? file() : "builtin", layer: card.modified ? "user" as const : "builtin" as const } };
 }
@@ -104,7 +112,7 @@ export function botTeam(bot: ReturnType<typeof botProfile>, off: readonly string
     const base = team.agents.find(a => a.name === card.specialist);
     const name = "bot-" + card.id;
     if (!base || off.includes(name)) continue;
-    const instructions = [card.persona, "You are the assigned worker. Complete the brief within your tools. Report blockers to Quartermaster."].join("\n\n");
+    const instructions = [card.persona, assignment.trim()].join("\n\n");
     team.agents.push({ ...base, name, instructions, botRoute: true, description: isBuiltin(card.id) ? card.description : card.label + " — " + card.description,
       hash: sha256(instructions), layer: card.modified ? "user" : "builtin", source: card.modified ? file() : "builtin" });
   }

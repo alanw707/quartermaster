@@ -34,12 +34,11 @@
   .bot-detail {animation:bot-enter 150ms ease-out}
   @keyframes bot-enter {from {opacity:.74;transform:translateY(3px)}}
 }
+.bot-picker {display:none}
 @container bots (max-width:47rem) {
   .bot-layout {grid-template-columns:minmax(0,1fr);padding-top:.75rem;gap:1rem}
-  .bot-layout nav {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(10rem,100%),1fr))}
-  .bot-layout nav button {grid-template-columns:20px minmax(0,1fr);padding:.45rem;font-size:var(--text-sm)}
-  .bot-layout nav small {display:none}
-  .bot-layout:has(form) nav {display:none}
+  .bot-picker {display:block;width:100%;min-width:0;min-height:42px;text-overflow:ellipsis}
+  .bot-layout nav {display:none}
   .bot-layout:has(form) .bot-detail {border-top:0;padding-top:0}
   .bot-detail {border-top:1px solid var(--line);padding-top:1rem}
 }

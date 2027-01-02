@@ -18,6 +18,11 @@ try {
         await page.setViewportSize({ width, height: 850 });
         await page.emulateMedia({ colorScheme: width > 600 ? "dark" : "light", reducedMotion: "reduce" });
         await page.waitForTimeout(230);
+        if (view === "library" && width === 320) {
+          const picker = page.getByLabel("Choose bot", { exact: true });
+          assert.equal(await picker.inputValue(), "implementer");
+          assert.match(await picker.locator("option:checked").innerText(), /Auto/);
+        }
         await page.screenshot({ path: process.env.QM_BOT_SHOTS + "-" + view + width + ".png" });
         assert.ok(await page.locator(".bots").evaluate(el => el.scrollWidth <= el.clientWidth + 1));
       }
@@ -29,9 +34,11 @@ try {
     await capture("library");
     await button("Edit persona").focus();
     await page.keyboard.press("Enter");
+    await eventually("focus the built-in routing description", () => page.locator(".bot-detail input:focus").isVisible());
     await page.getByLabel("Persona", { exact: true }).fill("Prefer tests first.");
     await button("Save changes").click();
     await page.getByText("Prefer tests first.").waitFor();
+    assert.equal(await page.locator(".bot-detail h3:focus").textContent(), "Implementer");
     await button("New bot").click();
     await page.getByLabel("Name", { exact: true }).fill("Accessibility reviewer");
     await page.getByLabel("When to use this bot").fill("Audit a form for keyboard and focus issues.");

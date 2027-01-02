@@ -3,6 +3,7 @@
  * layer: settings, model roles and the command line's usage text read these
  * without loading the gateway (`gateway.ts` re-exports them).
  */
+export const PROVIDER_LABEL: Record<string, string> = { openrouter: "OpenRouter", opencode: "OpenCode Zen", "opencode-go": "OpenCode Go", anthropic: "Anthropic", copilot: "Copilot", codex: "Codex" };
 export const COPILOT = "copilot";
 export const CODEX = "codex";
 

@@ -194,7 +194,7 @@ kbd { font-size: var(--text-xs); border: 1px solid var(--line); border-bottom-wi
 /* Inside the tab bar, whose own line runs under it. */
 .session-menu-trigger { anchor-name: --session-menu; border-bottom: 0; }
 :is(.app-menu-trigger, .session-menu-trigger):hover { color: var(--text); background: var(--surface); }
-:is(#app-menu, #session-menu) { position-anchor: --app-menu; inset: 3rem .5rem auto auto; margin: 0; min-width: 11rem; padding: var(--s-1); border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-side); color: var(--text); box-shadow: 0 6px 20px #0002; }
+:is(#app-menu, #session-menu) { position-anchor: --app-menu; inset: 3rem .5rem auto auto; margin: 0; min-width: 11rem; padding: var(--s-1); border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-side); color: var(--text); box-shadow: 0 4px 12px #0002; }
 #session-menu { position-anchor: --session-menu; box-sizing: border-box; max-width: min(26rem, calc(100vw - 1rem)); max-height: 70vh; overflow: auto; overflow-wrap: anywhere; padding: var(--s-2) var(--s-3); font-size: var(--text-sm); }
 #session-menu p { margin: var(--s-1) 0 0; font-size: var(--text-xs); color: var(--muted); }
 #session-menu .session-actions { margin: 0 calc(-1 * var(--s-2)) var(--s-2); padding-bottom: var(--s-2); border-bottom: 1px solid var(--line); }

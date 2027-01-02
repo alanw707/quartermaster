@@ -334,7 +334,9 @@ export function CommandCenter() {
   const live = entries.filter(e => !e.brief && e.live);
   const leads = live.filter(e => e.lead);
   // The list stream can lag the POST response. Keep the requested conversation authoritative.
-  const current = leads.find(e => started && (e.id === started || e.autoFrom === started))
+  const requested = leads.find(e => started && (e.id === started || e.autoFrom === started));
+  const loadingChat = started && !requested && tabs.get(started)?.running && !records.some(e => e.id === started && !e.live);
+  const current = loadingChat ? undefined : requested
     ?? live.find(e => e.lead && e.autoFrom === selected)
     ?? live.find(e => e.lead && e.id === selected)
     ?? live.find(e => e.lead && tabs.has(e.id))
@@ -503,9 +505,9 @@ export function CommandCenter() {
         {known && session?.running ? <Conversation preview={preview} review={source => change({owner:session.id,source,tab:"changes"})} key={session.id} snapshot={{ jobs, data, projects, notice }} session={session} promptOwner={promptOwner} open={open} /> :
           known && <div class="cc-begin">
             {promptOwner && <WorkerDecision session={promptOwner} promptOwner={promptOwner} />}
-            {!current?.lead && <button onClick={start}>Start conversation</button>}
+            {!current?.lead && !loadingChat && <button onClick={start}>Start conversation</button>}
             {current && (!tauri() || openError) && <button onClick={() => { setOpenError(""); void openSession(current.id).catch(e => setOpenError(messageOf(e))); }}>Continue conversation</button>}
-            <p>{current?.lead ? (tauri() ? "Opening Quartermaster…" : current.title || "Quartermaster") : "One conversation for all your projects. Choose a home folder for new work."}</p>
+            <p>{loadingChat ? "Opening conversation…" : current?.lead ? (tauri() ? "Opening Quartermaster…" : current.title || "Quartermaster") : "One conversation for all your projects. Choose a home folder for new work."}</p>
           </div>}
       </div>
       {panel && <>

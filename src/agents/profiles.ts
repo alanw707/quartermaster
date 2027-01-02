@@ -287,7 +287,7 @@ const OWN_AGENTS_BUDGET = 1_000;
 
 /** The names the chief chooses from, each with a few words; a replaced built-in says where its file is from. */
 export function agentChoices(agents: readonly AgentProfile[]): { text: string; leftOut: string[] } {
-  const short = (agent: AgentProfile) => agent.description.length > 80 ? `${agent.description.slice(0, 79)}…` : agent.description;
+  const short = (agent: AgentProfile) => !agent.botRoute && agent.description.length > 80 ? `${agent.description.slice(0, 79)}…` : agent.description;
   const name = (agent: AgentProfile) => `${agent.name}${agent.replaces ? ` [${agent.layer}]` : ""}`;
   const described = (agent: AgentProfile) => `${name(agent)} (${short(agent)})`;
   const builtins = agents.filter((agent) => agent.layer === "builtin" || agent.botRoute);

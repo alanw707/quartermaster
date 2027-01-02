@@ -1,3 +1,4 @@
+import { routeDigests } from "./bots.ts";
 import type { PromptProvenance } from "./prompt-provenance.ts";
 import { contextPolicy } from "./context/planner.ts";
 import { UsageMeter } from "./cost.ts";
@@ -66,7 +67,7 @@ export function startRecord(this: RunnerContext, options: SessionOptions, record
       ? memoryStart!.recorded : { index: [], pinned: [] };
     this.record.append("session_start", {
       ...(chat ? { chatOnly: true } : {}),
-      ...(this.bot ? { bot: this.bot.name } : {}),
+      ...(this.bot ? { bot: this.bot.name, botRoutes: routeDigests(this.bot.routes) } : {}),
       sessionId: this.record.sessionId,
       cwd: this.cwd,
       provider: connection.provider,

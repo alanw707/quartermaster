@@ -1,4 +1,4 @@
-import { useState } from "preact/hooks";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { api, post } from "../api.ts";
 import { messageOf } from "../format.ts";
 import { go } from "../state/route.ts";
@@ -43,6 +43,14 @@ function LibraryView({ initial }: { initial: Library }) {
   const [busy, setBusy] = useState(false);
   const [reset, askReset] = useState(false);
   const bot = library.bots.find(item => item.id === selected) ?? library.bots[0]!;
+  const detail = useRef<HTMLDivElement>(null);
+  const wasEditing = useRef(false);
+  const editing = !!draft;
+  useLayoutEffect(() => {
+    if (editing) detail.current?.querySelector<HTMLInputElement>("input")?.focus();
+    else if (wasEditing.current) detail.current?.querySelector<HTMLElement>("h3")?.focus();
+    wasEditing.current = editing;
+  }, [editing]);
   const edit = (next?: Draft) => {
     unsent = next && { draft: next, revision: unsent?.revision ?? library.revision };
     setDraft(next);
@@ -71,10 +79,19 @@ function LibraryView({ initial }: { initial: Library }) {
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M14 8H2m5-5L2 8l5 5"/></svg>
         Command center</button>
       <h2>Bots</h2>
-      {!draft && <button class="bot-primary" disabled={busy} onClick={() => edit(blank())}>New bot</button>}
+      {!draft && <button disabled={busy} onClick={() => edit(blank())}>New bot</button>}
     </header>
     <p class="muted">Quartermaster can assign work to these bots and bring their answers back to your chat.</p>
     <div class="bot-layout">
+      {!draft && <select class="bot-picker" aria-label="Choose bot" value={selected} disabled={busy}
+        onChange={event => {
+          const match = library.bots.find(item => item.id === event.currentTarget.value);
+          if (match) { select(match.id); edit(); }
+        }}>
+        {library.bots.map(item => <option value={item.id} key={item.id}>
+          {item.label} · {item.id === "quartermaster" ? "Lead" : item.automatic ? "Auto" : "Manual"}
+        </option>)}
+      </select>}
       <nav aria-label="Bot library">
         {library.bots.map(item => <button type="button" key={item.id} disabled={busy || !!draft}
           aria-pressed={item.id === selected && (!draft || !!draft.id)}
@@ -83,7 +100,7 @@ function LibraryView({ initial }: { initial: Library }) {
           <small>{item.id === "quartermaster" ? "Lead" : item.automatic ? "Auto" : "Manual"}</small>
         </button>)}
       </nav>
-      <div class="bot-detail" key={draft ? "edit" : bot.id}>
+      <div class="bot-detail" ref={detail} key={draft ? "edit" : bot.id}>
         {draft ? <form onSubmit={e => { e.preventDefault(); void save("save", draft); }}>
           <h3>{draft.id ? "Edit " + bot.label : "New bot"}</h3>
           <fieldset disabled={busy}>
@@ -98,12 +115,12 @@ function LibraryView({ initial }: { initial: Library }) {
               placeholder="Describe the mission, what to check and how to report results." /></label>
             {draft.id !== "quartermaster" && <label class="bot-toggle"><input type="checkbox" checked={draft.automatic}
               onChange={e => edit({ ...draft, automatic: e.currentTarget.checked })} /> Allow automatic delegation</label>}
-            <p class="muted">Saved locally for new conversations. The model sees the persona when the bot runs. Keep secrets out.</p>
+            <p class="muted">{draft.id !== "quartermaster" && draft.automatic && "Quartermaster can assign matching work in new chats. "}The model sees this persona when the bot runs. Keep secrets out.</p>
             <footer><button class="bot-primary" type="submit">{busy ? "Saving…" : draft.id ? "Save changes" : "Create bot"}</button>
               <button type="button" onClick={() => edit()}>Cancel</button></footer>
           </fieldset>
         </form> : <>
-          <div class="bot-heading"><h3>{bot.label}</h3><span class="muted">{isBuiltin(bot.id) ? bot.modified ? "Customized" : "Built in" : "Custom"}</span></div>
+          <div class="bot-heading"><h3 tabIndex={-1}>{bot.label}</h3><span class="muted">{isBuiltin(bot.id) ? bot.modified ? "Customized" : "Built in" : "Custom"}</span></div>
           <p>{bot.description}</p>
           <footer>
             <button class="bot-primary" disabled={busy} onClick={() => go({ view: "new", bot: bot.id, center: bot.id === "quartermaster" })}>Start session</button>
@@ -112,7 +129,7 @@ function LibraryView({ initial }: { initial: Library }) {
           {bot.id !== "quartermaster" && <div class="bot-routing">
             <label class="bot-toggle"><input type="checkbox" checked={bot.automatic} disabled={busy}
               onChange={e => void save("save", { ...bot, automatic: e.currentTarget.checked })} /> Allow automatic delegation</label>
-            <p class="muted">When assigned by Quartermaster · {roles[bot.specialist]}</p>
+            <p class="muted">{roles[bot.specialist]} · Saves immediately for new chats.</p>
           </div>}
           {notice && <p role="status">{notice}{" "}
             <button class="link" onClick={() => go({ view: "new", center: true })}>Start a new Command center chat</button>

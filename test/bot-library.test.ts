@@ -1,3 +1,5 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { test, expect } from "bun:test";
 import { sandbox, serve, eventually } from "./harness.ts";
 import { startFakeProvider } from "./fake-provider.ts";
@@ -16,7 +18,7 @@ test("a saved persona survives a restart, routes as a bounded worker and can opt
   try {
     const initial = await (await core.api("/api/bots")).json() as Library;
     for (const id of ["implementer","researcher","release-manager"] as const) expect(initial.bots.map(b => b.id)).toContain(id);
-    const create = { revision: 0, action: "save", label: "A11y coach", description: "Check keyboard navigation", persona: "UNIQUE_FOCUS_INSTRUCTION", specialist: "explorer", automatic: true };
+    const create = { revision: 0, action: "save", label: "A11y coach", description: "Check keyboard navigation and tab order in the application including sidebar focus recovery", persona: "UNIQUE_FOCUS_INSTRUCTION", specialist: "explorer", automatic: true };
     expect((await post("bots", { ...create, specialist: "shell" })).status).toBe(400);
     expect((await post("bots", { ...create, label: "sCriBe" })).status).toBe(400);
     expect((await start("custom-abc123456789")).status).toBe(400);
@@ -60,3 +62,28 @@ test("a saved persona survives a restart, routes as a bounded worker and can opt
     expect(reset.bots.find(b => b.id === original.id)).toEqual(original);
   } finally { await core.stop(); await fake.stop(); box.cleanup(); }
 }, 45000);
+
+test("a resumed lead never substitutes a changed worker behind a recorded bot route", async () => {
+  const box = sandbox(), fake = startFakeProvider();
+  try {
+    await box.run(["login", "anthropic"], "sk-ant-test-0000-not-a-real-key\n");
+    const env = { QM_ANTHROPIC_BASE_URL: fake.url };
+    const bot = { id: "custom-111122223333", label: "Audit", description: "Review focus", automatic: true };
+    const install = (revision: number, specialist: string, persona: string) => writeFileSync(join(box.home, "bots.json"),
+      JSON.stringify({ revision, entries: [{ ...bot, specialist, persona }] }));
+    install(1, "explorer", "OLD_PRIVATE_PERSONA");
+    fake.script({ chunks: ["Ready."] });
+    const args = ["run", "--provider", "anthropic", "--model", "claude-sonnet-4-5", "--bot", "quartermaster"];
+    expect((await box.run(args, "Ready?\n", env)).code).toBe(0);
+    const first = box.records()[0]![0]!;
+    expect(JSON.stringify(first.tools)).toContain("bot-" + bot.id);
+    expect(JSON.stringify(first)).not.toContain("OLD_PRIVATE_PERSONA");
+    install(2, "developer", "CHANGED_PRIVATE_PERSONA");
+    fake.script({ chunks: [], toolUse: { id: "attempt", name: "delegate", input: { jobs: [
+      { agent: "bot-" + bot.id, brief: "Review focus", access: "read" },
+    ] } } }, { chunks: ["Stopped."] });
+    expect((await box.run(["run", "--continue", String(first.sessionId)], "Audit\n", env)).code).toBe(0);
+    expect(box.records()).toHaveLength(1);
+    expect(JSON.stringify(fake.requests)).not.toContain("CHANGED_PRIVATE_PERSONA");
+  } finally { await fake.stop(); box.cleanup(); }
+}, 30000);

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { chromium } from "playwright-core";
 import { startFakeProvider } from "./fake-provider.ts";
-import { sandbox, serve } from "./harness.ts";
+import { eventually, sandbox, serve } from "./harness.ts";
 
 test("starting another Quartermaster resets the chat and both leads can discover each other", async () => {
   const browser = await chromium.launch({ channel: "msedge" });
@@ -29,6 +29,10 @@ test("starting another Quartermaster resets the chat and both leads can discover
     const chats = page.getByLabel("Quartermaster chats");
     await chats.waitFor();
     expect(await chats.inputValue()).toBe(second.id);
+    await page.setViewportSize({width:320,height:640});
+    await eventually("two chat controls leave space for the composer", () => page.locator(".cc #composer").evaluate(el =>
+      el.getBoundingClientRect().bottom <= 641 && el.getBoundingClientRect().right <= 321));
+    await page.setViewportSize({width:1280,height:800});
     expect(await field.inputValue()).toBe("");
     const list = (id:string) => ({ chunks: [], toolUse: { id, name: "coordinate", input: {action:"list"} } });
     fake.script(list("check"), {chunks:["Second reply"]}, list("other"), {chunks:["First reply"]});
