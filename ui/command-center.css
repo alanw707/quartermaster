@@ -52,13 +52,17 @@
 .cc-core em {font-style:normal;font-variant-numeric:tabular-nums}
 .cc-sessions {color:var(--accent)}
 .cc-workers {color:var(--running)}
-.cc-globe {position:relative;width:clamp(64px,11vh,104px);aspect-ratio:1;color:var(--tone);isolation:isolate}
+
+.cc-globe {position:relative;width:min(100%,clamp(148px,24vh,248px));aspect-ratio:420/284;isolation:isolate;pointer-events:none;
+  color:light-dark(#007097,#33c7ff);background:radial-gradient(ellipse 27% 40% at 50% 44%,transparent 62%,color-mix(in srgb,currentColor 18%,transparent) 82%,transparent 95%)}
+.cc-middle:has(.cc-begin) .cc-globe {width:min(100%,42vh,440px)}
+.cc-core:is([data-state=stuck],[data-state=waiting],[data-state=done]) .cc-globe {color:var(--tone)}
 .cc-globe canvas,.cc-wire,.cc-orbit,.cc-orbit svg {position:absolute;inset:0;width:100%;height:100%;display:block}
-.cc-globe canvas {border-top-color:var(--accent);border-bottom-color:var(--running)}
+.cc-globe canvas {border-top-color:var(--accent);border-bottom-color:var(--running);filter:drop-shadow(0 0 3px currentColor)}
 .cc-globe canvas[data-ready] ~ :is(.cc-wire,.cc-orbit) {display:none}
-.cc-globe::before {content:"";position:absolute;inset:15%;border-radius:50%;background:radial-gradient(circle at 34% 28%,currentColor,transparent 75%);opacity:.17}
-.cc-globe[data-active=true]::before {opacity:.42;box-shadow:0 0 18px currentColor,inset 0 -5px 14px currentColor}
-.cc-orbit {transform-origin:50% 50%;contain:strict}
+.cc-globe::before {content:"";position:absolute;inset:11% 28% 23%;border-radius:50%;box-shadow:0 0 25px currentColor,inset 0 0 20px currentColor;opacity:.22}
+.cc-globe[data-active=true]::before {opacity:.45}
+.cc-orbit {transform-origin:50% 50%;contain:strict;width:auto;aspect-ratio:1;margin-inline:auto}
 .cc-job[data-state=working] b {color:var(--running)}
 .cc .cc-top button:disabled {color:var(--quiet);cursor:default}
 .cc-core strong {font-size:1.2rem;letter-spacing:-.035em}
@@ -92,7 +96,7 @@
 .cc .composer-row .cc-options {display:inline-flex;align-items:center;gap:4px;padding:6px 8px;background:none;border-color:transparent;color:var(--muted)}
 .cc .cc-options:is(:hover,[aria-expanded=true]) {background:var(--surface);color:var(--text)}
 .cc .cc-options[aria-expanded=true] svg {transform:rotate(180deg)}
-.cc-thread {position:relative;flex:1;min-height:120px;overflow:auto;overscroll-behavior-y:contain;overflow-wrap:anywhere;line-height:1.6}
+.cc-thread {position:relative;overflow-anchor:none;flex:1;min-height:120px;overflow:auto;overscroll-behavior-y:contain;overflow-wrap:anywhere;line-height:1.6}
 .cc-middle > :is(.cc-thread,.cc-core,.cc-activity,.cc-attention,#composer) {width:100%;max-width:80ch;margin-inline:auto;box-sizing:border-box}
 .cc-user {margin:20px 0 20px auto;max-width:80%;width:fit-content;background:var(--accent-soft);border-radius:14px 14px 3px 14px;padding:9px 14px;white-space:pre-wrap}
 .cc .cc-feed button {display:grid;grid-template-columns:1fr auto;gap:4px;padding-block:10px}
@@ -148,7 +152,7 @@
   .cc .cc-job {flex:0 0 min(78%,260px);scroll-snap-align:start;padding-block:6px}
   .cc .cc-job :is(strong,small) {-webkit-line-clamp:1}
   .cc-middle {flex:1 1 auto;min-height:0}
-  .cc-globe {width:58px}
+  .cc-globe {width:min(100%,18vh,164px)}
 }
 @container center (max-width:580px) {
   .cc .cc-top {flex-wrap:wrap;gap:5px}
@@ -161,8 +165,8 @@
 @keyframes cc-light {0%,100% {opacity:.26;transform:scale(.96)} 50% {opacity:.6;transform:scale(1.05)}}
 @keyframes cc-spin {to {transform:rotate(1turn)}}
 @media (prefers-reduced-motion:no-preference) {
-  .cc-globe[data-active=true][data-covered=false]::before {animation:cc-light 2.4s ease-in-out infinite}
-  .cc-globe[data-covered=false] .cc-orbit {will-change:transform;animation:cc-spin 7.6s linear infinite}
+  .cc-globe[data-active=true][data-covered=false]:not(:has(canvas[data-still]))::before {animation:cc-light 2.4s steps(12) infinite}
+  .cc-globe[data-covered=false] .cc-orbit {will-change:transform;animation:cc-spin 12s steps(120) infinite}
 }
 
 /* One secondary surface at a time. Retain the conversation and its draft while inspecting work. */

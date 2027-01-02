@@ -208,7 +208,11 @@ function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void
     element.scrollTop = top;
     session.scrollTop = element.scrollTop;
   };
+  const inputAt = useRef(-Infinity);
   const toEnd = () => {
+    // A deliberate jump ends the previous read-back gesture. A layout clamp
+    // during submission must not inherit that gesture's one-second grace period.
+    inputAt.current = -Infinity;
     session.followLatest = true;
     const element = scroller.current;
     if (element) position(element, element.scrollHeight);
@@ -228,9 +232,8 @@ function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void
      * clamps the position when the bottom shrinks, and on a busy machine new rows land before that scroll event
      * is dispatched; taken for reading back, it stopped the follow with the newest rows out of sight (0.5.21).
      */
-    let inputAt = -Infinity;
     let holding = false;
-    const input = () => { inputAt = Date.now(); };
+    const input = () => { inputAt.current = Date.now(); };
     // Typing in the composer or another field scrolls nothing here.
     const key = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
@@ -238,7 +241,7 @@ function Log({ session, jump }: { session: LiveSession; jump: Signal<(() => void
     };
     const press = () => { holding = true; input(); };
     const release = () => { if (holding) input(); holding = false; };
-    const developers = () => holding || Date.now() - inputAt < INPUT_MS;
+    const developers = () => holding || Date.now() - inputAt.current < INPUT_MS;
     const onScroll = () => {
       const moved = element.scrollTop - (session.scrollTop ?? 0);
       // A scroll event from position() can arrive after the next chunk has grown the content.

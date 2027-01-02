@@ -72,6 +72,18 @@ test("sending a steer jumps to latest once, then scrolling up still pauses follo
   await composer.press("Control+Enter");
   expect((await queued).ok()).toBe(true);
   await jump.waitFor({ state: "hidden", timeout: 5000 });
+  // Simulate the footer shrinking and growing before the browser dispatches its
+  // clamped scroll. The wheel gesture before the steer must no longer count.
+  await live.evaluate(el => {
+    const foot = el.ownerDocument.querySelector(".live-foot") as typeof el;
+    const display = foot.style.display;
+    foot.style.display = "none";
+    void el.scrollTop;
+    foot.style.display = display;
+  });
+  // A steer adds its row and activity separately. Measure after the browser delivers
+  // the resize notifications for that layout, before any further user input.
+  await frames();
   expect(await bottomGap()).toBeLessThanOrEqual(2);
   await readBack();
   fake.release();
