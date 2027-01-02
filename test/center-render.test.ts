@@ -17,7 +17,7 @@ test("core pauses offscreen, honors reduced motion and survives lost graphics; s
     await page.addInitScript(() => {
       const w = globalThis as any;
       w.framesDrawn = [];
-      w.grids = [];
+      w.vertices = [];
       const raf = w.requestAnimationFrame.bind(w);
       w.requestAnimationFrame = (cb: (time: number) => void) => raf((time: number) => cb(w.slow ? (w.time += 150) : time));
       w.said = [];
@@ -27,10 +27,19 @@ test("core pauses offscreen, honors reduced motion and survives lost graphics; s
         // performance caveat would normally select the still fallback here.
         return original.call(this, type, { ...options, failIfMajorPerformanceCaveat: false });
       } as typeof original;
+      // Every frame clears once. Mesh, tracks and light trails use separate draw calls.
+      const clear = w.WebGLRenderingContext.prototype.clear;
+      w.WebGLRenderingContext.prototype.clear = function(this: any, mask: number) {
+        w.framesDrawn.push(performance.now());
+        w.vertices.push(0);
+        w.lights = new Set();
+        clear.call(this, mask);
+      };
       const draw = w.WebGLRenderingContext.prototype.drawArrays;
       w.WebGLRenderingContext.prototype.drawArrays = function(this: any, mode: number, start: number, count: number) {
-        if (mode === this.LINES) { w.framesDrawn.push(performance.now()); w.grids.push(count); }
-        else w.lights = count;
+        // Count a light once across its glow and centre passes.
+        if (mode === this.POINTS && count === 10) w.lights.add(start);
+        else w.vertices[w.vertices.length - 1] += count;
         draw.call(this, mode, start, count);
       };
       const speech = new EventTarget();
@@ -84,15 +93,15 @@ test("core pauses offscreen, honors reduced motion and survives lost graphics; s
       body: JSON.stringify({ provider: "anthropic", model: "claude-sonnet-4-5", permissionLevel: "ask", cwd: box.work }) });
     expect(response.status).toBe(201);
     await page.getByRole("button", { name: "Continue conversation" }).click();
-    await page.waitForFunction(() => (globalThis as any).lights === 0);
+    await page.waitForFunction(() => (globalThis as any).lights.size === 0);
     const field = page.locator(".cc #field-message");
     await field.fill("Read the file");
     await field.press("Enter");
-    await page.waitForFunction(() => (globalThis as any).lights === 1);
+    await page.waitForFunction(() => (globalThis as any).lights.size === 1);
     await page.locator(".cc-thread").getByText("PRIVATE /foo/bar.ts").waitFor();
     fake.release();
     await page.getByText("A job finished.").waitFor();
-    await page.waitForFunction(() => (globalThis as any).lights === 0);
+    await page.waitForFunction(() => (globalThis as any).lights.size === 0);
     expect(await page.evaluate(() => (globalThis as any).said)).toEqual([["A job finished.", true]]);
     await field.press("x");
     expect(await page.evaluate(() => (globalThis as any).stopped)).toBe(true);
@@ -102,8 +111,15 @@ test("core pauses offscreen, honors reduced motion and survives lost graphics; s
       w.slow = true;
     });
     await page.emulateMedia({ reducedMotion: "no-preference" });
-    await page.waitForFunction(() => (globalThis as any).grids.filter((n: number) => n === 128).length >= 7);
-    expect(await page.evaluate(() => Array.from(new Set((globalThis as any).grids)))).toEqual([2048, 512, 128]);
+    await page.waitForFunction(() => {
+      const counts = (globalThis as any).vertices as number[];
+      return new Set(counts).size >= 3 && counts.slice(-7).every(n => n === Math.min(...counts));
+    });
+    const levels = await page.evaluate(() => Array.from(new Set<number>((globalThis as any).vertices)));
+    expect(levels).toHaveLength(3);
+    expect(levels[0]! - levels[1]!).toBe(700); // interior points
+    expect(levels[1]! - levels[2]!).toBe(2250); // ripple
+    expect(levels[2]!).toBeGreaterThan(520); // visible surface remains
     const stopped = await frames();
     await page.waitForTimeout(250);
     expect(await frames()).toBe(stopped);

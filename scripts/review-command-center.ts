@@ -105,7 +105,7 @@ try {
       const state = el.dataset.state;
       const globe = el.querySelector("canvas")!.getBoundingClientRect();
       const width = Math.round(parseFloat(style(el.querySelector("canvas")).width));
-      if (width > 104 || width < 58) throw Error("Unexpected globe width " + width);
+      if (width > 248 || width < 58 || Math.abs(globe.width / globe.height - 420/284) > .02 || globe.left < el.getBoundingClientRect().left - 1 || globe.right > el.getBoundingClientRect().right + 1) throw Error("Unexpected globe width " + width);
       const column = el.parentElement!;
       const bounds = column.getBoundingClientRect();
       const center = bounds.left + (bounds.width * column.clientWidth / column.offsetWidth) / 2;

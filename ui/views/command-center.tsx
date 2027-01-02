@@ -82,10 +82,24 @@ function Conversation({ session, promptOwner = session, open, snapshot, preview,
   const [answered, setAnswered] = useState("");
   const log = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
+  const lastTop = useRef(0);
+  // A render can land between a reader scrolling up and the browser's scroll event.
+  // Respect that move immediately. A delayed event from our own scroll is a no-op.
+  const syncBottom = (thread: HTMLElement) => {
+    if (!follow.current) return;
+    const end = thread.scrollHeight - thread.clientHeight;
+    if (thread.scrollTop < lastTop.current - 1 && end - thread.scrollTop >= 40) {
+      follow.current = false;
+      return;
+    }
+    thread.scrollTop = end;
+    lastTop.current = thread.scrollTop;
+  };
   useLayoutEffect(() => {
     const from = route.peek().route;
     if (log.current && from.view === "center" && from.conversation === session.id && from.threadTop !== undefined) {
       log.current.scrollTop = from.threadTop;
+      lastTop.current = log.current.scrollTop;
       follow.current = log.current.scrollHeight - from.threadTop - log.current.clientHeight < 40;
     }
   }, [session.id]);
@@ -94,7 +108,7 @@ function Conversation({ session, promptOwner = session, open, snapshot, preview,
     if (!thread?.firstElementChild) return;
     // Earlier segments and streamed Markdown can grow independently of this component.
     const resize = new ResizeObserver(() => {
-      if (follow.current) thread.scrollTop = thread.scrollHeight;
+      syncBottom(thread);
     });
     resize.observe(thread);
     resize.observe(thread.firstElementChild);
@@ -159,11 +173,16 @@ function Conversation({ session, promptOwner = session, open, snapshot, preview,
   });
   useLayoutEffect(() => {
     const el = log.current;
-    if (el && follow.current) el.scrollTop = el.scrollHeight;
+    if (el) syncBottom(el);
   });
   return <>
     <div class="cc-thread" onClickCapture={e => chatLink(e, { id:session.id, open: () => preview() })} ref={log} role="region" aria-label="Conversation" tabIndex={0}
-      onScroll={e => { const el = e.currentTarget; follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40; }}>
+      onScroll={e => {
+        const el = e.currentTarget;
+        if (el.scrollTop === lastTop.current && follow.current) return;
+        lastTop.current = el.scrollTop;
+        follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+      }}>
       <div class="cc-messages">
         {session.session.autoFrom && <EarlierMessages from={session.session.autoFrom} />}
         {messages.length ? messages : !session.session.autoFrom && <p>What would you like to work on?</p>}

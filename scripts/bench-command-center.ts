@@ -148,13 +148,11 @@ try {
   await Bun.sleep(1200);
   await native?.stop();
   await fake.stop();
-  for (let attempt = 0; ; attempt++) {
-    try {
-      box.cleanup();
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EBUSY" || attempt >= 3) throw error;
-      await Bun.sleep(1000);
+  // The Windows shell helper can retain the fixture directory for up to 60s.
+  await eventually("desktop fixture released", () => {
+    try { box.cleanup(); return true; } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EBUSY") throw error;
+      return false;
     }
-  }
+  }, { timeout: 70000, interval: 500 });
 }
