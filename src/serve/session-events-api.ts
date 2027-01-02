@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { mkdirSync, watch, type FSWatcher } from "node:fs";
+import { processIsAlive, runningIn } from "../running-mark.ts";
 import { qmHome, sessionsDir } from "../paths.ts";
 import { loadSettings } from "../settings.ts";
 import { prepareLibrary } from "./history.ts";
@@ -148,6 +149,24 @@ export function addSessionEventRoutes(router: Router, sessions: LiveSessions, up
         // Throttle long bursts without scanning unrelated sessions or polling.
         const local = new Set(list.sessions.filter(e => sessions.get(e.id) || sessions.workerRunning(e.id)).map(e => e.id));
         const external = new Set(list.sessions.filter(e => !local.has(e.id) && e.status === "interrupted" && !e.recoverable).map(e => e.id));
+        // A crashed external app leaves its marker untouched, so no file event
+        // announces the exit. Probe only known owners, never the session history.
+        const owners = new Map<string, number>();
+        const reconcile = setInterval(() => {
+          for (const id of external) {
+            if (stopped || sessions.get(id) || sessions.workerRunning(id)) continue;
+            const pid = owners.get(id) ?? runningIn(id);
+            if (pid && processIsAlive(pid)) { owners.set(id, pid); continue; }
+            owners.delete(id);
+            try {
+              const entry = withStatus(listEntry(summariseFile(join(folder, id + ".jsonl"))), sessions);
+              if (!entry.external) {
+                external.delete(id);
+                send({ type: "changed", session: entry });
+              }
+            } catch { /* The record may have been removed. */ }
+          }
+        }, 15000);
         const dirty = new Map<string, ReturnType<typeof setTimeout>>();
         const folder = sessionsDir();
         let watcher: FSWatcher | undefined;
@@ -160,6 +179,7 @@ export function addSessionEventRoutes(router: Router, sessions: LiveSessions, up
             if (dirty.has(id) || (match[2] === "jsonl" && !external.has(id))) return;
             dirty.set(id, setTimeout(() => {
               dirty.delete(id);
+              if (match[2] === "running") owners.delete(id);
               if (stopped || sessions.get(id) || sessions.workerRunning(id)) return;
               try {
                 const entry = listEntry(summariseFile(join(folder, id + ".jsonl")));
@@ -167,6 +187,7 @@ export function addSessionEventRoutes(router: Router, sessions: LiveSessions, up
                 if (entry.status === "interrupted" && !entry.recoverable) external.add(id);
                 else {
                   external.delete(id);
+                  owners.delete(id);
                   if (local.delete(id)) return;
                 }
                 send({ type: "changed", session: withStatus(entry, sessions) });
@@ -184,7 +205,7 @@ export function addSessionEventRoutes(router: Router, sessions: LiveSessions, up
             // A session's title comes with its first message, which is recorded as its turn runs: looked for at each change in where it stands until found.
             if (change.type === "status" && (!change.busy || !titled.has(change.live.id))) {
               const entry = listEntry(summariseFile(change.live.record));
-              if ((!titled.has(entry.id) && entry.title !== undefined) || failed.has(entry.id) !== !!entry.failed) {
+              if ((change.live.lead && !change.busy) || (!titled.has(entry.id) && entry.title !== undefined) || failed.has(entry.id) !== !!entry.failed) {
                 if (entry.failed) failed.add(entry.id); else failed.delete(entry.id);
                 events.push({ type: "changed", session: withStatus(entry, sessions) });
               } else if (change.live.busy) lookForTitle(change.live);
@@ -259,6 +280,7 @@ export function addSessionEventRoutes(router: Router, sessions: LiveSessions, up
         });
         stop = () => {
           stopped = true;
+          clearInterval(reconcile);
           watcher?.close();
           for (const timer of dirty.values()) clearTimeout(timer);
           waiting.clear();

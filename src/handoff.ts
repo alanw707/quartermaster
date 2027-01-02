@@ -312,6 +312,7 @@ export type StartFromHandoff = {
   coordinate?: SessionOptions["coordinate"];
   onWorker?: SessionOptions["onWorker"];
   readAnswer?: import("./session-phase.ts").ReadAnswer;
+  readDesktopAnswer?: import("./session-phase.ts").ReadAnswer;
   /** Runs a turn an extension starts, as `SessionOptions.startTurn`. */
   startTurn?: SessionOptions["startTurn"];
   /** The text to start from, when the developer edited the Handoff (ticket 04). */
@@ -377,6 +378,7 @@ export async function startFromHandoff(
       coordinate: options.coordinate,
       ...(options.onWorker ? { onWorker: options.onWorker } : {}),
       ...(options.readAnswer ? { readAnswer: options.readAnswer } : {}),
+      ...(options.readDesktopAnswer ? { readDesktopAnswer: options.readDesktopAnswer } : {}),
       ...(options.startTurn ? { startTurn: options.startTurn } : {}),
       ...(toolOutputCap !== undefined ? { toolOutputCap } : {}),
       ...(options.thinking ? { thinking: options.thinking } : {}),

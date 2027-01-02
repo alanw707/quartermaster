@@ -24,7 +24,7 @@ const option = (n: number) => `completion-${n}`;
 const onFirstLine = (text: string, caret: number) => !text.slice(0, caret).includes("\n");
 const onLastLine = (text: string, caret: number) => !text.slice(caret).includes("\n");
 
-export function Composer({ session, local }: { session: LiveSession; local?: (text: string) => (() => void) | undefined }) {
+export function Composer({ session, local, jobAction }: { session: LiveSession; local?: (text: string) => (() => void) | undefined; jobAction?: (text: string) => (() => void) | undefined }) {
   const busy = session.busy.value;
   const choice = session.modelChoice.value;
   const [optionsFor, setOptionsFor] = useState<string>();
@@ -164,14 +164,15 @@ export function Composer({ session, local }: { session: LiveSession; local?: (te
     focusWaitingPrompt();
   };
 
+  const manage = !images.length && !attaching && !session.pick.value ? jobAction?.(draft) : undefined;
   const answerLocally = !images.length && !answering && !attaching && !session.pick.value && !session.run.value
     ? local?.(draft) : undefined;
   const submitOrReview = (modified = false) => {
-    if (answerLocally && !modified && draft === session.draft.peek()) {
+    if ((manage || (answerLocally && !modified)) && draft === session.draft.peek()) {
       close();
       session.dropSuggestion();
       session.draft.value = "";
-      answerLocally();
+      if (manage) manage(); else answerLocally!();
       area.current?.focus();
       return;
     }
@@ -185,7 +186,7 @@ export function Composer({ session, local }: { session: LiveSession; local?: (te
     const plain = !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey;
     const caret = event.currentTarget.selectionStart;
     // Review takes precedence over completions: it must not change the draft.
-    if (event.key === "Enter" && !event.shiftKey && !event.altKey && session.asking.peek()) {
+    if (event.key === "Enter" && !event.shiftKey && !event.altKey && session.asking.peek() && !manage) {
       event.preventDefault();
       reviewRequest();
       return;
@@ -411,7 +412,7 @@ export function Composer({ session, local }: { session: LiveSession; local?: (te
                 {session.stopping.value && "Stopping…"}
               </button>
             )}
-            {busy && !asking && !goal && (
+            {busy && !asking && !goal && !manage && (
               <button type="button" disabled={session.submitting.value} aria-keyshortcuts="Control+Enter Meta+Enter" title="Redirect the current reply now (Ctrl+Enter). Running commands and workers continue." onClick={event => {
                 if (event.detail > 0 && performance.now() - stoppedAt.current < 500) return;
                 submitOrReview(true);
@@ -419,7 +420,9 @@ export function Composer({ session, local }: { session: LiveSession; local?: (te
                 Steer
               </button>
             )}
-            {answerLocally ? (
+            {manage ? (
+              <button key="jobs" type="submit" title="Choose a job here without sending a model request">Review jobs</button>
+            ) : answerLocally ? (
               <button key="local" type="submit" title="Use Command center data without sending a model request">Show here</button>
             ) : asking ? (
               <button key="review" type="submit" aria-keyshortcuts="Enter Control+Enter Meta+Enter" title={`Go to the pending ${request} request`} onClick={event => {

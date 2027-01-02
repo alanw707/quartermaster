@@ -11,7 +11,7 @@ import type { Settings } from "../settings.ts";
 import { compactRecorded } from "./compact.ts";
 
 /** Where a tool comes from. The order is the order families are sent in (ADR-0006): changing it changes every prefix. */
-export const FAMILY_ORDER = ["builtin", "extension", "lookup", "code", "browser", "web", "delegate", "stage_done"] as const;
+export const FAMILY_ORDER = ["builtin", "extension", "lookup", "code", "browser", "web", "delegate", "stage_done", "windows_desktop"] as const;
 export type ToolFamily = (typeof FAMILY_ORDER)[number];
 
 /** A recorded tool definition, as `session_start.tools` holds it. */

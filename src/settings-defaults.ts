@@ -39,7 +39,7 @@ export type ToolInterface = (typeof TOOL_INTERFACES)[number];
 
 export type Settings = {
   /** User preference for the next desktop launch. */
-  desktop: { graphics: "smooth" | "system"; autoCollapseOutput: boolean; suggestions: boolean; zoom: number; appearance: Appearance };
+  desktop: { graphics: "smooth" | "system"; autoCollapseOutput: boolean; suggestions: boolean; zoom: number; appearance: Appearance; control: boolean };
   /** The provider `qm run` uses when `--provider` is left out; null for none. */
   provider: ProviderName | null;
   /** The model `qm run` uses when `--model` is left out; null for none. */
@@ -175,7 +175,7 @@ export const isThinkingSetting = (v: unknown): v is ThinkingSetting => typeof v 
 export type RetroSettings ={ auto: "end" | "off"; minTurns: number; autoApply: boolean };
 
 export const DEFAULT_SETTINGS: Settings = {
-  desktop: { graphics: "smooth", autoCollapseOutput: true, suggestions: true, zoom: 1, appearance: DEFAULT_APPEARANCE },
+  desktop: { graphics: "smooth", autoCollapseOutput: true, suggestions: true, zoom: 1, appearance: DEFAULT_APPEARANCE, control: false },
   provider: null,
   model: null,
   thinking: "medium",

@@ -43,8 +43,8 @@ export function WorkerDecision({ session, promptOwner, onAnswer }: { session: Li
     {promptOwner !== session && promptOwner.problem.value && <p role="alert">{promptOwner.problem.value}</p>}
     {(question || gate || dialog) && <strong class="cc-question">Decision for {subject}{asking?.cwd && promptOwner !== session && " · " + asking.cwd}</strong>}
     {question?.kind === "prompt" ? <PermissionPrompt key={promptOwner.id + question.prompt.toolCallId} prompt={question.prompt} waiting={question.waiting.value}
-      answer={(answer, prefix) => promptOwner.answer(question.prompt.toolCallId, answer, prefix,
-        () => onAnswer?.(subject + " · " + (answer === "deny" ? "Denied" : answer === "always" ? "Always allowed" : "Allowed once")))} /> :
+      answer={(answer, prefix, desktopAnswer) => promptOwner.answer(question.prompt.toolCallId, answer, prefix,
+        () => onAnswer?.(subject + " · " + (answer === "deny" ? "Denied" : answer === "always" ? "Always allowed" : "Allowed once")), desktopAnswer)} /> :
       question?.kind === "budget" ? <BudgetPrompt question={question.question} waiting={question.waiting.value}
         answer={answer => promptOwner.answerBudget(answer, () => onAnswer?.(subject + " · " + (answer === "stop" ? "Stopped at budget" : "Budget raised")))} /> :
       gate ? <WorkflowGate gate={gate} busy={promptOwner.busy.value} answer={decision => promptOwner.answerGate(gate.stage, decision)} /> :

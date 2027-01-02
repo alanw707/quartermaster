@@ -90,6 +90,9 @@ function Evidence({ worker, entry }: { worker: CombinedWorker; entry: ListEntry 
   </div>;
 }
 
+// Only unsent text lives across navigation, never a pending action or approval.
+const jobDrafts = new Map<string, { text: string; steer: boolean }>();
+
 export function CenterJob({ entry, all, close, choose, conversation, top, intent, position, remember }: {
   position?: WorkPosition; remember: (pos: WorkPosition) => void;
   intent?: "accept" | "discard";
@@ -99,7 +102,15 @@ export function CenterJob({ entry, all, close, choose, conversation, top, intent
   const ref = useRef<HTMLDialogElement>(null);
   const [query, search] = useState(position?.query ?? "");
   const [problem, setProblem] = useState("");
-  const [draft, setDraft] = useState("");
+  const [saved, saveDraft] = useState(() => entry ? jobDrafts.get(entry.id) : undefined);
+  const draft = saved?.text ?? "";
+  const editDraft = (text: string, steer: boolean) => {
+    if (!entry) return;
+    const next = text ? { text, steer } : undefined;
+    if (next) jobDrafts.set(entry.id, next);
+    else jobDrafts.delete(entry.id);
+    saveDraft(next);
+  };
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
   const [stopping, setStopping] = useState(false);
@@ -137,14 +148,19 @@ export function CenterJob({ entry, all, close, choose, conversation, top, intent
         job: entry.id, conversation, workPosition: position, threadTop: document.querySelector(".cc-thread")?.scrollTop, jobTop: ref.current?.scrollTop ?? 0,
       } })}>See every step ↗</button>
     </> : entry && brief ? <>
-      {!active && <p role="status">{entry.statusText}</p>}
+      {!active && <p role="status">{entry.statusText === "ended" ? "Job ended" : entry.statusText}</p>}
       {active ? <><RunningEvidence entry={entry} />
         <button disabled={stopping} onClick={stop}>Stop this job</button>
         <p>Stopping leaves any changes in the job’s worktree.</p></> :
         <CombinedCall intent={intent} id={brief.chief} callId={brief.toolCallId} only={entry.id}
           progress={siblings?.map(row => row.id + row.status + row.changedFiles).join(",")}
           summary={worker => <Evidence worker={worker} entry={entry} />} />}
-      {<form onSubmit={async event => {
+      {saved?.steer && !active ? <section>
+        <p role="status">This job finished before you sent your message.</p>
+        <p class="cc-unsent">{draft}</p>
+        <button onClick={() => editDraft(draft, false)}>Use as correction</button>{" "}
+        <button onClick={() => editDraft("", false)}>Discard draft</button>
+      </section> : <form onSubmit={async event => {
         event.preventDefault();
         if (!draft.trim() || sending) return;
         setSending(true);
@@ -153,12 +169,12 @@ export function CenterJob({ entry, all, close, choose, conversation, top, intent
           const base = "/api/sessions/" + encodeURIComponent(brief.chief);
           if (active) await post(`${base}/workers/${encodeURIComponent(entry.id)}/messages`, { text: draft });
           else await post(`${base}/combined/${encodeURIComponent(brief.toolCallId)}/correct`, { text: draft, workerId: entry.id });
-          setDraft("");
+          if (jobDrafts.get(entry.id) === saved) editDraft("", false);
           setSent(true);
         } catch (e) { setProblem(messageOf(e)); }
         finally { setSending(false); }
       }}>
-        <label>{active ? "Message this job" : "Correction for a new job"}<input value={draft} disabled={sending} onInput={e => { setSent(false); setDraft(e.currentTarget.value); }} /></label>
+        <label>{active ? "Message this job" : "Correction for a new job"}<input value={draft} disabled={sending} onInput={e => { setSent(false); editDraft(e.currentTarget.value, active); }} /></label>
         <button disabled={!draft.trim() || sending}>{active ? "Steer job" : "Start correction"}</button>
       </form>}
       {sent && <p role="status">Message submitted.</p>}

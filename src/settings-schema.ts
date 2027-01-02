@@ -30,7 +30,7 @@ const nameOrNull = (what: string): Check => (v) =>
   v === null || (typeof v === "string" && v.length > 0) ? undefined : `is not ${what}, or null for none`;
 
 export const SCHEMA = {
-  desktop: { autoCollapseOutput: boolean, suggestions: boolean, graphics: (v) => v === "smooth" || v === "system" ? undefined : "must be smooth or system", zoom: (v) => (ZOOMS as readonly unknown[]).includes(v) ? undefined : `is not a size (${ZOOMS.join(", ")})`, appearance: APPEARANCE_SCHEMA },
+  desktop: { control: boolean, autoCollapseOutput: boolean, suggestions: boolean, graphics: (v) => v === "smooth" || v === "system" ? undefined : "must be smooth or system", zoom: (v) => (ZOOMS as readonly unknown[]).includes(v) ? undefined : `is not a size (${ZOOMS.join(", ")})`, appearance: APPEARANCE_SCHEMA },
   provider: (v) => (v === null || (typeof v === "string" && isProvider(v)) ? undefined : `is not a provider (${PROVIDERS.join(", ")}), or null for none`),
   model: nameOrNull("a model id"),
   adaptiveThinking: boolean,

@@ -1,3 +1,4 @@
+import { jobIntent, matchesJob } from "../ui/state/job-intent.ts";
 import { expect, test } from "bun:test";
 import { needsReview, workerOwner, centerEntries, commandCenter, statusQuestion } from "../ui/state/command-center.ts";
 import type { ListEntry } from "../ui/state/list-entry.ts";
@@ -90,4 +91,24 @@ test("unaccepted changes stay visible across days and stopped workers never appe
   expect(commandCenter([{ ...base, status: "interrupted" }], 0, empty).jobs[0]?.state).toBe("stopped");
   const result = commandCenter([{ ...base, endedAt: "2026-12-31T11:00:00Z" }], 0, empty);
   expect(result.feed.map(f => f.event)).toEqual(["Done", "Started"]);
+});
+
+test("a coordinating lead does not duplicate work, but keeps approvals visible", () => {
+  const lead = {...active, lead:true as const, title:"Old question"};
+  const child = {...worker, status:"running" as const, live:active.live};
+  expect(commandCenter([lead, child],0,empty).jobs.map(j=>j.title)).toEqual([child.title!]);
+  expect(commandCenter([{...lead,live:ask.live},child],0,empty).jobs[0]?.state).toBe("waiting");
+  expect(commandCenter([child],0,{...empty,stopped:[child.id]}).orbit).toEqual([]);
+  expect(commandCenter([{...child,live:undefined}],0,empty).jobs[0]?.state).toBe("stopped");
+});
+
+test("job instructions open a local selection and ordinary messages stay in chat", () => {
+  expect(jobIntent("Please stop the desktop control task.")).toEqual({kind:"stop", query:"desktop control"});
+  expect(jobIntent("cancel job")).toEqual({kind:"stop", query:""});
+  expect(jobIntent("Tell worker Build: Keep going")).toEqual({kind:"message",query:"Build",message:"Keep going"});
+  expect(matchesJob("desktop control","Add Windows desktop control","repo")).toBe(true);
+  expect(matchesJob("desktop control","Add Windows","repo")).toBe(false);
+  expect(jobIntent("Why did the worker stop?")).toBeUndefined();
+  expect(jobIntent("Stop using this file")).toBeUndefined();
+  expect(jobIntent("stop job A\nthen commit")).toBeUndefined();
 });

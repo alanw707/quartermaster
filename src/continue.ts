@@ -66,6 +66,7 @@ export type ContinueOptions = {
   coordinate?: SessionOptions["coordinate"];
   onWorker?: SessionOptions["onWorker"];
   readAnswer?: import("./session-phase.ts").ReadAnswer;
+  readDesktopAnswer?: SessionOptions["readDesktopAnswer"];
   /** Runs a turn an extension starts, as `SessionOptions.startTurn`. */
   startTurn?: SessionOptions["startTurn"];
   /** Whether the client is running this session itself (`qm serve`'s live sessions), so it is refused as running. */
@@ -172,6 +173,7 @@ export async function continueSession(session: string, options: ContinueOptions)
         coordinate: options.coordinate,
         ...(options.onWorker ? { onWorker: options.onWorker } : {}),
         ...(options.readAnswer ? { readAnswer: options.readAnswer } : {}),
+        ...(options.readDesktopAnswer ? { readDesktopAnswer: options.readDesktopAnswer } : {}),
         ...(options.startTurn ? { startTurn: options.startTurn } : {}),
         continuing: current,
         ...(recovering ? { recovering } : {}),

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "preact/hooks";
+import { showTurn } from "../state/drawer.ts";
 import { OutputDetails } from "../components/output-details.tsx";
 import { SessionSavings } from "../components/savings.tsx";
 import { Coverage } from "../components/coverage.tsx";
@@ -110,11 +111,12 @@ export function UsageView({ id, embedded = false }: { id: string; embedded?: boo
     {!embedded && <BackToSession id={id} />}
     {!embedded && <h2>Usage</h2>}
     <SessionSavings id={id} />
-    <UsageDetails key={id} id={id} />
+    <UsageDetails key={id} id={id} embedded={embedded} />
   </>;
 }
 
-function UsageDetails({ id }: { id: string }) {
+function UsageDetails({ id, embedded }: { id: string; embedded: boolean }) {
+  const [attempt, retry] = useState(0);
   const cost = useLoad(() => api(`/api/sessions/${encodeURIComponent(id)}/cost`));
   const initial = useLoad(() => loadContext(id, "latest"));
   // Coverage and turn labels can arrive independently of the current split.
@@ -128,14 +130,14 @@ function UsageDetails({ id }: { id: string }) {
       .then(report => { if (!controller.signal.aborted) setHistory(report); })
       .catch(() => { if (!controller.signal.aborted) setHistory(null); });
     return () => controller.abort();
-  }, [id, expanded, initial]);
+  }, [id, expanded, initial, attempt]);
   const context = history ?? initial;
   if (!cost || !context) return null;
   const heads: { turn: number; message: string | null }[] = metadata?.turns ?? [];
   const reveal = (e: Event) => {
     if ((e.currentTarget as HTMLDetailsElement).open) setExpanded(true);
   };
-  const pending = <p role="status">{history === null ? "Context history unavailable. Reopen Usage to retry." : "Loading context history…"}</p>;
+  const pending = <p role="status">{history === null ? <>Context history unavailable. <button type="button" onClick={() => { setHistory(undefined); retry(n => n + 1); }}>Retry</button></> : "Loading context history…"}</p>;
   // The per-turn bars compare the turns with each other: the largest fills its cell. The limit is said beside each.
   const scale = Math.max(0, ...context.turns.map((t: any) => t.total ?? 0));
   const latest = [...context.turns].reverse().find((t: any) => t.request !== null);
@@ -158,6 +160,8 @@ function UsageDetails({ id }: { id: string }) {
         <td class="num">{String(turn.turn)}</td>
         <td class="turn-message" title={message}>
           <span class="clamp">{message}</span>
+          {embedded && c?.request != null && <button type="button" class="link" aria-label={`Inspect requests for turn ${turn.turn}`}
+            onClick={() => showTurn({ tab: "inspector", turn: turn.turn })}>Inspect requests</button>}
         </td>
         <td class="context" title={c?.request === null ? c.reason : c ? `${count(c.total)} tokens sent by request ${c.request}${c.countedLocally ? " (counted locally)" : ""}` : undefined}>
           {c && c.request !== null && (

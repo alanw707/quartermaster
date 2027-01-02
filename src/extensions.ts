@@ -6,6 +6,7 @@ import { BUILTIN_EXTENSIONS, type BuiltinExtension } from "../extensions/index.t
 import { qmHome, sessionsDir } from "./paths.ts";
 import { readEvents } from "./record.ts";
 import { Dialogs } from "./dialogs.ts";
+import { WINDOWS_DESKTOP } from "./tools/windows-desktop.ts";
 import { ExtensionEvents } from "./extension-events.ts";
 import { resolvePrompt } from "./prompts.ts";
 import { ConfigError, PROJECT_FOLDER, projectFileName, TOOL_NAMES, type LoadedSettings } from "./settings.ts";
@@ -144,7 +145,7 @@ export async function loadExtensions(options: LoadOptions): Promise<SessionExten
         if (typeof tool.description !== "string" || typeof tool.execute !== "function" || typeof tool.parameters !== "object") {
           throw refuse(`registers the tool "${tool.name}" without a description, parameters and execute`);
         }
-        if ((TOOL_NAMES as readonly string[]).includes(tool.name)) throw refuse(`registers a tool named "${tool.name}", which is a built-in tool's name`);
+        if (tool.name === WINDOWS_DESKTOP || (TOOL_NAMES as readonly string[]).includes(tool.name)) throw refuse(`registers a tool named "${tool.name}", which is a built-in tool's name`);
         const taken = tools.find((t) => t.name === tool.name);
         if (taken) throw refuse(`registers a tool named "${tool.name}", which the extension "${taken.by}" registered first`);
         const source = typeof options?.source === "string" && options.source ? options.source : extension.name;
