@@ -159,6 +159,7 @@ export abstract class RunnerFields {
    */
   alwaysOn: readonly { name: string; path: string; folder: string }[] = [];
   skillReadRoots!: string[];
+  outsideOnce?: { id: string; tool: string; path: string };
   outputRoot!: string;
   /** Warning lines about skills that are not commands because a built-in command has their name (and, continued, skills skipped). */
   skillNotices!: string[];

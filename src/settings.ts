@@ -53,6 +53,8 @@ export type UnknownSetting = { key: string; value: unknown; source: "user" | "pr
 export type LoadedSettings = {
   /** Explicit new-session selection, never read from config.json. */
   bot?: import("./bot-names.ts").BotName;
+  /** Set by the interactive lead startup only, never from a settings file. */
+  setupShell?: boolean;
   /** The values in effect. */
   settings: Settings;
   /** Where each value in effect came from. */

@@ -78,7 +78,7 @@ export function modelInEffect(events: readonly SessionEvent[], before = Infinity
 }
 
 /** A provider's name as the app shows it. */
-const PROVIDER_LABEL: Record<string, string> = { anthropic: "Anthropic", copilot: "Copilot", codex: "Codex" };
+import { PROVIDER_LABEL } from "./providers.ts";
 
 /** Tokens in short: 400k, 1M, 1.5M. */
 export function shortTokens(tokens: number): string {

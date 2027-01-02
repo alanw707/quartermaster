@@ -37,7 +37,7 @@ export function runOptions(args: string[]) {
     fail("--tool-output-cap takes a whole number of characters above zero");
   }
   const bot = values.bot;
-  if (bot !== undefined && !isBot(bot)) fail("--bot requires quartermaster, lookout, caretaker or scribe");
+  if (bot !== undefined && !isBot(bot)) fail("--bot requires a bot ID from the Bots library");
   if (bot && (values.from !== undefined || values.continue !== undefined)) fail("Choose a bot only for a new session.");
   return { values, bot, goalLimit, capText, toolOutputCap };
 }

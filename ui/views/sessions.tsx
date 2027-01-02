@@ -39,7 +39,7 @@ export function SessionsView() {
           </div>
         </> : <>
           <h2>Connect a provider</h2>
-          <p>Quartermaster works through your own Anthropic API key, GitHub Copilot or ChatGPT account. Connect one, then start your first session.</p>
+          <p>Quartermaster works through Anthropic, OpenRouter, OpenCode, GitHub Copilot or ChatGPT. Connect one, then start your first session.</p>
           <div class="start-modes">
             <button class="welcome-action" type="button" onClick={() => go({view:"providers", returnTo: {view:"new"}})}>Connect a provider</button>
           </div>

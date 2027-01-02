@@ -14,6 +14,7 @@ import { addQueueRoutes } from "./queue-api.ts";
 import { addPreviewRoutes } from "./preview-api.ts";
 import { addSessionRoutes } from "./sessions-api.ts";
 import { addSessionEventRoutes } from "./session-events-api.ts";
+import { addBotRoutes } from "./bots-api.ts";
 import { addSettingsRoutes } from "./settings-api.ts";
 import { addExtensibleRoutes } from "./extensible-api.ts";
 import { addProposalRoutes } from "./proposals-api.ts";
@@ -113,6 +114,7 @@ function apiRouter(live: LiveSessions, logins: Logins, updates: Updates): Router
   addEvalRoutes(router);
   addNetworkRoutes(router);
   addSettingsRoutes(router);
+  addBotRoutes(router);
   addUpdateRoutes(router, updates);
   addExtensibleRoutes(router);
   addProposalRoutes(router);

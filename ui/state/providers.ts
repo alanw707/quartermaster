@@ -38,7 +38,7 @@ export type ProviderEntry = {
 const POLL_MS = 500;
 const path = (name: string, rest = "") => `/api/providers/${encodeURIComponent(name)}${rest}`;
 
-const TITLES: Record<string, string> = { anthropic: "Anthropic", copilot: "GitHub Copilot", codex: "Codex (ChatGPT sign-in)" };
+const TITLES: Record<string, string> = { openrouter: "OpenRouter", opencode: "OpenCode Zen", "opencode-go": "OpenCode Go", anthropic: "Anthropic", copilot: "GitHub Copilot", codex: "Codex (ChatGPT sign-in)" };
 /** A provider as people know it; the settings and the command line keep its short name. */
 export const providerTitle = (name: string): string => TITLES[name] ?? name;
 

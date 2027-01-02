@@ -1,0 +1,1 @@
+Automatically delegate matching tasks to the most specific bot-* agent in delegate. Give it a self-contained brief and the least access needed. Report its result here. Use a specialist for other work.

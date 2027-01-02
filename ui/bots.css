@@ -1,0 +1,44 @@
+.bots {max-width:68rem;margin:0 auto 3rem;container:bots / inline-size}
+.bots header,.bot-heading,.bots footer,.bot-toggle {display:flex;align-items:center;gap:var(--s-3);flex-wrap:wrap}
+.bots header {display:grid;grid-template-columns:1fr auto;justify-items:start;gap:var(--s-2)}
+.bots header .bot-back {grid-column:1/-1;display:flex;align-items:center;gap:6px;color:var(--accent);border:none;background:transparent;padding:0;font-size:var(--text-sm)}
+.bots header .bot-back:hover {text-decoration:underline}
+.bots h2,.bots h3,.bots h4,.bots h5 {margin:0}
+.bots h2 {font-size:var(--text-xl);letter-spacing:-.025em}
+.bots h3 {font-size:var(--text-lg);letter-spacing:-.015em}
+.bots h4 {font-size:1rem;margin-top:1.5rem}
+.bots h5 {font-size:var(--text-sm);color:var(--muted);margin:1rem 0 .25rem}
+.bots p {margin:.45rem 0 1rem;line-height:1.55}
+.bot-layout {display:grid;grid-template-columns:minmax(14rem,27%) minmax(0,1fr);gap:clamp(20px,4cqw,52px);border-top:1px solid var(--line);padding-top:1.5rem}
+.bot-layout nav {display:flex;flex-direction:column;gap:4px}
+.bot-layout nav button {display:grid;align-items:center;grid-template-columns:22px minmax(0,1fr) auto;gap:.65rem;background:none;border-color:transparent;padding:.7rem .55rem;text-align:left;overflow-wrap:anywhere}
+.bot-layout nav svg {color:var(--accent)}
+.bot-layout nav button:hover:enabled {background:var(--surface-hover)}
+.bot-layout nav button[aria-pressed=true] {background:var(--accent-soft);color:var(--text);font-weight:600}
+.bot-layout nav small {font-size:var(--text-xs);color:var(--muted);font-weight:400}
+.bots .bot-primary:enabled {background:var(--accent);color:var(--accent-fg);border-color:var(--accent);font-weight:600}
+.bots .bot-primary:hover:enabled {background:var(--accent-hover)}
+.bots :is(button,select,input:not([type=checkbox])) {min-height:36px}
+.bot-detail {max-width:70ch;min-width:0;overflow-wrap:anywhere}
+.bot-detail footer {margin-bottom:1.25rem}
+.bot-routing {border-block:1px solid var(--line);padding:.9rem 0}
+.bot-routing p {margin:4px 0 0;font-size:var(--text-sm)}
+.bot-copy p {white-space:pre-wrap}
+.bot-detail fieldset {border:0;min-width:0;margin:1rem 0 0;padding:0}
+.bot-detail label {font-weight:600;cursor:pointer}
+.bot-detail label:not(.bot-toggle) {display:block;margin-bottom:1rem}
+.bot-detail :is(input:not([type=checkbox]),select,textarea) {width:100%;box-sizing:border-box;display:block;margin-top:6px;font:inherit;font-weight:400;line-height:1.5;resize:vertical}
+.bot-toggle input {margin:0;width:18px;height:18px;accent-color:var(--accent)}
+.bot-detail [role=status] {color:var(--ok)}
+@media (prefers-reduced-motion:no-preference) {
+  .bot-detail {animation:bot-enter 150ms ease-out}
+  @keyframes bot-enter {from {opacity:.74;transform:translateY(3px)}}
+}
+.bot-picker {display:none}
+@container bots (max-width:47rem) {
+  .bot-layout {grid-template-columns:minmax(0,1fr);padding-top:.75rem;gap:1rem}
+  .bot-picker {display:block;width:100%;min-width:0;min-height:42px;text-overflow:ellipsis}
+  .bot-layout nav {display:none}
+  .bot-layout:has(form) .bot-detail {border-top:0;padding-top:0}
+  .bot-detail {border-top:1px solid var(--line);padding-top:1rem}
+}

@@ -19,9 +19,11 @@ import { gitRepo } from "./checkpoints/git.ts";
 import { SeenFiles } from "./checkpoints/seen.ts";
 import { shellJournal } from "./checkpoints/shell-journal.ts";
 import { scanShellTools, ShellScan } from "./checkpoints/shell-scan.ts";
-import { BOT_TOOLS, botProfile, isBot } from "./bots.ts";
+import setupNote from "../bots/_setup.md" with { type: "text" };
+import outsideNote from "../bots/_outside.md" with { type: "text" };
+import { BOT_TOOLS, botProfile, botTeam, isBot } from "./bots.ts";
 import { agentToolPolicy, recordedAgentTools } from "./agents/tool-policy.ts";
-import { agentChoices, botAgents, leftOutNotice, loadAgents } from "./agents/profiles.ts";
+import { agentChoices, leftOutNotice, loadAgents } from "./agents/profiles.ts";
 import { isCodeTool } from "./code/tools.ts";
 import { hasTypeScript } from "./code/typescript.ts";
 import { discoverWorkflows } from "./workflows/file.ts";
@@ -162,9 +164,16 @@ export function prepareProject(this: RunnerContext, options: SessionOptions, { r
   const selectedBot = earlier ? earlier[0]?.bot : brief ? undefined : this.settings.bot;
   if (selectedBot !== undefined) {
     if (!isBot(selectedBot) || brief) throw new Error("Invalid bot session");
-    this.bot = botProfile(selectedBot);
+    this.bot = botProfile(selectedBot, earlier ? earlier[0]?.botRoutes ?? {} : undefined);
   }
-  const names = this.bot ? BOT_TOOLS : earlier ? recordedAgentTools(earlier[0]?.agent) : options.agent?.tools;
+  const setupShell = this.bot?.name === "quartermaster" && options.coordinate &&
+    (recorded ? recorded.tools.some(tool => tool.name === "shell") || recorded.lookup?.includes("shell") : this.settings.setupShell);
+  if (this.bot) this.settings.setupShell = !!setupShell;
+  if (setupShell && this.bot && !recorded) {
+    this.bot.persona.text += "\n\n" + setupNote.trim();
+  }
+  if (this.bot?.name === "quartermaster" && options.coordinate && !recorded) this.bot.persona.text += "\n" + outsideNote.trim();
+  const names = this.bot ? (setupShell ? [...BOT_TOOLS, "shell"] : BOT_TOOLS) : earlier ? recordedAgentTools(earlier[0]?.agent) : options.agent?.tools;
   const policy = agentToolPolicy(names, brief?.access === "read" && !!(options.agent || earlier?.[0]?.agent));
   this.agentSearch = names?.includes(WEB_SEARCH) ?? false;
   const enabled = recorded ? allOn : settings.tools;
@@ -174,7 +183,11 @@ export function prepareProject(this: RunnerContext, options: SessionOptions, { r
     skillRoots(this.cwd).filter(root => root.layer === "project").map(root => root.path), () => this.discoveredSkills);
   const build = (tools: typeof restricted) => scanShellTools(
     undescribedTools(
-      { cwd: this.cwd, outputCap: this.toolOutputCap, gitignore: settings.search.gitignore, ...(excludePath ? { excludePath } : {}), readRoots, skills: () => this.discoveredSkills, checkpoints: { store: this.checkpoints, seen: this.seen } },
+      { cwd: this.cwd, outputCap: this.toolOutputCap, gitignore: settings.search.gitignore, ...(excludePath ? { excludePath } : {}), readRoots, takeOutside: (id, tool, path) => {
+        const grant = this.outsideOnce;
+        this.outsideOnce = undefined;
+        return grant?.id === id && grant.tool === tool && grant.path === path;
+      }, skills: () => this.discoveredSkills, checkpoints: { store: this.checkpoints, seen: this.seen } },
       { on: tools, shell, ...memoryTools, ...jobs, ...resultSearch, fileTool: toolInterface === "file" },
     ),
     this.shellScan,
@@ -190,7 +203,7 @@ export function prepareProject(this: RunnerContext, options: SessionOptions, { r
   this.assertWorkerModel(connection);
   // Agents are found once, from the chief's folder, so a worker in a worktree gets what the chief was offered.
   const agents = !on.delegate || !settings.agents.enabled ? undefined
-    : this.bot ? botAgents(this.bot.agents, settings.agents.off)
+    : this.bot ? botTeam(this.bot, settings.agents.off)
     : loadAgents(setupFolder, options.extensions.agents, settings.skills.alwaysOn, settings.agents.off);
   if (agents) {
     const leftOut = agentChoices(agents.agents).leftOut;

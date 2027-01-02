@@ -18,7 +18,7 @@ const USAGE = `qm, the Quartermaster command line
   qm models [copilot | codex]              list a provider's models and their context limits (default copilot)
   qm run --provider <name> --model <id>    start a session in the current folder (${PROVIDERS.join(", ")});
                                            either flag may be left out when config.json sets "provider" and "model"
-      --bot <name>                        opt into quartermaster, lookout, caretaker or scribe
+      --bot <name>                        use a bot ID from the Bots library
       --permissions <level>                ask: ask before every write, edit and command;
                                            allow-edits: writes and edits go ahead, commands still ask;
                                            yolo (default): everything goes ahead, nothing is asked

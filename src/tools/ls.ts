@@ -1,7 +1,7 @@
 import { Type } from "@mariozechner/pi-ai";
 import { statSync } from "node:fs";
 import { CappedLines } from "./cap.ts";
-import { outputCapOf, searchStart, type ToolContext, type UndescribedTool } from "./context.ts";
+import { forSingleRead, outputCapOf, searchStart, type ToolContext, type UndescribedTool } from "./context.ts";
 import { walkFolder } from "./walk.ts";
 
 const parameters = Type.Object({
@@ -15,14 +15,17 @@ export function lsTool(context: ToolContext): UndescribedTool<typeof parameters>
     label: "List",
     parameters,
     async execute(_id, { path }, signal) {
-      const start = searchStart(context, path);
+      const scope = forSingleRead(context, _id, "ls", path);
+      const start = searchStart(scope, path);
+      const root = scope === context ? context.cwd : start.full;
+      const shown = scope === context ? start.shown : ".";
       if (start.kind !== "folder") throw new Error(`Not a folder: ${path}. The ls tool lists a folder; use read for a file.`);
       const out = new CappedLines(outputCapOf(context));
-      const prefix = start.shown === "." ? "" : `${start.shown}/`;
+      const prefix = shown === "." ? "" : `${shown}/`;
       let entries = 0;
       const { hidden } = await walkFolder(
-        context.cwd,
-        start.shown,
+        root,
+        shown,
         (entry) => {
           entries++;
           const name = entry.path.slice(prefix.length);

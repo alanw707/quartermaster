@@ -2,7 +2,7 @@ import { openInBrowser } from "../browser.ts";
 import { CODEX, CodexError, loginCodex, logoutCodex, parsePasted } from "../codex.ts";
 import { COPILOT, CopilotError, loginCopilot, logoutCopilot } from "../copilot.ts";
 import { getCredential, removeCredential, setCredential } from "../credentials.ts";
-import type { ProviderName } from "../gateway.ts";
+import { isApiKeyProvider, type ProviderName } from "../providers.ts";
 import { ApiError } from "./router.ts";
 
 /**
@@ -23,6 +23,7 @@ export type LoginMethod = "key" | "device-code" | "browser";
 
 export const LOGIN_METHODS: Record<ProviderName, LoginMethod> = {
   anthropic: "key",
+  openrouter: "key", opencode: "key", "opencode-go": "key",
   copilot: "device-code",
   codex: "browser",
 };
@@ -162,7 +163,7 @@ export class Logins {
     const flow = new Flow(provider);
     this.flows.set(provider, flow);
 
-    if (provider === "anthropic") {
+    if (isApiKeyProvider(provider)) {
       flow.show = { kind: "key" };
       return flow.view();
     }
@@ -208,8 +209,8 @@ export class Logins {
   async paste(provider: ProviderName, text: unknown): Promise<LoginView> {
     const flow = this.flows.get(provider);
     if (!flow || flow.state !== "waiting") throw new ApiError(409, `no ${provider} login is waiting. Log in first.`);
-    if (typeof text !== "string" || !text.trim()) throw new ApiError(400, provider === "anthropic" ? "no key given" : "nothing was pasted");
-    if (provider === "anthropic") {
+    if (typeof text !== "string" || !text.trim()) throw new ApiError(400, isApiKeyProvider(provider) ? "no key given" : "nothing was pasted");
+    if (isApiKeyProvider(provider)) {
       // The key goes into the store and nowhere else.
       setCredential(provider, { kind: "api-key", key: text.trim() });
       flow.end("done");

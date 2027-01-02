@@ -332,7 +332,12 @@ export function CommandCenter() {
   const projects = useMemo(() => folderLabels([...new Set(entries.flatMap(e => !e.brief && e.cwd ? [e.cwd] : []))]), [entries]);
   const tabs = openSessions.value;
   const live = entries.filter(e => !e.brief && e.live);
-  const current = live.find(e => e.lead && e.autoFrom === selected)
+  const leads = live.filter(e => e.lead);
+  // The list stream can lag the POST response. Keep the requested conversation authoritative.
+  const requested = leads.find(e => started && (e.id === started || e.autoFrom === started));
+  const loadingChat = started && !requested && tabs.get(started)?.running && !records.some(e => e.id === started && !e.live);
+  const current = loadingChat ? undefined : requested
+    ?? live.find(e => e.lead && e.autoFrom === selected)
     ?? live.find(e => e.lead && e.id === selected)
     ?? live.find(e => e.lead && tabs.has(e.id))
     ?? live.find(e => e.lead)
@@ -425,9 +430,17 @@ export function CommandCenter() {
     {reportOpen && <AgentReport data={data} models={models} notice={notice} close={() => setReportOpen(false)} />}
     <header class="cc-top">
       <h2>Command center</h2>
-      {folder && current?.lead && <small class="cc-home" title={folder}>Home · {projects.get(folder) ?? folder}</small>}
+      {leads.length > 1 && <select class="cc-chats" aria-label="Quartermaster chats" value={current?.id}
+        onChange={event => go({ view: "center", conversation: event.currentTarget.value })}>
+        {leads.map(e => <option key={e.id} value={e.id}>
+          {projects.get(e.cwd ?? "") ?? "Chat"} · {e.title || "New chat"} · {e.live?.status === "waiting" ? "Needs you" : e.live?.busy ? "Working" : "Idle"}
+        </option>)}
+      </select>}
+      {current?.lead && <button onClick={start} title="Start a fresh Quartermaster conversation">New chat</button>}
+      {folder && current?.lead && <button class="cc-home" title={`Start a new chat in another folder. Current folder: ${folder}`} onClick={() => go({view:"new", center:true, choose:true})}>Change folder · {projects.get(folder) ?? folder}</button>}
       {session?.start?.lead && [...session.workers.value.values()].some(w => w.state === "running") &&
         <button onClick={() => void session.handOff(true)} title="Use fresh context and keep jobs running">Hand off now</button>}
+      <button onClick={() => go({ view: "bots" })}>Bots</button>
       <button aria-pressed={voice.enabled} disabled={!voice.available && !voice.enabled}
         title={voice.available ? "Speak short updates on this device" : "No local English voice available"} onClick={voice.toggle}>Voice</button>
       <button aria-label="Agent usage" class="cc-usage" title={`${data ? count(data.tokens) : "—"} tokens today across all projects`} onClick={() => setReportOpen(true)}>
@@ -492,9 +505,9 @@ export function CommandCenter() {
         {known && session?.running ? <Conversation preview={preview} review={source => change({owner:session.id,source,tab:"changes"})} key={session.id} snapshot={{ jobs, data, projects, notice }} session={session} promptOwner={promptOwner} open={open} /> :
           known && <div class="cc-begin">
             {promptOwner && <WorkerDecision session={promptOwner} promptOwner={promptOwner} />}
-            {!current?.lead && <button onClick={start}>Start conversation</button>}
+            {!current?.lead && !loadingChat && <button onClick={start}>Start conversation</button>}
             {current && (!tauri() || openError) && <button onClick={() => { setOpenError(""); void openSession(current.id).catch(e => setOpenError(messageOf(e))); }}>Continue conversation</button>}
-            <p>{current?.lead ? (tauri() ? "Opening Quartermaster…" : current.title || "Quartermaster") : "One conversation for all your projects. Choose a home folder for new work."}</p>
+            <p>{loadingChat ? "Opening conversation…" : current?.lead ? (tauri() ? "Opening Quartermaster…" : current.title || "Quartermaster") : "One conversation for all your projects. Choose a home folder for new work."}</p>
           </div>}
       </div>
       {panel && <>

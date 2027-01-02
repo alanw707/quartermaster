@@ -1,3 +1,6 @@
+import { resolve } from "node:path";
+import { inside, realOrNearest } from "./tools/context.ts";
+import { gitInfo } from "./workspace.ts";
 import { fixedCharacters } from "./context/size.ts";
 import { type AgentMessage } from "@mariozechner/pi-agent-core";
 import { toolDefinitions, readOnlyCall } from "./tools/index.ts";
@@ -90,7 +93,8 @@ export async function checkPermission(this: RunnerContext, toolCallId: string, n
   const askedArgs = inner ? inner.arguments : args;
   const via = inner ? { inner: inner.name } : {};
   const localDesktop = name === WINDOWS_DESKTOP && this.bot?.name === "quartermaster" && this.options.coordinate && this.options.readDesktopAnswer;
-  if (this.bot && !localDesktop && asked !== "delegate" && asked !== "tasks" && !this.readOnlyCall(asked, askedArgs)) {
+  const setupShell = this.bot?.name === "quartermaster" && !!this.options.coordinate && this.settings.setupShell && asked === "shell";
+  if (this.bot && !setupShell && !localDesktop && asked !== "delegate" && asked !== "tasks" && !this.readOnlyCall(asked, askedArgs)) {
     const reason = "Bots must delegate changes to an approved specialist.";
     this.record.append("permission", { toolCallId, name, ...via, decision: "denied", by: "access", how: "access", reason });
     return { block: true, reason };
@@ -113,7 +117,13 @@ export async function checkPermission(this: RunnerContext, toolCallId: string, n
   const previous = before === undefined ? {} : { previous: before };
   // For a shell call, the prefix "always" would save, so the app can offer it to confirm or edit.
   const command = (askedArgs as { command?: unknown } | undefined)?.command;
-  const proposal = asked === "shell" && typeof command === "string" ? { proposal: proposePrefix(command) } : {};
+  this.outsideOnce = undefined;
+  const op = asOp(asked, askedArgs);
+  const path = (op.args as { path?: unknown } | undefined)?.path;
+  const target = this.bot?.name === "quartermaster" && this.options.coordinate && !this.options.agent && !this.access && (op.name === "read" || op.name === "ls") &&
+    typeof path === "string" && !/^(skill:|[\\/]{2})|[\x00-\x1f]/i.test(path) ? resolve(this.cwd, path) : undefined;
+  const outside = target && !inside(this.cwd, target) && !this.skillReadRoots.some(root => inside(root, target)) ? target : undefined;
+  const proposal = outside ? { proposal: "" } : asked === "shell" && typeof command === "string" ? { proposal: setupShell ? "" : proposePrefix(command) } : {};
   const ask = (description: string) =>
     this.emit({ type: "permission_asked", toolCallId, name, ...via, arguments: askedArgs, description, ...previous, ...proposal });
   this.interruptPhase = { during: "permission", toolCallId };
@@ -134,7 +144,16 @@ export async function checkPermission(this: RunnerContext, toolCallId: string, n
       writes = plan.files.map((file) => file.full);
     }
   }
-  const decision =
+  const setupBlocked = () => gitInfo(this.cwd, true).then(info => !!info?.head, () => true);
+  if (setupShell && await setupBlocked()) {
+    this.interruptPhase = { during: "tool", toolCallId };
+    return { block: true, reason: "Setup commands are only available before the first Git commit. Delegate this work to a specialist." };
+  }
+  const decision = setupShell || outside ? await this.decideGated({
+    level: "ask", question: toolCallId, signal,
+    ask: details => ask(outside ? `Allow once outside this project?\n${op.name === "ls" ? "List folder" : "Read file"}: ${outside}\nThe result will be sent to your model.` : `Run once in ${this.cwd}. This command acts directly on your files, outside worker review.\n${details}`),
+    readAnswer: async (abort, id) => (await this.options.readAnswer?.(abort, id)) === "y" ? "yes" : "no",
+  }, asked, askedArgs) :
     readJob && (asOp(asked, askedArgs).name === "write" || asOp(asked, askedArgs).name === "edit" || asked === RENAME)
       ? undefined
       : readJob && asked !== "shell" && asked !== WEB_SEARCH
@@ -157,6 +176,10 @@ export async function checkPermission(this: RunnerContext, toolCallId: string, n
   this.record.append("permission", { toolCallId, name, ...via, ...decision });
   this.emit({ type: "permission_decided", toolCallId, name, ...via, ...decision });
   if (decision.by === "interrupt" || signal?.aborted || this.options.workerCancelled?.()) return { block: true, reason: INTERRUPTED_REASON };
+  if (setupShell && decision.decision === "allowed" && await setupBlocked())
+    return { block: true, reason: "Workspace changed during approval. No command ran. Delegate to a worker." };
+  if (outside && decision.decision === "allowed" && realOrNearest(outside) === outside)
+    this.outsideOnce = { id: toolCallId, tool: op.name, path: outside };
   return decision.decision === "denied" ? { block: true, reason: deniedReason(asked) } : undefined;
 }
 

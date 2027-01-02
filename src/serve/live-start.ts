@@ -4,7 +4,7 @@ import { openRecord } from "./sessions-api.ts";
 import { mkdirSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { newSessionId } from "../record.ts";
-import { removeWorktree } from "../workspace.ts";
+import { gitInfo, removeWorktree } from "../workspace.ts";
 import { prepareWorkIn, workInDefault } from "./workspace-api.ts";
 import { connect } from "../gateway.ts";
 import { startOptions, type LiveSession, type LiveSessions } from "./live-sessions.ts";
@@ -52,6 +52,9 @@ export function addStartRoutes(router: Router, sessions: LiveSessions): void {
     try {
       const prepared = await startOptions(connection, place.cwd, settings.permissionLevel!, thinking, { sessionId, ...(place.worktree ? { worktree: place.worktree } : {}) });
       if (bot) prepared.settings.bot = bot;
+      if (rest.mode === "lead" && prepared.settings.settings.tools.shell) {
+        prepared.settings.setupShell = await gitInfo(place.cwd, true).then(info => !info?.head, () => false);
+      }
       live = sessions.start(prepared);
     } catch (error) {
       // A start that failed leaves no empty worktree behind: nothing has worked in it yet.

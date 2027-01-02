@@ -76,11 +76,12 @@ export async function listModels(provider: ProviderName): Promise<ListedModel[]>
       }));
   }
   if (!apiKeyFor(provider)) throw new GatewayError(`no credentials for ${provider}. Run: qm login ${provider}`);
-  return anthropicOrder(getModels(provider)).map((m) => ({
+  const models = getModels(provider) as Model<Api>[];
+  return (provider === "anthropic" ? anthropicOrder(models) : models).map((m) => ({
     id: m.id,
     name: m.name,
     contextLimit: { tokens: m.contextWindow, source: `Pi's ${provider} model table` },
-    contextWindows: anthropicWindows(m.id),
+    contextWindows: provider === "anthropic" ? anthropicWindows(m.id) : [{ tokens: m.contextWindow, source: `Pi's ${provider} model table` }],
     thinkingLevels: thinkingLevelsOf(m as Model<Api>),
   }));
 }
