@@ -2062,7 +2062,12 @@ button.open-external:hover {background:var(--accent-soft)}
 /* Keep the common path above the fold without shrinking text or tap targets. */
 .start-modes { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2); margin-bottom:var(--s-3); }
 .start-modes [aria-pressed=true] { color:var(--accent); border-color:var(--accent); }
-#view .home-question { width:100%; max-width:min(100%, var(--column)); box-sizing:border-box; resize:vertical; }
+#new-session-form .first-message-label {display:block;font-weight:600;margin-bottom:var(--s-2)}
+#new-session-form .first-message-label span {font-weight:400}
+#new-session-form .first-message-tools {display:flex;align-items:baseline;flex-wrap:wrap;gap:var(--s-2) var(--s-4);margin:var(--s-1) 0 var(--s-4)}
+.first-message-tools details[open] {flex-basis:100%;min-width:0}
+.first-message-tools summary,.folder-choices summary {cursor:pointer;color:var(--accent);padding-block:var(--s-1)}
+#view .home-question { display:block; width:100%; max-width:min(100%, var(--column)); box-sizing:border-box; resize:vertical; }
 #settings .settings-folder, #settings > .facts, #settings .settings-sections, #settings .settings-search { margin-block:var(--s-2); }
 #settings .settings-sections button { padding:.25rem .625rem; }
 #settings:not(:has(#settings-general)) > :is(.settings-folder, .settings-search) { margin-block:var(--s-3); }

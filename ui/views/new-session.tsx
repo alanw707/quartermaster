@@ -163,13 +163,16 @@ export function NewSessionView() {
           }
         }}
       >
-        {!project?.story && !picking && <LibraryButton />}
+        {!project?.story && <label class="first-message-label" for="first-message">What would you like to work on? <span class="muted">(optional)</span></label>}
         {!project?.story && picking && <PickTag pick={picking} remove={() => { pendingPick.value = undefined; }} />}
-        {!project?.story && <textarea class="home-question" name="firstMessage" aria-label="What would you like to work on?" placeholder={picking ? pickHint(picking) : "What would you like to work on?"} rows={4} value={firstMessage.value} disabled={starting.value}
+        {!project?.story && <textarea id="first-message" class="home-question" name="firstMessage" placeholder={picking ? pickHint(picking) : "Describe a task or leave blank to start a chat"} rows={3} value={firstMessage.value} disabled={starting.value}
           onFocus={() => shellReady(form.cwd.peek().trim())}
           onInput={e => { firstMessage.value = e.currentTarget.value; shellReady(form.cwd.peek().trim()); }}
           onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }} />}
-        {!project?.story && <SavedDraft id="home" draft={firstMessage} />}
+        {!project?.story && <div class="first-message-tools">
+          {!picking && <LibraryButton />}
+          <SavedDraft id="home" draft={firstMessage} />
+        </div>}
         <StartFields form={form} workIn lead={project?.center} />
         {connect && <button type="button" onClick={() => { go({ view: "providers", provider: form.provider.value, returnTo: { ...project, view: "new", folder: form.cwd.peek().trim() || undefined } }); }}>Connect {connect}</button>}
         <p class="start-row">
