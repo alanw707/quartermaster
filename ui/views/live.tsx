@@ -609,7 +609,7 @@ const Entry = memo(function Entry({ session, entry, result, running, asking, job
         </div>
       );
     case "prompt":
-      return <PermissionPrompt prompt={entry.prompt} waiting={entry.waiting.value} answer={(answer, prefix) => session.answer(entry.prompt.toolCallId, answer, prefix)} />;
+      return <PermissionPrompt prompt={entry.prompt} waiting={entry.waiting.value} answer={(answer, prefix, desktopAnswer) => session.answer(entry.prompt.toolCallId, answer, prefix, undefined, desktopAnswer)} />;
     case "budget":
       return <BudgetPrompt question={entry.question} waiting={entry.waiting.value} answer={(answer) => session.answerBudget(answer)} />;
     case "choices":

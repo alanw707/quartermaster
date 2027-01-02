@@ -97,6 +97,7 @@ const USER_ONLY = new Map([
   ["memory.integrity", "Choose Memory Integrity"],
   ["desktop.autoCollapseOutput", "Choose command output behavior"],
   ["desktop.graphics", "Choose graphics"],
+  ["desktop.control", "Enable local Windows desktop control"],
   ["desktop.suggestions", "Choose suggested messages"],
   ["desktop.zoom", "Choose the size"],
   ...Object.keys(APPEARANCE_SCHEMA).map((key) => [`desktop.appearance.${key}`, "Choose your appearance"] as [string, string]),

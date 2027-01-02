@@ -373,3 +373,14 @@ test("a delivered follow-up does not inherit its goal's command ownership", asyn
   expect(jobs.snapshot().map(job => job.exitCode)).toEqual([1, undefined]);
   side.resolve(0);
 });
+
+test("individual stop checks job identity and never stops a sibling", async () => {
+  const jobs = new Jobs();
+  const killed:number[]=[];
+  const make=(n:number)=>jobs.adopt({command:"test",startedAt:n,exited:new Promise<number>(()=>{}),kill(){killed.push(n)}})!;
+  const first=make(20), second=make(30);
+  expect(await jobs.stopOne(first.id,30)).toBe("inactive");
+  expect(await jobs.stopOne(second.id,30)).toBe("requested");
+  expect(await jobs.stopOne(second.id,30)).toBe("already");
+  expect(killed).toEqual([30]);
+});

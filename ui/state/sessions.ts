@@ -972,9 +972,9 @@ export class LiveSession {
    * Answer a prompt. "always" also saves a rule (ticket 04): `prefix` is a shell rule's
    * prefix, the core's proposal when not given. Returns why the core refused, if it did.
    */
-  async answer(toolCallId: string, answer: "allow" | "deny" | "always", prefix?: string, accepted?: () => void): Promise<string | undefined> {
+  async answer(toolCallId: string, answer: "allow" | "deny" | "always", prefix?: string, accepted?: () => void, desktopAnswer?: string): Promise<string | undefined> {
     try {
-      await post(`${this.base}/permissions/${encodeURIComponent(toolCallId)}`, { answer, ...(prefix !== undefined ? { prefix } : {}) });
+      await post(`${this.base}/permissions/${encodeURIComponent(toolCallId)}`, { answer, ...(prefix !== undefined ? { prefix } : {}), ...(desktopAnswer !== undefined ? { desktopAnswer } : {}) });
       accepted?.();
       return undefined;
     } catch (error) {

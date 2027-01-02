@@ -138,6 +138,7 @@ class SessionEngine extends RunnerFields implements RunnerContext {
   readonly end = lifecycle.end;
   readonly recall = lifecycle.recall;
 
+  stopBackgroundJob(id: number, startedAt: number) { return this.jobs.stopOne(id, startedAt); }
   get backgroundJobs() { return this.jobs.snapshot(); }
   get skills(): readonly Skill[] { return this.commandSkillList; }
   /**

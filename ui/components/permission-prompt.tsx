@@ -43,7 +43,7 @@ export function focusWaitingPrompt(): boolean {
 }
 
 /** Answers the prompt; resolves to why the core refused, if it did. */
-type Answering = (answer: Answer, prefix?: string) => Promise<string | undefined>;
+type Answering = (answer: Answer, prefix?: string, desktopAnswer?: string) => Promise<string | undefined>;
 
 export function PermissionPrompt({ prompt, waiting, answer }: { prompt: Prompt; waiting: boolean; answer: Answering }) {
   const asDiff = (prompt.name === "write" || prompt.name === "edit") && prompt.arguments !== undefined;
@@ -85,7 +85,7 @@ export function PermissionPrompt({ prompt, waiting, answer }: { prompt: Prompt; 
       ) : (
         <pre>{prompt.description}</pre>
       )}
-      {waiting && <Buttons prompt={prompt} answer={answer} description={description} />}
+      {waiting && <Buttons key={prompt.toolCallId} prompt={prompt} answer={answer} description={description} />}
     </div>
   );
 }
@@ -95,6 +95,9 @@ function Buttons({ prompt, answer, description }: { prompt: Prompt; answer: Answ
   const [prefix, setPrefix] = useState<string>();
   const [problem, setProblem] = useState<string>();
   const shell = prompt.name === "shell";
+  const desktop = prompt.name === "windows_desktop";
+  const [response, setResponse] = useState("");
+  const challenge = desktop && /\bType (yes [a-f0-9]{8}) within/.exec(prompt.description)?.[1];
   // When the answer removes the controls, return lost focus to the composer.
   useLayoutEffect(() => {
     return () => {
@@ -108,7 +111,7 @@ function Buttons({ prompt, answer, description }: { prompt: Prompt; answer: Answ
   const send = async (choice: Answer, given?: string) => {
     if (sending) return;
     setSending(true);
-    const refused = await answer(choice, given);
+    const refused = await answer(choice, given, desktop && choice === "allow" ? response.trim() : undefined);
     setProblem(refused);
     // Refused (a prefix the core will not take): the prompt still waits, and can be answered again.
     if (refused !== undefined) setSending(false);
@@ -157,13 +160,17 @@ function Buttons({ prompt, answer, description }: { prompt: Prompt; answer: Answ
       }}
     >
       <p>
-        <button type="button" aria-description={description} onClick={() => void send("allow")}>
-          {prompt.name === "baseline" ? "Run baseline" : "Allow"}
+        {desktop && <label class="desktop-confirm">One-time answer{" "}
+          <input autoComplete="off" spellcheck={false} maxLength={12} value={response}
+            onInput={event => setResponse(event.currentTarget.value)} aria-description={description} />
+        </label>}{" "}
+        <button type="button" disabled={desktop && response.trim() !== challenge} aria-description={description} onClick={() => void send("allow")}>
+          {desktop ? "Allow once" : prompt.name === "baseline" ? "Run baseline" : "Allow"}
         </button>{" "}
         <button type="button" aria-description={description} onClick={() => void send("deny")}>
           {prompt.name === "baseline" ? "Skip baseline" : "Deny"}
         </button>{" "}
-        {prompt.name === "baseline" ? null : shell ? (
+        {desktop || prompt.name === "baseline" ? null : shell ? (
           // A command with nothing to propose (no first word) can still be allowed once.
           prompt.proposal !== "" && (
             <button type="button" aria-description={description} onClick={() => setPrefix(prompt.proposal ?? "")}>

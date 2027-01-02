@@ -14,12 +14,14 @@ import { catalogueText, compactSearch, createLookup, evidencePlacement, splitToo
 import { type RunnerContext } from "./runner-contract.ts";
 import type { setup, prepareProject } from "./runner-setup.ts";
 import type { prepareFamilies } from "./runner-families.ts";
+import { desktopForSession } from "./runner-desktop.ts";
 
 export function installTools(this: RunnerContext, options: SessionOptions, recorded: ReturnType<typeof setup>["recorded"], project: ReturnType<typeof prepareProject>, families: ReturnType<typeof prepareFamilies>) {
   const { on, available, agents, toolInterface, found, loading } = project;
   const { code, browser, web, delegate, steerableDelegate, stageTools, extensionTools, sourced, late, lateNames, memoryStart } = families;
   const { settings } = this.settings;
   const { shell, connection } = this;
+  const desktop = desktopForSession(this);
   // The resident families, each made as a new session describes it or with a continued one's recorded definition.
   let describe = (name: string): string => name;
   const residentMake = (tool: UndescribedTool<any>, { definition }: ToolMake) =>
@@ -30,6 +32,9 @@ export function installTools(this: RunnerContext, options: SessionOptions, recor
     ...familySpecs("web", web, residentMake),
     ...familySpecs("delegate", delegate, residentMake, steerableDelegate ? { wrap: steerableDelegate } : {}),
     ...familySpecs("stage_done", stageTools, residentMake),
+    // A continued session can still resolve this definition after opt-out; execution fails closed.
+    ...familySpecs("windows_desktop", [desktop.tool], (tool, { definition }) =>
+      definition ? withDefinition(tool, definition) : tool, { enabled: desktop.enabled }),
   ];
   const extensionReadOnly = (tool: { name: string }) => this.readOnlyTools.has(tool.name);
   let sizes: AgentSizes | undefined;

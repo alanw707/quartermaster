@@ -62,6 +62,18 @@ a { color: var(--accent); text-underline-offset: 2px; }
 a:hover { color: var(--accent-hover); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 * { scrollbar-color: var(--control-line) transparent; }
+::selection { background: var(--accent); color: var(--accent-fg); }
+:where(button, input, textarea, select, a, summary) { scroll-margin-block: var(--s-3); }
+:where(h1,h2,h3,h4) { text-wrap: balance; overflow-wrap: anywhere; }
+:where(#view, #drawer, dialog) :is([role="alert"], .error, .muted) { overflow-wrap: anywhere; }
+:where(#view, #drawer) :is(table, time, .num) { font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: no-preference) {
+  :where(button, select, summary, a) { transition: background-color 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out; }
+}
+@media (forced-colors: active) {
+  :is(button, a, input, select, textarea, summary):focus-visible { outline: 3px solid Highlight; }
+  :is([aria-current=page],[aria-selected=true],[aria-pressed=true]) { outline: 1px solid Highlight; outline-offset: -2px; }
+}
 textarea, input { caret-color: var(--accent); }
 h1, h2, h3, h4 { font-weight: 600; }
 
@@ -381,6 +393,9 @@ pre { white-space: pre-wrap; word-break: break-word; margin: var(--s-1) 0; font-
 .item.prompt:has(.answer) > pre:first-child { font-weight: 600; }
 .prompt .answer > p { display: flex; flex-wrap: wrap; gap: var(--s-2); margin: var(--s-3) 0 0; }
 /* Its keys, quiet at the end of the buttons' row; a write or edit that changes nothing says so in words. */
+.prompt .desktop-confirm { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-2); }
+.prompt .desktop-confirm input { width: 15ch; max-width: 100%; font-family: var(--font-mono, monospace); }
+.prompt .desktop-confirm + button:enabled { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
 .prompt .answer .keys { align-self: center; margin-left: auto; color: var(--muted); font-size: var(--text-xs); }
 .note.no-change { color: inherit; font-size: inherit; }
 .item.warning { color: var(--warn); border-color: var(--warn); }
@@ -2047,7 +2062,12 @@ button.open-external:hover {background:var(--accent-soft)}
 /* Keep the common path above the fold without shrinking text or tap targets. */
 .start-modes { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2); margin-bottom:var(--s-3); }
 .start-modes [aria-pressed=true] { color:var(--accent); border-color:var(--accent); }
-#view .home-question { width:100%; max-width:min(100%, var(--column)); box-sizing:border-box; resize:vertical; }
+#new-session-form .first-message-label {display:block;font-weight:600;margin-bottom:var(--s-2)}
+#new-session-form .first-message-label span {font-weight:400}
+#new-session-form .first-message-tools {display:flex;align-items:baseline;flex-wrap:wrap;gap:var(--s-2) var(--s-4);margin:var(--s-1) 0 var(--s-4)}
+.first-message-tools details[open] {flex-basis:100%;min-width:0}
+.first-message-tools summary,.folder-choices summary {cursor:pointer;color:var(--accent);padding-block:var(--s-1)}
+#view .home-question { display:block; width:100%; max-width:min(100%, var(--column)); box-sizing:border-box; resize:vertical; }
 #settings .settings-folder, #settings > .facts, #settings .settings-sections, #settings .settings-search { margin-block:var(--s-2); }
 #settings .settings-sections button { padding:.25rem .625rem; }
 #settings:not(:has(#settings-general)) > :is(.settings-folder, .settings-search) { margin-block:var(--s-3); }

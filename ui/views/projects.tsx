@@ -13,18 +13,25 @@ export function ProjectsView() {
   return loaded ? <Organizer initial={loaded} /> : null;
 }
 
+// Retain unsent stories in this window when visiting another screen.
+const stories = new Map<string, { text: string; source: string }>();
+
 function Organizer({ initial }: { initial: Projects }) {
   const [data, setData] = useState(initial);
   const [selected, select] = useState(initial.projects[0]?.id);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [stale, setStale] = useState(false);
-  const [drafts, setDrafts] = useState<Record<string, { text: string; source: string }>>({});
+  const [, redraw] = useState(0);
   const p = data.projects.find(item => item.id === selected);
   const labels = folderLabels(p?.folders ?? []);
-  const draft = selected && drafts[selected] || { text: "", source: "" };
+  const draft = selected && stories.get(selected) || { text: "", source: "" };
   function edit(fields: Partial<typeof draft>) {
-    if (selected) setDrafts(current => ({ ...current, [selected]: { ...draft, ...fields } }));
+    if (!selected) return;
+    const next = { ...draft, ...fields };
+    if (next.text || next.source) stories.set(selected, next);
+    else stories.delete(selected);
+    redraw(n => n + 1);
   }
   async function refresh() {
     setBusy(true);
@@ -44,7 +51,7 @@ function Organizer({ initial }: { initial: Projects }) {
       const next = await post("/api/projects", { revision: data.revision, project: selected, action, ...values }) as Projects;
       setData(next);
       if (action === "create") select(next.projects[0]!.id);
-      if (action === "story") edit({ text: "", source: "" });
+      if (action === "story" && selected && stories.get(selected) === draft) edit({ text: "", source: "" });
       form?.reset();
     } catch (e) {
       setError(messageOf(e));

@@ -9,7 +9,7 @@ export type JobState = keyof typeof states;
 // must still reach the model. No transcript content goes into this matcher.
 export function statusQuestion(text: string) {
   const q = text.trim().toLowerCase().replace(/[?!.]+$/, "").replace(/’/g, "'").replace(/[ \t]+/g, " ");
-  if (/^(?:what(?:'s| is) running|which (?:jobs|agents) are running|show (?:running|active) jobs)(?: (?:right )?now)?$/.test(q)) return "working";
+  if (/^(?:what(?:'s| is) running|which (?:jobs|agents) are running|(?:show|list) (?:(?:running|active) )?(?:jobs|workers|tasks))(?: (?:right )?now)?$/.test(q)) return "working";
   if (/^(?:what(?:'s| is) waiting(?: (?:on|for) me)?|what needs my (?:attention|approval)|show pending approvals)$/.test(q)) return "waiting";
   if (/^(?:how many tokens (?:have i used|did i use|have we used|did we use)|how much (?:have i spent|did i spend|have we spent|did we spend)|(?:show )?(?:tokens|token usage|spending)) today$/.test(q)) return "usage";
 }
@@ -65,6 +65,9 @@ export function centerEntries(visible: ListEntry[], records: ListEntry[]): Cente
 export function commandCenter(entries: CenterEntry[], since: number, activity: Overview, thinking = false, typing = false) {
   const byId = new Map(entries.map(e => [e.id, e]));
   const stopped = new Set(activity.stopped);
+  // A lead stays busy while it owns workers. Keep its connection in the globe,
+  // but never present its first user message as another running assignment.
+  const coordinating = new Set(entries.flatMap(row => row.brief && row.status === "running" && row.live?.busy && !stopped.has(row.id) ? [row.brief.chief] : []));
   const models = new Map<string, number>();
   const jobs: { entry: CenterEntry; state: JobState; title: string; step: string; updated: number; project?: string }[] = [];
   const feed: { time: number; title: string; event: string; entry: ListEntry }[] = [];
@@ -73,21 +76,22 @@ export function commandCenter(entries: CenterEntry[], since: number, activity: O
     const chief = workerOwner(entry, byId);
     const pending = needsReview(entry, byId);
     const elsewhere = entry.external && !stopped.has(entry.id);
-    const active = elsewhere || entry.status === "running" && (!entry.live || entry.live.busy || entry.live.background);
-    const interrupted = stopped.has(entry.id) || entry.status === "interrupted" ||
+    const orphan = entry.status === "running" && !entry.live && !elsewhere;
+    const active = !stopped.has(entry.id) && (elsewhere || entry.status === "running" && (entry.live?.busy || entry.live?.background));
+    const interrupted = orphan || stopped.has(entry.id) || entry.status === "interrupted" ||
       ["interrupt", "interrupted_twice", "cancelled", "app_closed"].includes(entry.endReason ?? "");
     const history = activity.transitions?.[entry.id] ?? [];
     const state: JobState = entry.live?.status === "waiting" ? "waiting"
       : active ? "working" : interrupted ? "stopped" : entry.failed ? "stuck"
       : pending ? "waiting" : entry.status === "ended" || entry.turns || history.length ? "done" : "idle";
-    const title = entry.title || entry.route?.name || (entry.brief ? "Worker " + entry.brief.job : "Conversation");
+    const title = entry.lead && state === "working" ? (entry.live?.background ? "Background commands" : "Quartermaster") : entry.title || entry.route?.name || (entry.brief ? "Worker " + entry.brief.job : "Conversation");
     const started = Date.parse(entry.started ?? "") || 0;
     const updated = Math.max(started, history.at(-1)?.time ?? 0, ...[entry.endedAt, entry.workedAt, entry.askedAt].map(t => Date.parse(t ?? "") || 0));
     if (updated < since && !pending && state !== "working" && state !== "waiting") continue;
     const waiting = entry.live?.waitingFor?.kind;
     const step = state === "waiting" ? waiting ? { permission: "Permission requested", budget: "Budget reached",
       dialog: "Answer requested", gate: "Approval requested" }[waiting] : pending ? "Review changes" : "Answer requested"
-      : elsewhere ? "Running in another process" : state === "working" ? activity.actions[entry.id] || entry.latest || "In progress"
+      : elsewhere ? "Running in another process" : state === "working" ? activity.actions[entry.id] || (entry.lead ? entry.live?.background ? "Running in the background" : "Responding" : entry.latest || "In progress")
       : state === "stuck" ? "Check the last result" : state === "stopped" ? "Work interrupted"
       : entry.latest || (entry.turns ? entry.turns + (entry.turns === 1 ? " turn" : " turns") : "No messages");
     jobs.push({ entry, state, title, step: pending && state !== "waiting" ? step + " · Review changes" : step, updated, project: chief?.cwd ?? entry.cwd });
@@ -113,6 +117,7 @@ export function commandCenter(entries: CenterEntry[], since: number, activity: O
     waiting ? waiting + (waiting === 1 ? " needs you" : " need you") : "",
     stuck ? stuck + " stuck" : ""]
     .filter(Boolean).join(" · ") || "Ready when you are";
-  return { jobs, models, core, sentence, sessions: sessions.length, agents: agents.length,
+  const work = jobs.filter(({entry, state}) => !entry.lead || state !== "working" || entry.live?.background || !coordinating.has(entry.id));
+  return { jobs: work, models, core, sentence, sessions: sessions.length, agents: agents.length,
     orbit: [...sessions, ...agents].map(j => j.entry.id), feed: feed.sort((a,b) => b.time - a.time).slice(0, 30) };
 }

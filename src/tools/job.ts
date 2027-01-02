@@ -260,6 +260,15 @@ export class Jobs {
     };
   }
 
+  /** A local window may still hold a job number from an earlier session process. */
+  async stopOne(id: number, startedAt: number) {
+    const job = this.jobs.get(id);
+    if (!job || job.startedAt !== startedAt || job.endedAt !== undefined) return "inactive";
+    if (job.stopRequested && !job.stopFailed) return "already";
+    await requestStop(job);
+    return job.stopFailed ? "failed" : "requested";
+  }
+
   get(id: number): Job | undefined {
     return this.jobs.get(id);
   }

@@ -16,6 +16,7 @@ import { READ_JOB_REFUSAL } from "./workers/jobs.ts";
 import { type BrowserActionFields, type BrowserHost } from "./browser/tool.ts";
 import { askProvider, canSearch, searchPrompt, sourcesOf, WEB_SEARCH, type SearchReply } from "./web/search.ts";
 import { type RunnerContext, INTERRUPTED_REASON } from "./runner-contract.ts";
+import { WINDOWS_DESKTOP } from "./tools/windows-desktop.ts";
 
 /** The session's Output Store, opened on first use. Its index, when rebuilt, reads the record so far. */
 export function outputs(this: RunnerContext): OutputStore {
@@ -88,7 +89,8 @@ export async function checkPermission(this: RunnerContext, toolCallId: string, n
   const asked = inner ? inner.name : name;
   const askedArgs = inner ? inner.arguments : args;
   const via = inner ? { inner: inner.name } : {};
-  if (this.bot && asked !== "delegate" && asked !== "tasks" && !this.readOnlyCall(asked, askedArgs)) {
+  const localDesktop = name === WINDOWS_DESKTOP && this.bot?.name === "quartermaster" && this.options.coordinate && this.options.readDesktopAnswer;
+  if (this.bot && !localDesktop && asked !== "delegate" && asked !== "tasks" && !this.readOnlyCall(asked, askedArgs)) {
     const reason = "Bots must delegate changes to an approved specialist.";
     this.record.append("permission", { toolCallId, name, ...via, decision: "denied", by: "access", how: "access", reason });
     return { block: true, reason };
@@ -105,6 +107,8 @@ export async function checkPermission(this: RunnerContext, toolCallId: string, n
       return { block: true, reason: `The extension "${blocked.by}" blocked this call: ${blocked.reason}` };
     }
   }
+  // The native tool itself asks for a fresh, operation-specific approval even at yolo.
+  if (name === WINDOWS_DESKTOP) return undefined;
   const before = this.recorder.previousFor(toolCallId);
   const previous = before === undefined ? {} : { previous: before };
   // For a shell call, the prefix "always" would save, so the app can offer it to confirm or edit.

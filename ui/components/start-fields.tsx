@@ -53,6 +53,15 @@ export function StartFields({ form, workIn = false, lead = false }: { form: Star
       <ContextChoice form={form} brief={workIn} />
   </>;
   const where = <>
+      {workIn && !lead && <Field label="Session mode">
+        <select name="bot" value={form.bot.value ?? ""} onChange={event => {
+          const name = event.currentTarget.value;
+          form.bot.value = isBot(name) ? name : undefined;
+        }}>
+          <option value="">Normal</option>
+          {Object.entries(BOT_NAMES).map(([id, name]) => <option key={id} value={id}>Bot · {name}</option>)}
+        </select>
+      </Field>}
       <Field label="Project folder">
         <input
           name="cwd"
@@ -67,15 +76,7 @@ export function StartFields({ form, workIn = false, lead = false }: { form: Star
       <FolderChoices form={form} />
       {workIn && <WorkPlace form={form} />}
       {workIn && <WorkInChoice form={form} />}
-      {workIn && !lead && <Field label="Session mode">
-        <select name="bot" value={form.bot.value ?? ""} onChange={event => {
-          const name = event.currentTarget.value;
-          form.bot.value = isBot(name) ? name : undefined;
-        }}>
-          <option value="">Normal</option>
-          {Object.entries(BOT_NAMES).map(([id, name]) => <option key={id} value={id}>Bot · {name}</option>)}
-        </select>
-      </Field>}
+
   </>;
   return (
     <>
@@ -216,7 +217,7 @@ function WorkPlace({ form }: { form: StartForm }) {
   else if (place?.state === "unchecked") line = `Could not check ${place.folder} (${place.problem}). Start checks it again.`;
   else if (place?.state === "ready") {
     const git = place.offer?.git;
-    line = place.offer?.creates ? `This folder does not exist yet: it is made when you start.`
+    line = place.offer?.creates ? `This folder does not exist yet. Quartermaster will create it when you start. No project selection needed.`
       : !git ? `Runs in ${place.folder}.`
       : form.workIn.value === "worktree" ? `Runs in a new worktree of ${git.root}.`
       : `Runs in ${place.folder} ${git.branch ? `on ${git.branch}` : "with a detached HEAD"}.`;
@@ -233,6 +234,20 @@ function FolderChoices({ form }: { form: StartForm }) {
   const recent = form.recentFolders.value;
   const dialog = canPickFolder();
   if (!dialog && recent.length === 0) return null;
+  const folders = (
+        <div class="recent-folders" role="group" aria-label="Recent folders">
+          {recent.length <= 2 && <span class="muted">Recent:</span>}
+          <ul>
+            {recent.map((folder) => (
+              <li>
+                <button type="button" class={folder === form.cwd.value.trim() ? "current" : undefined} title={folder} onClick={() => void form.chooseFolder(folder)}>
+                  {folder}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+  );
   return (
     <div class="folder-choices">
       {dialog && (
@@ -249,18 +264,7 @@ function FolderChoices({ form }: { form: StartForm }) {
         </p>
       )}
       {recent.length > 0 && (
-        <div class="recent-folders" role="group" aria-label="Recent folders">
-          <span class="muted">Recent:</span>
-          <ul>
-            {recent.map((folder) => (
-              <li>
-                <button type="button" class={folder === form.cwd.value.trim() ? "current" : undefined} title={folder} onClick={() => void form.chooseFolder(folder)}>
-                  {folder}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
+        recent.length > 2 ? <details><summary>Recent folders ({recent.length})</summary>{folders}</details> : folders
       )}
     </div>
   );

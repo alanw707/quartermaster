@@ -93,7 +93,7 @@ export function addSessionActions(router: Router, sessions: LiveSessions): void 
 
   router.post("/api/sessions/:id/permissions/:toolCallId", async ({ request, params }) => {
     const live = running(params.id!);
-    const { answer, prefix } = await body(request);
+    const { answer, prefix, desktopAnswer } = await body(request);
     if (answer !== "allow" && answer !== "deny" && answer !== "always") throw new ApiError(400, 'answer "allow", "deny" or "always"');
     if (prefix !== undefined) {
       if (answer !== "always") throw new ApiError(400, 'a prefix goes with "always" only');
@@ -105,7 +105,11 @@ export function addSessionActions(router: Router, sessions: LiveSessions): void 
       if (problem) throw new ApiError(400, `the rule ${problem}`);
     }
     try {
-      live.answer(params.toolCallId!, answer, prefix === undefined ? undefined : String(prefix).trim());
+      if (live.pendingPrompt?.name === "windows_desktop" && live.pendingPrompt.toolCallId === params.toolCallId &&
+          (answer === "always" || (answer === "allow" && (typeof desktopAnswer !== "string" || !/^yes [a-f0-9]{8}$/.test(desktopAnswer))))) {
+        throw new ApiError(400, "Enter the one-time desktop approval shown for this action.");
+      }
+      live.answer(params.toolCallId!, answer, prefix === undefined ? undefined : String(prefix).trim(), typeof desktopAnswer === "string" ? desktopAnswer : undefined);
     } catch (error) {
       if (error instanceof PromptAlreadyDecided) throw new ApiError(409, error.message);
       if (error instanceof UnknownPrompt) throw new ApiError(404, error.message);
@@ -189,6 +193,17 @@ export function addSessionActions(router: Router, sessions: LiveSessions): void 
       if (!(error instanceof QueueClosed)) throw error;
     }
     throw new ApiError(409, "This job is no longer taking messages. Your draft has been kept.");
+  });
+
+  router.post("/api/sessions/:id/jobs/:jobId/stop", async ({ params, request }) => {
+    const { startedAt } = await body(request);
+    const id = Number(params.jobId);
+    if (!Number.isSafeInteger(id) || id < 1 || typeof startedAt !== "number" || !Number.isFinite(startedAt))
+      throw new ApiError(400, "Choose a running command.");
+    const outcome = await running(params.id!).stopBackgroundJob(id, startedAt);
+    if (outcome === "inactive") throw new ApiError(409, "This command is no longer running.");
+    if (outcome === "failed") throw new ApiError(409, "Could not stop this command. Check its status and retry.");
+    return json({ outcome }, 202);
   });
 
   router.post("/api/sessions/:id/workers/:workerId/cancel", ({ params }) => {

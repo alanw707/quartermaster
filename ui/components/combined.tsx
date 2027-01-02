@@ -1,7 +1,7 @@
 /** Worker review, conflict preview and acceptance (ADR-0023). */
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { LoadVersion } from "./common.tsx";
-import { listed } from "../state/session-list.ts";
+import { listed, listDisconnected } from "../state/session-list.ts";
 import { TeamMap } from "./team.tsx";
 import { api, post } from "../api.ts";
 import { messageOf, plural } from "../format.ts";
@@ -391,9 +391,25 @@ function AcceptPreview({ id, callId, plan, cancel, done, failed }: { failed: (er
   }, [plan.planToken]);
   const [writing, setWriting] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
-  const busy = openSessions.value.get(id)?.busy.value ?? false;
+  const [queued, setQueued] = useState(false);
+  const submitted = useRef(false);
+  const owner = listed.value.find(row => row.id === id);
+  const tab = openSessions.value.get(id);
+  const offline = listDisconnected.value || !!tab?.connectionNotice.value;
+  const busy = owner?.live?.busy ?? tab?.busy.value ?? false;
+  const background = !!owner?.live?.background;
+  const blocked = busy || background;
+  const needsTarget = !!plan.target && !confirmed;
+  const waiting = owner?.live?.status === "waiting";
+  const reason = offline ? "Reconnecting. No files have been applied." :
+    needsTarget ? "Confirm the destination folder before accepting." :
+    queued ? "Waiting for this session to be idle. Closing the review cancels this request." :
+    waiting ? "Answer the pending question in chat before applying changes." :
+    blocked ? "This session is busy. Closing the review, disconnecting or a new permission request cancels a pending acceptance." : "";
   const applying = plan.files.filter((file) => file.result === "applied").length;
   const confirm = async () => {
+    if (submitted.current || blocked || offline || needsTarget) return;
+    submitted.current = true;
     setWriting(true);
     try {
       const result = await post(path(id, `combined/${encodeURIComponent(callId)}/accept`), { planToken: plan.planToken, confirmTarget: confirmed ? plan.target?.sessionId : undefined });
@@ -403,6 +419,13 @@ function AcceptPreview({ id, callId, plan, cancel, done, failed }: { failed: (er
       failed(error);
     }
   };
+  // Hold only this explicitly confirmed preview. Never regenerate a plan or
+  // transfer approval to a different session after a handoff or disconnect.
+  useLayoutEffect(() => {
+    if (!queued || submitted.current) return;
+    if (offline || !owner?.live || waiting) { setQueued(false); return; }
+    if (!blocked && !needsTarget) void confirm();
+  }, [queued, blocked, offline, owner?.live, waiting, needsTarget]);
   return (
     <section class="accept-preview" aria-label="Accept preview">
       <h3 ref={heading} tabIndex={-1}>{`Accept changes from worker ${plan.job}`}</h3>
@@ -442,17 +465,20 @@ function AcceptPreview({ id, callId, plan, cancel, done, failed }: { failed: (er
       ))}
       {applying === 0 && <p class="muted">Nothing here can be applied.</p>}
       {plan.target && applying > 0 && <label style={{ overflowWrap: "anywhere" }}>
-        <input type="checkbox" checked={confirmed} disabled={writing} onChange={e => setConfirmed(e.currentTarget.checked)} /> Apply only to <code>{plan.target.root}</code> on <strong>{plan.target.branch}</strong> ({plan.target.head.slice(0, 10)})
+        <input type="checkbox" checked={confirmed} disabled={writing || queued} onChange={e => setConfirmed(e.currentTarget.checked)} /> Apply only to <code>{plan.target.root}</code> on <strong>{plan.target.branch}</strong> ({plan.target.head.slice(0, 10)})
       </label>}
+      <div class="accept-controls">
+      {applying > 0 && reason && <p role="status">{reason}</p>}
       <div class="restore-actions">
-        {applying > 0 && (
-          <button type="button" class="primary" disabled={writing || busy || (!!plan.target && !confirmed)} title={busy ? "Available when the turn ends" : undefined} onClick={() => void confirm()}>
-            {`Accept ${applying} ${applying === 1 ? "file" : "files"}`}
+        {applying > 0 && !queued && (
+          <button type="button" class="primary" disabled={writing || offline || needsTarget || waiting || (blocked && !owner?.live)} onClick={() => blocked ? setQueued(true) : void confirm()}>
+            {writing ? "Applying…" : `Accept ${applying} ${applying === 1 ? "file" : "files"}${blocked && !waiting ? " when idle" : ""}`}
           </button>
         )}
-        <button type="button" disabled={writing} onClick={cancel}>
-          Cancel
+        <button type="button" disabled={writing} onClick={() => queued ? setQueued(false) : cancel()}>
+          {queued ? "Cancel pending accept" : "Cancel"}
         </button>
+      </div>
       </div>
     </section>
   );

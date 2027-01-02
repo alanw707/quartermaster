@@ -13,6 +13,8 @@ import { useCenterVoice } from "../state/center-voice.ts";
 import { CenterWorkspace, type Workspace } from "../components/center-workspace.tsx";
 import { Splitter } from "../components/panes.tsx";
 import { chatLink } from "../state/preview.ts";
+import { ChatJobs, selectJobs, type ChatJob, type Selection } from "../components/chat-jobs.tsx";
+import { jobIntent } from "../state/job-intent.ts";
 import { Composer } from "../components/composer.tsx";
 import { EarlierMessages } from "../components/history.tsx";
 import { Markdown } from "../components/markdown.tsx";
@@ -78,6 +80,9 @@ function Reply({text, preview}: {text:string; preview:(html:string)=>void}) {
 }
 
 function Conversation({ session, promptOwner = session, open, snapshot, preview, review }: { review:(id:string)=>void; preview: (html?:string)=>void; snapshot: Snapshot; session: LiveSession; promptOwner?: LiveSession; open: (entry: ListEntry, intent?: "accept" | "discard") => void }) {
+  const [selection, setSelection] = useState<Selection>();
+  const sequence = useRef(0);
+  const select = (next?: Selection) => { sequence.current++; setSelection(next); };
   const [lookup, show] = useState<Lookup>();
   const [answered, setAnswered] = useState("");
   const log = useRef<HTMLDivElement>(null);
@@ -128,6 +133,23 @@ function Conversation({ session, promptOwner = session, open, snapshot, preview,
   }, [session.id, conversationList.value]);
   const owners = useMemo(() => new Map(listed.value.map(row => [row.id, row])), [listed.value]);
   const reviews = conversationList.value.filter(row => needsReview(row, owners));
+  // Collapsed handoffs display the successor, but the original chief still owns
+  // its worker. Always address the exact owner/worker pair from the raw list.
+  const controls: ChatJob[] = [];
+  for (const {entry, title, project, state, step} of snapshot.jobs) {
+    const owner = owners.get(entry.id)?.brief?.chief;
+    if (!owner || !entry.live || entry.external || state !== "working" || !owners.get(owner)?.live) continue;
+    controls.push({key: owner + "/" + entry.id, title,
+      project: snapshot.projects.get(project ?? "") ?? "Worker",
+      step: workerSteps.peek().get(entry.id)?.action ?? step, target:{owner, worker:entry.id}});
+  }
+  for (const job of session.backgroundJobs.value) {
+    if (job.endedAt !== undefined || job.stopped) continue;
+    controls.push({key: session.id + "/command/" + job.id + "/" + job.startedAt,
+      title:job.purpose || job.command, project:"Command " + job.id, step:"Running",
+      target:{owner:session.id, command:job.id, startedAt:job.startedAt}});
+  }
+  const disconnected = !!snapshot.notice || !!session.connectionNotice.value;
   const lastReview = [...combinedTold.value].filter(([key]) => key.startsWith(session.id + " ")).at(-1)?.[1];
   const verdict = session.verdict.value;
   const hasDraft = useMemo(() => computed(() => !!session.draft.value || !!session.draftImages.value.length), [session]).value;
@@ -141,7 +163,7 @@ function Conversation({ session, promptOwner = session, open, snapshot, preview,
     }}>Edit request</button>}
     <button type="button" class="cc-report-link" onClick={() => go({ view: "live", id: session.id })}>See session details</button>
   </div>;
-  const working = session.busy.value && !session.connectionNotice.value && owners.get(session.id)?.live?.status !== "waiting";
+  const working = session.busy.value && !snapshot.notice && !session.connectionNotice.value && owners.get(session.id)?.live?.status !== "waiting";
   const workers = [...session.workers.value.values()].filter(worker => worker.state === "running");
   const action = workers.length > 1 ? workers.length + " assigned here" : workers[0]?.activity?.action ||
     (workers.length ? "Waiting for an agent" : snapshot.data?.actions[session.id] ?? "");
@@ -201,10 +223,20 @@ function Conversation({ session, promptOwner = session, open, snapshot, preview,
     {session.connectionNotice.value && <p role="alert">{session.connectionNotice.value}</p>}
     {session.problem.value && <p role="alert">{session.problem.value}</p>}
     <WorkerDecision session={session} promptOwner={promptOwner} onAnswer={setAnswered} />
-    {working && <Activity since={session.turnStartedAt} action={action} />}
-    <Composer session={session} local={text => {
+    {(working || controls.length > 0) && <div class="cc-live-controls">
+      {working && <Activity since={session.turnStartedAt} action={action} />}
+      {controls.length > 0 && !selection && <button type="button" class="cc-report-link"
+        onClick={() => select({kind:"manage",query:"",choices:controls})}>Manage jobs ({controls.length})</button>}
+    </div>}
+    {selection && <ChatJobs key={sequence.current}
+      selection={selection} live={controls} disconnected={disconnected}
+      choose={select} close={() => { select(undefined); log.current?.parentElement?.querySelector<HTMLTextAreaElement>("#field-message")?.focus(); }} />}
+    <Composer session={session} jobAction={text => {
+      const intent = jobIntent(text);
+      if (intent) return () => { show(undefined); select(selectJobs(intent, controls)); };
+    }} local={text => {
       const kind = statusQuestion(text);
-      if (kind) return () => { follow.current = true; show(kind); };
+      if (kind) return () => { select(undefined); lastTop.current = 0; follow.current = true; show(kind); };
     }} />
   </>;
 }
@@ -399,7 +431,7 @@ export function CommandCenter() {
       <button aria-pressed={voice.enabled} disabled={!voice.available && !voice.enabled}
         title={voice.available ? "Speak short updates on this device" : "No local English voice available"} onClick={voice.toggle}>Voice</button>
       <button aria-label="Agent usage" class="cc-usage" title={`${data ? count(data.tokens) : "—"} tokens today across all projects`} onClick={() => setReportOpen(true)}>
-        Usage
+        Agent usage
       </button>
       {current && <button ref={workspaceButton} aria-expanded={!!panel} aria-controls="workspace"
         title="Preview project files, prototypes and code changes" onClick={() => panel ? closeWorkspace() : preview()}>Workspace</button>}
@@ -434,7 +466,7 @@ export function CommandCenter() {
               <strong>{title}</strong>
               <div class="cc-job-meta">
                 <span><b aria-hidden="true">{states[state][0]}</b><span class={state === "working" ? "cc-sr" : ""}>{states[state][1]}</span></span>
-                <small>{state === "working" && entry.brief && (workerSteps.value.get(entry.id)?.action ||
+                <small>{state === "working" && offline ? "Reconnecting…" : state === "working" && entry.brief && (workerSteps.value.get(entry.id)?.action ||
                   tabs.get(entry.brief.chief)?.workers.value.get(entry.id)?.activity?.action) || step}</small>
                 {project && !sharedProject && <small title={project}>{projects.get(project) ?? project}</small>}
               </div>

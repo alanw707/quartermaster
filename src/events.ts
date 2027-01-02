@@ -56,7 +56,7 @@ export type RunnerEvent =
    * For a `use_tool` call, the inner tool is what is asked about: `inner` names it, and `arguments` are its arguments.
    * `worker`: a Worker's prompt, routed to its chief (milestone ten, ticket 03): the chief's client asks it, labelled.
    */
-  | { type: "permission_asked"; toolCallId: string; name: string; inner?: string; arguments: unknown; description: string; previous?: PreviousContent; proposal?: string; worker?: WorkerLabel }
+  | { type: "permission_asked"; toolCallId: string; name: string; inner?: string; arguments: unknown; description: string; previous?: PreviousContent; proposal?: string; worker?: WorkerLabel; once?: true }
   /**
    * After "always" on a shell call: the prefix of the rule to save is asked for. `proposal` is taken
    * when the answer is empty; `problem` says why a prefix typed before will not do.

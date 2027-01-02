@@ -211,6 +211,11 @@ export type WorkerChange = { type: "started" | "ended" | "reviewed"; chief: stri
 export type WorkerChangeListener = (change: WorkerChange) => void;
 
 /** How the runner reaches its live session. */
+function desktopReader(hooks: Hooks) {
+  return process.platform === "win32" && process.env.QM_APP_PID === String(process.ppid)
+    ? { readDesktopAnswer: hooks.readAnswer } : {};
+}
+
 type Hooks = {
   coordinate: Coordinate;
   onEvent: RunnerEventListener;
@@ -739,10 +744,11 @@ export class LiveSession {
    * none is given. Refused with `PromptAlreadyDecided` for a prompt already
    * decided, and with `UnknownPrompt` for one never asked.
    */
-  answer(toolCallId: string, answer: PermissionAnswer, prefix?: string): void {
+  answer(toolCallId: string, answer: PermissionAnswer, prefix?: string, desktopAnswer?: string): void {
     const prompt = this.prompt;
     if (prompt?.toolCallId === toolCallId && prompt.give) {
-      if (answer !== "always") prompt.give(answer === "allow" ? "y" : "n");
+      if (prompt.name === "windows_desktop") prompt.give(answer === "allow" ? desktopAnswer : undefined);
+      else if (answer !== "always") prompt.give(answer === "allow" ? "y" : "n");
       else if (prompt.name !== "shell") prompt.give("always");
       else {
         const command = String((prompt.arguments as { command?: unknown } | undefined)?.command ?? "");
@@ -1141,6 +1147,7 @@ export class LiveSession {
 
   /** Only count changes belong on the session list, not streamed output. */
   background?: number;
+  stopBackgroundJob(id: number, startedAt: number) { return this.session.stopBackgroundJob(id, startedAt); }
   get backgroundJobs() { return this.session.backgroundJobs; }
 
   get workers(): RunningWorker[] {
@@ -1310,7 +1317,7 @@ export class LiveSessions {
     const { connection, cwd, permissionLevel, settings, extensions, thinking, worktree } = options;
     const live = new LiveSession(
       (hooks) => ({
-        session: new Session({ connection, cwd, permissionLevel, settings, extensions, ...hooks, ...(thinking ? { thinking } : {}), ...(worktree ? { worktree } : {}) }),
+        session: new Session({ connection, cwd, permissionLevel, settings, extensions, ...hooks, ...desktopReader(hooks), ...(thinking ? { thinking } : {}), ...(worktree ? { worktree } : {}) }),
         provider: connection.provider,
         model: connection.model.id,
         cwd,
@@ -1340,6 +1347,7 @@ export class LiveSessions {
         finish = bound?.finish;
       },
       ...relay.hooks,
+      ...desktopReader(relay.hooks),
     });
     const live = new LiveSession((hooks) => {
       relay.attach(hooks);
@@ -1371,6 +1379,7 @@ export class LiveSessions {
     const session = await continueSession(id, {
       onHistory: events => { lastReply = completedReply(events.findLast(e => e.type === "assistant_message" || e.type === "user_message")); },
       ...relay.hooks,
+      ...desktopReader(relay.hooks),
       isRunning: (sessionId) => this.sessions.has(sessionId),
     });
     const live = new LiveSession((hooks) => {

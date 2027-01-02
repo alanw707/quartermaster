@@ -69,6 +69,10 @@ export async function run(args: string[]) {
   let terminalDialogs = Promise.resolve();
   const dialogReads = new Map<string, AbortController>();
   const readAnswer = (signal?: AbortSignal) => input.next(signal);
+  const localTerminal = () => process.platform === "win32" && process.stdin.isTTY === true && process.stderr.isTTY === true;
+  const desktop = !bot && values.goal === undefined && localTerminal()
+    ? { readDesktopAnswer: (signal?: AbortSignal) => localTerminal() ? input.next(signal) : Promise.resolve(undefined) }
+    : {};
   /**
    * Turns an extension started (`sendMessage` with `triggerTurn`, ticket 03), one after another. They
    * run while the prompt waits; a line typed meanwhile waits for them (`nextLine`).
@@ -177,7 +181,7 @@ qm: the Handoff is not started; start it later with qm run --from ${handoff.sess
       fail("--continue runs on with the session's recorded provider, model, permission level and tool output cap; give it alone");
     }
     try {
-      session = await continueSession(values.continue, { onEvent, readAnswer, startTurn });
+      session = await continueSession(values.continue, { onEvent, readAnswer, startTurn, ...desktop });
     } catch (error) {
       if (error instanceof CannotContinue || error instanceof GatewayError) fail(error.message);
       throw error;
@@ -234,7 +238,7 @@ qm: the Handoff is not started; start it later with qm run --from ${handoff.sess
     }
     try {
       const extensions = await loadExtensions({ cwd, settings: loaded, model: connection.model.id, sessionId: newSessionId() });
-      session = new Session({ connection, cwd, onEvent, toolOutputCap, permissionLevel, readAnswer, startTurn, settings: loaded, extensions, ...(routed?.role ? { role: routed.role } : {}) });
+      session = new Session({ connection, cwd, onEvent, toolOutputCap, permissionLevel, readAnswer, startTurn, ...desktop, settings: loaded, extensions, ...(routed?.role ? { role: routed.role } : {}) });
     } catch (error) {
       // A setting that cannot be applied, such as `shell: "bash"` without Git Bash.
       if (error instanceof ConfigError) fail(error.message);

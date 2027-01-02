@@ -31,6 +31,8 @@ export type SessionOptions = {
   permissionLevel?: PermissionLevel;
   /** Reads the developer's answer to a permission prompt; undefined when input has ended. Without it, asked calls are denied. */
   readAnswer?: ReadAnswer;
+  /** Local terminal or desktop app only. No worker, bot or standalone server. */
+  readDesktopAnswer?: ReadAnswer;
   /**
    * The Handoff this session starts from, recorded as `started_from` right
    * after `session_start` (ADR-0002). `autoContinueCount`, when the session

@@ -337,3 +337,40 @@ test("Command center shortcuts preserve the review gates and return from every s
   expect(readFileSync(join(box.work, "note.txt"), "utf8")).toBe("note\n");
   expect(fake.requests).toHaveLength(4);
 }, 60000);
+
+test("accepting a finished worker while the lead is busy waits for explicit approval and idle", async () => {
+  git("init", "-q", "-b", "main");
+  git("-c","user.name=Test","-c","user.email=test@example.com","commit","--allow-empty","-qm","base");
+  fake.script(
+    { chunks: [], toolUse: { id: "one", name: "delegate", input: { jobs: [
+      { agent: "editor", title: "Write a note", brief: "Write the note", access: "write" },
+    ] } } },
+    { chunks: [], toolUse: { id: "write", name: "write", input: { path: "note.txt", content: "done\n" } } },
+    { chunks: ["Draft ready."] },
+    { chunks: ["Still working", " and done."], holdLast: true },
+  );
+  core = await serve(box, { QM_ANTHROPIC_BASE_URL:fake.url });
+  await page.goto(core.open);
+  await page.getByRole("button",{name:"App menu"}).click();
+  await page.getByRole("link",{name:"Command center"}).click();
+  const started = await post("/api/sessions", {provider:"anthropic",model:"claude-sonnet-4-5",cwd:box.work,permissionLevel:"yolo",mode:"lead"});
+  const {id} = await started.json() as {id:string};
+  await page.getByRole("button",{name:"Continue conversation"}).click();
+  await post("/api/sessions/"+id+"/messages",{text:"Prepare a note"});
+  await page.locator(".cc-thread").getByText("Still working").waitFor({timeout:15000});
+  const preview = page.locator(".cc-work .accept-preview");
+  const apply = preview.getByRole("button",{name:"Accept 1 file when idle"});
+  await page.locator(".cc-decision").getByText("Accept…").click();
+  await apply.click({timeout:10000});
+  const pending = preview.getByRole("button",{name:"Cancel pending accept"});
+  await pending.click();
+  expect(existsSync(join(box.work,"note.txt"))).toBe(false);
+  await apply.click();
+  await pending.waitFor();
+  expect(existsSync(join(box.work,"note.txt"))).toBe(false);
+  const accepted = page.waitForResponse(r=>r.url().endsWith("/accept"), {timeout:15000});
+  fake.release();
+  expect((await accepted).ok()).toBe(true);
+  expect(readFileSync(join(box.work,"note.txt"),"utf8")).toBe("done\n");
+  expect(box.records().flat().filter(e=>e.type === "worker_accepted")).toHaveLength(1);
+},45000);

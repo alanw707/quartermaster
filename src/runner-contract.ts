@@ -96,6 +96,7 @@ export interface Session {
   beginGoalTurn(id: string): () => void;
   stopGoalJobs(id: string): Promise<boolean>;
   restoreUnconfirmedExit(id: string): void;
+  stopBackgroundJob(id: number, startedAt: number): Promise<"inactive" | "already" | "requested" | "failed">;
   get backgroundJobs(): import("./tools/job.ts").JobStatus[];
   readonly settings: LoadedSettings;
   readonly projectFiles: string[];
