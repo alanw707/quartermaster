@@ -31,6 +31,9 @@ test("the providers are listed, each with the command that logs in to it", async
     { name: "anthropic", login: "qm login anthropic" },
     { name: "copilot", login: "qm login copilot" },
     { name: "codex", login: "qm login codex" },
+    { name: "openrouter", login: "qm login openrouter" },
+    { name: "opencode", login: "qm login opencode" },
+    { name: "opencode-go", login: "qm login opencode-go" },
   ]);
 });
 

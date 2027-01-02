@@ -11,6 +11,7 @@ import { drawerOpen } from "./state/drawer.ts";
 import { openSessions } from "./state/sessions.ts";
 import { go, route, type Route } from "./state/route.ts";
 import { SETTINGS_SECTIONS, settingsSection } from "./state/settings.ts";
+import { BotsView } from "./views/bots.tsx";
 import { LiveView } from "./views/live.tsx";
 import { NewSessionView } from "./views/new-session.tsx";
 import { SessionView } from "./views/session.tsx";
@@ -30,7 +31,7 @@ const ProvidersView = lazy(() => import("./views/providers.tsx").then(m => m.Pro
 
 const CommandCenter = lazy(() => import("./views/command-center.tsx").then(m => m.CommandCenter));
 
-const appPages = {center: "Command center", sessions: "Sessions", new: "New session", projects: "Projects", maintenance: "Storage & maintenance", settings: "Settings"} as const;
+const appPages = {center: "Command center", sessions: "Sessions", new: "New session", bots: "Bots", projects: "Projects", maintenance: "Storage & maintenance", settings: "Settings"} as const;
 
 function PageLinks({ pages }: { pages: typeof appPages }) {
   return <>{Object.entries(pages).map(([key, label]) => {
@@ -110,6 +111,7 @@ function SkipLink({ message }: { message: boolean }) {
 function View({ route }: { route: Route }) {
   switch (route.view) {
     case "center": return <CommandCenter />;
+    case "bots": return <BotsView />;
     case "projects": return <ProjectsView />;
     case "maintenance": return <MaintenanceView />;
     case "sessions":

@@ -5,7 +5,7 @@ import { closeSync, lstatSync, openSync, readFileSync, readSync, statSync } from
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { copilotHome } from "../paths.ts";
 import { readSkillName } from "../skills.ts";
-import { resolveForRead, type ToolContext, type UndescribedTool } from "./context.ts";
+import { forSingleRead, resolveForRead, type ToolContext, type UndescribedTool } from "./context.ts";
 import { sha256 } from "../checkpoints/store.ts";
 
 const parameters = Type.Object({
@@ -170,7 +170,7 @@ export function readTool(context: ToolContext): UndescribedTool<typeof parameter
     parameters,
     async execute(_id, { path, offset, limit }) {
       // Inside the session's folder, or inside a skill's folder (ticket 06), which `skill:<name>` names (issue #101).
-      const full = readPath(context, skillTarget(context, path));
+      const full = readPath(forSingleRead(context, _id, "read", path), skillTarget(context, path));
       let size: number;
       try {
         const stats = statSync(full);

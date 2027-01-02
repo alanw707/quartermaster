@@ -56,6 +56,8 @@ export type AgentProfile = {
   tokenLimit?: number;
   /** It took the place of a built-in of the same name. */
   replaces: boolean;
+  /** Library routes have their own bound and must retain routing descriptions. */
+  botRoute?: boolean;
 };
 
 export type Agents = { agents: AgentProfile[]; notices: string[]; projectFiles: string[] };
@@ -288,8 +290,8 @@ export function agentChoices(agents: readonly AgentProfile[]): { text: string; l
   const short = (agent: AgentProfile) => agent.description.length > 80 ? `${agent.description.slice(0, 79)}…` : agent.description;
   const name = (agent: AgentProfile) => `${agent.name}${agent.replaces ? ` [${agent.layer}]` : ""}`;
   const described = (agent: AgentProfile) => `${name(agent)} (${short(agent)})`;
-  const builtins = agents.filter((agent) => agent.layer === "builtin");
-  const own = agents.filter((agent) => agent.layer !== "builtin");
+  const builtins = agents.filter((agent) => agent.layer === "builtin" || agent.botRoute);
+  const own = agents.filter((agent) => agent.layer !== "builtin" && !agent.botRoute);
   const fits = (parts: string[]) => {
     let remaining = OWN_AGENTS_BUDGET;
     for (const [i, part] of parts.entries()) {

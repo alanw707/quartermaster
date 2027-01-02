@@ -15,13 +15,14 @@ export type WorkPosition = { query: string; scroll: number; row: string };
 
 export type Route =
   | { view: "center"; conversation?: string; job?: string; threadTop?: number; jobTop?: number; workPosition?: WorkPosition }
+  | { view: "bots" }
   | { view: "projects" }
   | { view: "maintenance" }
   | { view: "sessions" }
   | { view: "session"; id: string; backToJob?: { conversation?: string; job: string; threadTop?: number; jobTop: number; workPosition?: WorkPosition } }
   | { view: "live"; id: string }
   /** A new session in the default project folder, or in `folder`; `choose` leaves the folder to be picked. */
-  | { view: "new"; center?: boolean; choose?: boolean; fromChat?: string; folder?: string; story?: { id: string; projectId: string; revision: number; text: string } }
+  | { view: "new"; bot?: import("../../src/bot-names.ts").BotName; center?: boolean; choose?: boolean; fromChat?: string; folder?: string; story?: { id: string; projectId: string; revision: number; text: string } }
   | { view: "reprice"; id: string }
   | { view: "context"; id: string }
   | { view: "inspector"; id: string; n: number }

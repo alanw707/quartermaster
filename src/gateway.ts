@@ -412,13 +412,17 @@ function connection(provider: ProviderName, model: Model<Api>, access: Access, c
  * model listing. Throws `GatewayError` with advice when it cannot start.
  */
 export async function connect(provider: ProviderName, modelId: string): Promise<Connection> {
-  if (provider === "anthropic") {
+  if (provider !== CODEX && provider !== COPILOT) {
     const key = apiKeyFor(provider);
     if (!key) throw new GatewayError(`no credentials for ${provider}. Run: qm login ${provider}`);
-    return connection(provider, anthropicModel(modelId), {
+    const model = provider === "anthropic" ? anthropicModel(modelId)
+      : getModels(provider).find(m => m.id === modelId) as Model<Api> | undefined;
+    if (!model) throw new GatewayError(`Unknown ${provider} model: ${modelId}`);
+    const limit = provider === "anthropic" ? undefined : { tokens: model.contextWindow, source: `Pi's ${provider} model table` };
+    return connection(provider, model, {
       key: async () => key,
       secrets: () => [key],
-    }, undefined, anthropicWindows(modelId));
+    }, limit, limit ? [limit] : anthropicWindows(modelId));
   }
 
   if (provider === CODEX) return connectCodex(modelId);

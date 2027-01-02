@@ -165,12 +165,12 @@ function Buttons({ prompt, answer, description }: { prompt: Prompt; answer: Answ
             onInput={event => setResponse(event.currentTarget.value)} aria-description={description} />
         </label>}{" "}
         <button type="button" disabled={desktop && response.trim() !== challenge} aria-description={description} onClick={() => void send("allow")}>
-          {desktop ? "Allow once" : prompt.name === "baseline" ? "Run baseline" : "Allow"}
+          {desktop || prompt.proposal === "" ? "Allow once" : prompt.name === "baseline" ? "Run baseline" : "Allow"}
         </button>{" "}
         <button type="button" aria-description={description} onClick={() => void send("deny")}>
           {prompt.name === "baseline" ? "Skip baseline" : "Deny"}
         </button>{" "}
-        {desktop || prompt.name === "baseline" ? null : shell ? (
+        {desktop || prompt.name === "baseline" || (!shell && prompt.proposal === "") ? null : shell ? (
           // A command with nothing to propose (no first word) can still be allowed once.
           prompt.proposal !== "" && (
             <button type="button" aria-description={description} onClick={() => setPrefix(prompt.proposal ?? "")}>

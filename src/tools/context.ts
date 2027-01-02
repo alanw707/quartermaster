@@ -40,6 +40,7 @@ export type ToolContext = {
    * writes there: `write` and `edit` stay inside the session's folder.
    */
   readRoots?: readonly string[];
+  takeOutside?: (id: string, tool: string, path: string) => boolean;
   excludePath?: (full: string) => boolean;
   /**
    * The session's skills as they stand (issue #101), for a `read` of `skill:<name>`: the name is resolved to
@@ -58,7 +59,7 @@ export function outputCapOf(context: ToolContext): number {
 }
 
 /** Whether `full` is the folder `root` or inside it. */
-function inside(root: string, full: string): boolean {
+export function inside(root: string, full: string): boolean {
   const fromFolder = relative(root, full);
   return !(fromFolder === ".." || fromFolder.startsWith(".." + sep) || fromFolder.startsWith("../") || isAbsolute(fromFolder));
 }
@@ -68,6 +69,14 @@ export function skillExclusion(roots: string[], skills: () => readonly { folder:
   const folders = [...new Set([...roots, ...roots.map(realOrNearest)])];
   return (full: string) => folders.some(root => inside(root, full)) &&
     !skills().some(skill => inside(skill.folder, full) || inside(full, skill.folder));
+}
+
+/** A one-call exception can supply only the exact, unchanged target to read or ls. */
+export function forSingleRead(context: ToolContext, id: string, tool: string, path?: string): ToolContext {
+  if (!path || !context.takeOutside) return context;
+  const full = resolve(context.cwd, path);
+  if (!context.takeOutside(id, tool, full) || realOrNearest(full) !== full || context.excludePath?.(full)) return context;
+  return { ...context, readRoots: [...(context.readRoots ?? []), full] };
 }
 
 /** The real path of `full`, or of the nearest folder above it that exists, with the rest joined on. */

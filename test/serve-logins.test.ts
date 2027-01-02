@@ -83,9 +83,27 @@ test("each provider is listed with its login method and whether it is logged in"
     { name: "anthropic", login: "qm login anthropic", method: "key", loggedIn: false, flow: null },
     { name: "copilot", login: "qm login copilot", method: "device-code", loggedIn: false, flow: null },
     { name: "codex", login: "qm login codex", method: "browser", loggedIn: false, flow: null },
+    { name: "openrouter", login: "qm login openrouter", method: "key", loggedIn: false, flow: null },
+    { name: "opencode", login: "qm login opencode", method: "key", loggedIn: false, flow: null },
+    { name: "opencode-go", login: "qm login opencode-go", method: "key", loggedIn: false, flow: null },
   ]);
   expect((await call("/api/providers/openai/login", "POST")).status).toBe(404);
   expect((await call("/api/providers/copilot/login")).status).toBe(404);
+});
+
+test("catalogue providers keep separate keys and list usable model IDs without a paid request", async () => {
+  core = await serve(box, env());
+  for (const provider of ["openrouter", "opencode", "opencode-go"]) {
+    const base = "/api/providers/" + provider;
+    expect((await call(base + "/login", "POST")).body.method).toBe("key");
+    expect((await call(base + "/login/paste", "POST", { text: KEY + provider })).body.state).toBe("done");
+    expect(credentials()[provider].key).toBe(KEY + provider);
+    const response = await call(base + "/models", "GET");
+    expect(response.status).toBe(200);
+    expect(response.body.models.length).toBeGreaterThan(0);
+    expect(response.body.models[0].contextWindows[0].tokens).toBeGreaterThan(0);
+    if (provider === "openrouter") expect(response.body.models.some((m: { id: string }) => m.id.includes("/"))).toBe(true);
+  }
 });
 
 test("Anthropic: a pasted key is stored and never sent back; logout removes it", async () => {

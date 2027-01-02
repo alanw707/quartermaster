@@ -106,7 +106,7 @@ function textOf(content: Json): string {
 }
 
 /** Pi's provider name for each of Quartermaster's, as an assistant message records it. */
-const PI_PROVIDER: Record<string, string> = { anthropic: "anthropic", copilot: "github-copilot", codex: "openai-codex" };
+const PI_PROVIDER: Record<string, string> = { openrouter: "openrouter", opencode: "opencode", "opencode-go": "opencode-go", anthropic: "anthropic", copilot: "github-copilot", codex: "openai-codex" };
 
 /** The model a request was sent to, as Pi compares it with a reply's own (its transform-messages). */
 type Target = { provider: string; api: string; model: string } | undefined;

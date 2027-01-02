@@ -525,10 +525,10 @@ export class LiveSession {
 
   /** A transfer always needs its own decision, including in automatic mode. */
   private coordinate: Coordinate = async ({ action, target, message, steer }, signal) => {
-    const peers = () => (this.owner.list?.() ?? []).filter(peer => peer !== this && !peer.lead && !peer.ended && !peer.transferred && !peer.transferring);
+    const peers = () => (this.owner.list?.() ?? []).filter(peer => peer !== this && !peer.ended && !peer.transferred && !peer.transferring);
     if (!this.lead || this.ended || this.transferred || signal?.aborted) return "Unavailable.";
     if (action === "list") return JSON.stringify(peers().map(peer => ({
-      target: peer.id, session: peer.number, project: basename(peer.cwd), model: peer.model, status: waitingFor(peer.phase) ? "waiting" : peer.busy ? "busy" : "idle",
+      target: peer.id, session: peer.number, ...(peer.lead ? { role: "Quartermaster", workers: peer.session.workers.list().length } : {}), project: basename(peer.cwd), model: peer.model, status: waitingFor(peer.phase) ? "waiting" : peer.busy ? "busy" : "idle",
     })));
     const peer = peers().find(other => other.id === target);
     if (!peer) return "That session is no longer available. List active sessions again.";

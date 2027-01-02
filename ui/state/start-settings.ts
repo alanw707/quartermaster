@@ -49,6 +49,7 @@ export class StartForm {
   /** Where a session works when no project is chosen (`GET /api/start-defaults`); empty until the core says. */
   readonly defaultFolder = signal("");
   /** The settings' level, or the old session's in a Handoff: shown, never chosen here (ADR-0032). */
+  readonly customBots = signal<{ id: string; label: string }[]>([]);
   readonly bot = signal<StartSettings["bot"]>(undefined);
   readonly permissionLevel = signal("ask");
   /** Whether commands run in the sandbox, by the user's settings. */
@@ -226,7 +227,8 @@ export class StartForm {
  * level are preselected and followed as a folder is picked.
  */
 export async function startForm(problem: Problem, defaults?: StartSettings): Promise<StartForm> {
-  const [{ providers }, recent] = await Promise.all([
+  const [custom, { providers }, recent] = await Promise.all([
+    api("/api/bots/names").catch(() => []),
     api("/api/providers"),
     api("/api/folders/recent").then(
       (read) => read.folders as string[],
@@ -239,6 +241,7 @@ export async function startForm(problem: Problem, defaults?: StartSettings): Pro
   );
   for (const entry of providers) if (entry.loggedIn) form.connected.add(entry.name);
   form.recentFolders.value = recent;
+  form.customBots.value = custom;
   if (defaults) {
     form.cwd.value = defaults.cwd;
     form.permissionLevel.value = defaults.permissionLevel;

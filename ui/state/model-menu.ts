@@ -62,7 +62,7 @@ async function fetchCatalogue(previous: ProviderModels[], force: boolean): Promi
 }
 
 /** A provider's name as the menu shows it. */
-export const PROVIDER_LABEL: Record<string, string> = { anthropic: "Anthropic", copilot: "Copilot", codex: "Codex" };
+export const PROVIDER_LABEL: Record<string, string> = { openrouter: "OpenRouter", opencode: "OpenCode Zen", "opencode-go": "OpenCode Go", anthropic: "Anthropic", copilot: "Copilot", codex: "Codex" };
 
 /** Tokens in short: 200k, 1M. */
 export function shortTokens(tokens: number): string {

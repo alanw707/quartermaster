@@ -25,7 +25,8 @@ export function ChatJobs({
   const [error, setError] = useState("");
   const [result, setResult] = useState<ChatJob>();
   const current = new Map(live.map((job) => [job.key, job]));
-  const { kind, query, choices } = selection;
+  const { kind, query } = selection;
+  const choices = kind === "manage" && !query ? live : selection.choices;
   const [draft, setDraft] = useState(selection.message ?? "");
   const messaging = kind === "message";
   async function send(job: ChatJob) {
@@ -54,7 +55,7 @@ export function ChatJobs({
   return (
     <section class="cc-answer cc-control" aria-label="Manage jobs">
       <header>
-        <strong>{kind === "manage" ? "Active jobs" : messaging ? "Send to one worker" : "Stop one job"}</strong>
+        <strong>{kind === "manage" ? choices.length ? "Active jobs" : "Jobs" : messaging ? "Send to one worker" : "Stop one job"}</strong>
         <button type="button" class="cc-report-link" disabled={sending} onClick={close}>
           Dismiss
         </button>
@@ -80,7 +81,7 @@ export function ChatJobs({
           )}
           {!choices.length ? (
             <p role="status">
-              {query ? "No active match for “" + query + "”." : "No controllable jobs are running."}
+              {query ? "No active match for “" + query + "”." : selection.choices.length ? "No longer running · No active jobs remain." : "No controllable jobs are running."}
             </p>
           ) : (
             kind !== "manage" && (

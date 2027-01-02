@@ -17,13 +17,13 @@ import { ProblemLine, useLoad } from "../components/common.tsx";
 import { StartFields } from "../components/start-fields.tsx";
 
 // In-memory only: keep an unsent question across login, never write it into settings.
-const firstMessage = signal("");
+const savedQuestion = signal("");
 
 /**
  * Send the first message through the session's own composer, so a command or a goal means what it does there.
  * One that cannot be opened here has still started: the text waits in its composer, unsent, for when it opens.
  */
-async function sendFirst(id: string, text: string, pick?: PlanPick): Promise<void> {
+async function sendFirst(id: string, text: string, firstMessage: typeof savedQuestion, pick?: PlanPick): Promise<void> {
   if (firstMessage.peek().trim() === text) firstMessage.value = "";
   let session;
   try {
@@ -40,12 +40,15 @@ async function sendFirst(id: string, text: string, pick?: PlanPick): Promise<voi
 export function NewSessionView() {
   const source = route.value.route;
   const project = source.view === "new" ? source : undefined;
+  const fresh = useSignal("");
+  const firstMessage = project?.center ? fresh : savedQuestion;
   const created = useSignal<string | undefined>(undefined);
   const starting = useSignal(false);
   const problem = useSignal<string | undefined>(undefined);
   const form = useLoad(async () => {
     const result = await startForm(problem);
     if (project?.center) result.bot.value = "quartermaster";
+    else if (project?.bot) result.bot.value = project.bot;
     const folder = project?.folder ?? (project?.choose ? "" : result.defaultFolder.peek());
     if (folder) await result.chooseFolder(folder);
     return result;
@@ -150,13 +153,14 @@ export function NewSessionView() {
               }
             }
             const text = project?.story ? "" : firstMessage.peek().trim();
-            const started = await post("/api/sessions", { ...form.values(), fromChat: project?.fromChat });
+            const center = project?.center || form.bot.peek() === "quartermaster";
+            const started = await post("/api/sessions", { ...form.values(), ...(center ? { mode: "lead" } : {}), fromChat: project?.fromChat });
             if (project?.story) return finishStory(started.id, "attach");
             const picked = project?.story ? undefined : pendingPick.peek();
             pendingPick.value = undefined;
-            if (text || picked) await sendFirst(started.id, text, picked);
-            if (project?.center && !text && !picked) await openSession(started.id).catch(() => undefined);
-            if (route.peek().route === source) go(project?.center ? { view: "center", conversation: started.id } : { view: "live", id: started.id });
+            if (text || picked) await sendFirst(started.id, text, firstMessage, picked);
+            if (center && !text && !picked) await openSession(started.id).catch(() => undefined);
+            if (route.peek().route === source) go(center ? { view: "center", conversation: started.id } : { view: "live", id: started.id });
           } catch (error) {
             problem.value = messageOf(error);
             starting.value = false;

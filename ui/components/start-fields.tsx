@@ -59,6 +59,7 @@ export function StartFields({ form, workIn = false, lead = false }: { form: Star
           form.bot.value = isBot(name) ? name : undefined;
         }}>
           <option value="">Normal</option>
+          {form.customBots.value.map(bot => <option key={bot.id} value={bot.id}>Bot · {bot.label}</option>)}
           {Object.entries(BOT_NAMES).map(([id, name]) => <option key={id} value={id}>Bot · {name}</option>)}
         </select>
       </Field>}
@@ -82,7 +83,7 @@ export function StartFields({ form, workIn = false, lead = false }: { form: Star
     <>
       {workIn ? <>{where}<div class="start-choices">{who}</div></> : <>{who}{where}</>}
       {/* The level is the settings', not a choice here (ADR-0032); what it means is said before anything starts. */}
-      <p class="field" id="start-permissions"><span class="muted">{form.bot.value ? "Bots read and suggest. Changes go through specialist workers for your review." : LEVEL_LINE[form.permissionLevel.value]}{form.sandbox.value && " Commands can change files only in the project."}</span></p>
+      <p class="field" id="start-permissions"><span class="muted">{lead ? "A new chat stays in this folder. Outside reads and setup commands require approval. Writing jobs need a Git commit." : form.bot.value ? "Bots read and suggest. Changes go through specialist workers for your review." : LEVEL_LINE[form.permissionLevel.value]}{form.sandbox.value && " Commands can change files only in the project."}</span></p>
     </>
   );
 }

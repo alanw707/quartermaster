@@ -9,6 +9,7 @@
 .cc :is(button,select):focus-visible,.cc-thread:focus-visible {outline:2px solid var(--cyan);outline-offset:-2px}
 .cc :is(.cc-top,.cc-begin,.cc-attention) :is(button,select) {min-height:38px; color:var(--ink); background:var(--bg-raised); border:1px solid var(--raised-line); padding:6px 14px; border-radius:8px}
 .cc .cc-top {display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:8px clamp(12px,2vw,28px);border-bottom:1px solid var(--edge)}
+.cc .cc-chats {min-width:0;max-width:min(20rem,45%);text-overflow:ellipsis}
 .cc .cc-top h2 {margin:0 auto 0 0;font-size:1.15rem;letter-spacing:-.02em}
 .cc .cc-home {min-width:0;max-width:36%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .cc .cc-begin button + button {margin:6px;background:transparent;color:var(--ink)}
@@ -191,9 +192,11 @@
 }
 @container center (max-width:580px) {
   .cc .cc-top {flex-wrap:wrap;gap:5px}
-  .cc .cc-top h2 {font-size:1rem}
+  .cc .cc-chats {min-width:0;max-width:min(20rem,45%);text-overflow:ellipsis}
+.cc .cc-top h2 {font-size:1rem}
   .cc .cc-top .cc-usage {order:-1}
-  .cc .cc-top h2 {order:-2}
+  .cc .cc-chats {min-width:0;max-width:min(20rem,45%);text-overflow:ellipsis}
+.cc .cc-top h2 {order:-2}
   .cc .cc-top :is(button,select) {padding-inline:8px;font-size:.9rem}
   .cc .cc-home {flex:1 0 100%;max-width:none}
 }

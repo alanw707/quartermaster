@@ -133,6 +133,22 @@ Open **Tools** beside the session tabs. With the panel open, press F1 or use the
 - **Live activity** keeps up to two tasks above the message box while workers, background commands or project checks run. Click to open Workers for details and history. A reply ending does not end a task. Elapsed time and time since output are separate; quiet commands may still be running. Counts are observations, not a verification verdict. Use Checks to review project results.
 - **Analysis** groups usage, changes, checks, request inspection, handoff, worker activity and proposals. See [Inspector and Context Usage API categories](context-usage.md) for how request tokens are grouped.
 
+## Bots
+
+Open **Bots** in Command center or the app menu. Choose a bot to read its persona, see its specialists or start a separate session. **Edit persona** changes the instructions for new conversations on this device. **Reset to original** restores a built-in profile. User edits live in `bots.json` under the Quartermaster home folder and cannot be overridden by a project.
+
+Quartermaster coordinates your chat. Implementer builds and tests changes, Researcher checks sources, and Release Manager coordinates CI, packaging and publication. Lookout diagnoses failures, Caretaker reviews maintenance, and Scribe checks documentation. A release persona does not itself authorize publication.
+
+Choose **New bot**, give it a unique name, describe when to use it and write its instructions. Start with read-only exploration unless the task needs another role. Roles set worker access independently of persona text. Keep credentials out of descriptions and personas. Your model sees routing descriptions and the selected worker receives its persona.
+
+**Working across folders.** Choose **Change folder** in Command center to start a separate chat in another project. The original chat keeps its workspace. To inspect a local file or list one folder from the same chat, give its path. The lead can request one-time approval for read or ls. Check the full path before allowing the result to reach your model. The exception does not grant writes, recursive searches, or worker access.
+
+**More providers.** In **Providers**, choose OpenRouter, OpenCode Zen or OpenCode Go and paste that service's API key. The CLI equivalents are `qm login openrouter`, `qm login opencode` and `qm login opencode-go`. Choose a model your account supports. The bundled catalogue can include models outside your plan. Use the provider dashboard for actual charges. Never paste keys into chat.
+
+**Starting outside Git.** In a new Command center chat, Quartermaster can request a setup command in a folder with no Git commit when shell is enabled. For example, ask to clone a repository into an empty project folder. Review the command and folder carefully. Each approval runs directly on your machine, even under unrestricted settings. After the first commit is present, writing jobs use isolated worktrees. An existing chat keeps its original tools. Use a normal session for ongoing shell work outside Git.
+
+**Allow automatic delegation** makes the bot a candidate for Quartermaster in new conversations. Start a new Command center chat after saving. The model picks matching work and reports back to the same chat. It can also answer directly or choose another specialist. Disabled specialists and delegation settings still apply. Up to eight custom bots can be automatic at once to keep the routing list small. Manual bots remain available in **New session → Session mode**.
+
 ## Workflows, goals and workers in the desktop app
 
 Keep unrelated Handoff tasks on the list as pending with the prefix `[external] ` (for example, `[external] Publish the previous release`). They stay visible but don't count toward this goal. Remove the prefix for required work, even if someone else must act. In-progress tasks always count.
